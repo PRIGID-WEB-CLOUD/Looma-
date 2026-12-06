@@ -61,15 +61,19 @@ async function buildAuthHeaders(extra?: Record<string, string>): Promise<Headers
     ...(extra || {}),
   };
   try {
+    const authWithReady = auth as typeof auth & { authStateReady?: () => Promise<void> };
+    if (!auth.currentUser && typeof authWithReady.authStateReady === 'function') {
+      await authWithReady.authStateReady().catch(() => {});
+    }
     const user = auth.currentUser;
     if (user) {
-      const token = await user.getIdToken();
+      const token = await user.getIdToken(true).catch(() => user.getIdToken());
       if (token) {
         headers.Authorization = `Bearer ${token}`;
       }
     }
-  } catch {
-    // Proceed unauthenticated for public GET routes
+  } catch (err) {
+    console.warn('[commerce/auth] Failed to attach Firebase auth token:', err);
   }
   return headers;
 }

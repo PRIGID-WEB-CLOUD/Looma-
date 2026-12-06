@@ -91,6 +91,16 @@ test('authenticated and onboarded member accesses workspace tabs without admin o
   });
   assert.equal(messages.surface, 'workspace');
   assert.equal(messages.tab, 'messages');
+
+  const signedInOnAuth = resolveRouteAccess({
+    pathname: '/auth',
+    search: '?mode=signup',
+    isAuthorized: true,
+    onboardingCompleted: true,
+    authReady: true,
+  });
+  assert.equal(signedInOnAuth.surface, 'workspace');
+  assert.equal(signedInOnAuth.tab, 'feed');
 });
 
 test('admin and landing routes resolve directly to their dedicated surfaces without bouncing', () => {

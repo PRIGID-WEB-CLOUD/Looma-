@@ -1,4 +1,6 @@
-import type { CallParticipant, CallSession } from '../types/social';
+import type { CallParticipant, CallSession, CallStatus } from '../types/social';
+
+export const CALL_RING_TIMEOUT_MS = 35_000;
 
 export interface CallsEnvInput {
   CLOUDFLARE_CALLS_APP_ID?: string;
@@ -290,12 +292,24 @@ export function reconcileCallSessionWithRemoteStatus(
   nowMs: number = Date.now()
 ): CallSession | null {
   if (!session || session.callId !== callId) return session;
-  if (remoteStatus === 'ended') return null;
-  if (remoteStatus === 'active' && session.status !== 'active') {
+  if (
+    remoteStatus === 'ended' ||
+    remoteStatus === 'cancelled' ||
+    remoteStatus === 'declined' ||
+    remoteStatus === 'no_answer'
+  ) {
+    return null;
+  }
+  if (
+    (remoteStatus === 'active' || remoteStatus === 'answered') &&
+    session.status !== 'active' &&
+    session.status !== 'answered'
+  ) {
     return {
       ...session,
-      status: 'active',
+      status: remoteStatus === 'answered' ? 'answered' : 'active',
       startedAtMs: nowMs,
+      answeredAt: session.answeredAt || nowMs,
     };
   }
   return session;
@@ -831,7 +845,7 @@ export function formatCallDuration(totalSec: number): string {
 export type CallSfuConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 export function resolveCallStatusPresentation(params: {
-  sessionStatus: 'ringing' | 'active' | 'ended';
+  sessionStatus: CallStatus;
   cfStatus: CallSfuConnectionState;
 }): {
   tone: 'live' | 'ringing' | 'reconnecting' | 'error' | 'connecting';
@@ -839,7 +853,10 @@ export function resolveCallStatusPresentation(params: {
   dotColor: string;
   textColor: string;
 } {
-  if (params.sessionStatus === 'active' && params.cfStatus === 'connected') {
+  if (
+    (params.sessionStatus === 'active' || params.sessionStatus === 'answered') &&
+    params.cfStatus === 'connected'
+  ) {
     return {
       tone: 'live',
       label: 'Live',

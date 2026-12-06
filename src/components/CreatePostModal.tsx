@@ -3,12 +3,13 @@ import {
   ArrowLeft,
   AtSign,
   ExternalLink,
-  File,
   Globe,
   Hash,
   ImagePlus,
+  Loader2,
   Music,
   Play,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { BusinessProfile } from '../types/business';
@@ -25,7 +26,6 @@ import {
   normalizeHashtag,
   parseRichUrl,
   POPULAR_HASHTAGS,
-  POST_CATEGORIES,
   sanitizeMediaTitle,
   sanitizeUploadedFilenameTitle,
   validatePostInput,
@@ -39,6 +39,12 @@ import {
   deleteUploadedMedia,
   uploadMediaToCloudflareR2,
 } from '../services/storage';
+import {
+  isNativePlatformRuntime,
+  openPermissionSettings,
+  requestPermission,
+  type PermissionResult,
+} from '../utils/permissions';
 import { Avatar } from './Avatar';
 import { GifPickerModal } from './GifPickerModal';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -108,6 +114,7 @@ export function CreatePostModal({
       setCategory(DEFAULT_CATEGORY);
     }
   }, [category, categoryOptions]);
+
   const [imageUrl, setImageUrl] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [audioUrl, setAudioUrl] = useState('');
@@ -116,18 +123,23 @@ export function CreatePostModal({
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [mediaPermissionStatus, setMediaPermissionStatus] =
+    useState<PermissionResult>('granted');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [identitySwitchWarning, setIdentitySwitchWarning] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevAuthorKeyRef = useRef<string>('');
 
   const activeBusinessAuthor =
     canPublishAsBusiness && activeBusinessProfile ? activeBusinessProfile : null;
 
-  const currentAuthorKey = activeBusinessAuthor ? `biz:${activeBusinessAuthor.id}` : `user:${profile.uid}`;
+  const currentAuthorKey = activeBusinessAuthor
+    ? `biz:${activeBusinessAuthor.id}`
+    : `user:${profile.uid}`;
 
   useEffect(() => {
     if (!open) {
@@ -144,21 +156,33 @@ export function CreatePostModal({
     prevAuthorKeyRef.current = currentAuthorKey;
   }, [audioUrl, caption, currentAuthorKey, imageUrl, open, videoUrl]);
 
+  // Auto-grow textarea with content (resize: none)
+  useEffect(() => {
+    if (!open) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(140, el.scrollHeight)}px`;
+  }, [caption, open]);
+
   const handleSelectGif = (gif: CuratedGif) => {
     setImageUrl(gif.url);
     setMediaTitle(gif.title);
     setVideoUrl('');
     setAudioUrl('');
   };
+
   const [cursorPos, setCursorPos] = useState<number>(0);
 
   const allCandidateCreators = useMemo(() => {
     const map = new Map<string, UserProfile>();
     for (const c of communityUsers) {
-      if (c.uid !== profile.uid) map.set(c.handle.toLowerCase(), c);
+      if (activeBusinessAuthor || c.uid !== profile.uid) {
+        map.set(c.handle.toLowerCase(), c);
+      }
     }
     return Array.from(map.values());
-  }, [communityUsers, profile.uid]);
+  }, [activeBusinessAuthor, communityUsers, profile.uid]);
 
   const activeMentionQuery = useMemo(
     () => getMentionQueryAtCursor(caption, cursorPos),
@@ -265,6 +289,7 @@ export function CreatePostModal({
   );
 
   const hasUploadedFile = Boolean(imageUrl || videoUrl || audioUrl);
+  const hasPostContent = Boolean(caption.trim().length > 0 || hasUploadedFile);
   const [derivedLinkPreview, setDerivedLinkPreview] = useState<LinkPreviewMetadata | null>(null);
   const [derivedImgFailed, setDerivedImgFailed] = useState(false);
 
@@ -498,39 +523,23 @@ export function CreatePostModal({
       data-testid="create-post-fullscreen"
       className="fixed inset-0 z-50 h-[100dvh] w-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden"
     >
-      {/* Full-Screen Page Header */}
-      <header className="h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Close create post modal"
-            className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-            <span className="hidden sm:inline text-xs font-semibold">Back</span>
-          </button>
-          <div className="min-w-0">
-            <h2
-              id="create-post-title"
-              className="font-display text-base sm:text-lg font-bold truncate"
-            >
-              Create Post
-            </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              Share notes, photography, video, audio, or studio links
-            </p>
-          </div>
-        </div>
-
+      {/* Full-Screen Page Header: Back Arrow + Create Post Title Only */}
+      <header className="looma-safe-header-bar min-h-[4rem] px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3 shrink-0 bg-white dark:bg-slate-950">
         <button
-          type="submit"
-          form="create-post-form"
-          disabled={submitting || uploading}
-          className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+          type="button"
+          onClick={handleClose}
+          aria-label="Close create post modal"
+          className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
         >
-          {submitting ? 'Publishing...' : 'Publish Post'}
+          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          <span className="hidden sm:inline text-xs font-semibold">Back</span>
         </button>
+        <h2
+          id="create-post-title"
+          className="font-display text-base sm:text-lg font-bold truncate"
+        >
+          Create Post
+        </h2>
       </header>
 
       <form
@@ -539,511 +548,523 @@ export function CreatePostModal({
         className="flex flex-col flex-1 min-h-0"
       >
         <div className="flex-1 overflow-y-auto">
-          <div className="max-w-6xl mx-auto w-full p-4 sm:p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left Column: Author, Category, Rich Caption Studio */}
-            <div className="lg:col-span-7 flex flex-col gap-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar
-                    src={activeBusinessAuthor ? activeBusinessAuthor.logoUrl : profile.avatarUrl}
-                    name={activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
-                      <span className="truncate">
-                        {activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}
-                      </span>
-                      {(activeBusinessAuthor ? activeBusinessAuthor.verified : profile.isVerified) && (
-                        <VerifiedBadge size={14} />
-                      )}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {activeBusinessAuthor
-                        ? `@${activeBusinessAuthor.slug} · Business post`
-                        : `@${profile.handle} · Personal post`}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {identitySwitchWarning && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300"
-                >
-                  <span>
-                    Active profile switched while composing. Publishing will post as{' '}
-                    <strong>{activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}</strong>.
+          <div className="max-w-3xl mx-auto w-full p-4 sm:p-6 space-y-5">
+            {/* Author Row */}
+            <div className="flex items-center gap-3 min-w-0">
+              <Avatar
+                src={activeBusinessAuthor ? activeBusinessAuthor.logoUrl : profile.avatarUrl}
+                name={activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}
+                size="md"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
+                  <span className="truncate">
+                    {activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setIdentitySwitchWarning(false)}
-                      className="font-semibold underline cursor-pointer"
-                    >
-                      Continue as current
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearAllMedia();
-                        setCaption('');
-                        setIdentitySwitchWarning(false);
-                      }}
-                      className="font-semibold text-rose-700 dark:text-rose-300 underline cursor-pointer"
-                    >
-                      Discard draft
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Topic Category Picker (shown once staff create categories) */}
-              {categoryOptions.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-                    Topic Category
-                  </p>
-                  <div
-                    role="group"
-                    aria-label="Post category"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {categoryOptions.map((cat) => {
-                      const selected = category === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setCategory(cat)}
-                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500'
-                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {error && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300"
-                >
-                  {error}
-                </div>
-              )}
-
-              <div className="space-y-2.5 flex-1 flex flex-col">
-                <label htmlFor="post-caption" className="sr-only">
-                  Post caption or paste a link
-                </label>
-                <div className="relative flex-1 flex flex-col">
-                  <textarea
-                    ref={textareaRef}
-                    id="post-caption"
-                    rows={8}
-                    value={caption}
-                    onChange={handleCaptionChange}
-                    onClick={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
-                    onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
-                    onSelect={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
-                    placeholder="Write thoughts, add #hashtags, @mention creators, or paste a link..."
-                    maxLength={1200}
-                    className="w-full min-h-[200px] lg:min-h-[280px] p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm sm:text-base leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
-                  />
-
-                  {/* Mention Autocomplete Dropdown */}
-                  {activeMentionQuery && mentionSuggestions.length > 0 && (
-                    <div
-                      data-testid="composer-mention-suggestions"
-                      className="mt-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5 max-h-48 overflow-y-auto"
-                    >
-                      <p className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-                        <AtSign className="w-3 h-3 text-blue-600 dark:text-blue-400" /> Mention Creator
-                      </p>
-                      {mentionSuggestions.map((creator) => (
-                        <button
-                          key={creator.uid}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertMention(creator.handle)}
-                          className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          <Avatar src={creator.avatarUrl} name={creator.displayName} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
-                              <span className="truncate">{creator.displayName}</span>
-                              {creator.isVerified && <VerifiedBadge size={12} />}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              @{creator.handle}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                  {(activeBusinessAuthor ? activeBusinessAuthor.verified : profile.isVerified) && (
+                    <VerifiedBadge size={14} />
                   )}
-
-                  {/* Hashtag Autocomplete Dropdown */}
-                  {activeHashtagQuery && (hashtagSuggestions.length > 0 || newCustomHashtag) && (
-                    <div
-                      data-testid="composer-hashtag-suggestions"
-                      className="mt-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5 max-h-48 overflow-y-auto"
-                    >
-                      <p className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-                        <Hash className="w-3 h-3 text-blue-600 dark:text-blue-400" /> Add Hashtag
-                      </p>
-                      {newCustomHashtag && (
-                        <button
-                          key={`create-${newCustomHashtag}`}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertHashtag(newCustomHashtag)}
-                          className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
-                        >
-                          <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-                            #{newCustomHashtag}
-                          </span>
-                          <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                            Create &amp; save
-                          </span>
-                        </button>
-                      )}
-                      {hashtagSuggestions.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertHashtag(tag)}
-                          className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            #{tag}
-                          </span>
-                          <span className="text-[11px] text-slate-400">Insert</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Quick Mention & Tag Helper Strip */}
-                <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const before = caption.slice(0, cursorPos);
-                        const after = caption.slice(cursorPos);
-                        const space = before.length > 0 && !before.endsWith(' ') ? ' ' : '';
-                        const next = `${before}${space}@${after}`;
-                        setCaption(next);
-                        const nextPos = before.length + space.length + 1;
-                        setCursorPos(nextPos);
-                        setTimeout(() => {
-                          textareaRef.current?.focus();
-                          textareaRef.current?.setSelectionRange(nextPos, nextPos);
-                        }, 0);
-                      }}
-                      className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <AtSign className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Mention</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const before = caption.slice(0, cursorPos);
-                        const after = caption.slice(cursorPos);
-                        const space = before.length > 0 && !before.endsWith(' ') ? ' ' : '';
-                        const next = `${before}${space}#${after}`;
-                        setCaption(next);
-                        const nextPos = before.length + space.length + 1;
-                        setCursorPos(nextPos);
-                        setTimeout(() => {
-                          textareaRef.current?.focus();
-                          textareaRef.current?.setSelectionRange(nextPos, nextPos);
-                        }, 0);
-                      }}
-                      className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Hash className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Tag</span>
-                    </button>
-                  </div>
-
-                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                    {caption.length}/1200
-                  </span>
-                </div>
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {activeBusinessAuthor
+                    ? `@${activeBusinessAuthor.slug}`
+                    : `@${profile.handle}`}
+                </p>
               </div>
             </div>
 
-            {/* Right Column: Media Studio & Live Preview */}
-            <div className="lg:col-span-5 flex flex-col gap-4">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-4 sm:p-5 flex-1 flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Media & Attachment Studio
-                  </p>
-                  {hasUploadedFile && (
-                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                      Cloudflare R2 Ready
-                    </span>
-                  )}
-                </div>
-
-                <input
-                  type="file"
-                  accept="image/*,video/*,audio/*"
-                  onChange={handleAllInOneFileChange}
-                  className="hidden"
-                  id="all-in-one-file-upload"
-                />
-
-                {parsedPreview ? (
-                  <div
-                    data-testid="composer-live-preview"
-                    className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 overflow-hidden"
+            {identitySwitchWarning && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300"
+              >
+                <span>
+                  Active profile switched while composing. Publishing will post as{' '}
+                  <strong>{activeBusinessAuthor ? activeBusinessAuthor.displayName : profile.displayName}</strong>.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIdentitySwitchWarning(false)}
+                    className="font-semibold underline cursor-pointer"
                   >
-                    <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                        Live Preview · {parsedPreview.kind}
-                      </span>
+                    Continue as current
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAllMedia();
+                      setCaption('');
+                      setIdentitySwitchWarning(false);
+                    }}
+                    className="font-semibold text-rose-700 dark:text-rose-300 underline cursor-pointer"
+                  >
+                    Discard draft
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Topic Category Picker (shown once staff create categories) */}
+            {categoryOptions.length > 0 && (
+              <div
+                role="group"
+                aria-label="Post category"
+                className="flex flex-wrap gap-2"
+              >
+                {categoryOptions.map((cat) => {
+                  const selected = category === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setCategory(cat)}
+                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500'
+                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{error}</span>
+                {(mediaPermissionStatus === 'denied' ||
+                  mediaPermissionStatus === 'blocked') && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void (async () => {
+                          const status = await requestPermission('media');
+                          setMediaPermissionStatus(status);
+                          if (status === 'granted') {
+                            setError(null);
+                            fileInputRef.current?.click();
+                          }
+                        })();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-red-600/15 hover:bg-red-600/25 font-semibold text-red-800 dark:text-red-200 cursor-pointer"
+                    >
+                      Try again
+                    </button>
+                    {(mediaPermissionStatus === 'blocked' ||
+                      isNativePlatformRuntime()) && (
                       <button
                         type="button"
-                        onClick={clearAllMedia}
-                        aria-label="Remove preview attachment"
-                        className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center gap-1 cursor-pointer"
+                        onClick={() => void openPermissionSettings()}
+                        className="px-2.5 py-1 rounded-lg bg-red-900/15 hover:bg-red-900/25 font-semibold text-red-900 dark:text-red-100 cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Remove</span>
+                        Open Settings
                       </button>
-                    </div>
-
-                    {parsedPreview.kind === 'image' && (
-                      <img
-                        src={parsedPreview.url}
-                        alt={parsedPreview.displayTitle}
-                        className="w-full max-h-80 object-cover block"
-                      />
                     )}
+                  </div>
+                )}
+              </div>
+            )}
 
-                    {(parsedPreview.kind === 'youtube' ||
-                      parsedPreview.kind === 'vimeo') &&
-                      parsedPreview.embedUrl && (
-                        <div>
-                          <div className="aspect-video bg-black">
-                            <iframe
-                              src={parsedPreview.embedUrl}
-                              title={parsedPreview.displayTitle}
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                              className="w-full h-full border-0"
-                            />
-                          </div>
-                          <div className="p-3 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                                {parsedPreview.displayTitle}
-                              </p>
-                              {parsedPreview.subtitle &&
-                              !/cloudflare|r2\.dev|r2-storage|direct video|image preview/i.test(
-                                parsedPreview.subtitle
-                              ) ? (
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                  {parsedPreview.subtitle}
-                                </p>
-                              ) : null}
-                            </div>
-                            <Play className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
-                          </div>
+            {/* Text Box + Mention, Tag, GIF Icon Button & 0/1200 Counter */}
+            <div className="space-y-2.5">
+              <label htmlFor="post-caption" className="sr-only">
+                Post caption or paste a link
+              </label>
+              <div className="relative">
+                <textarea
+                  ref={textareaRef}
+                  id="post-caption"
+                  rows={5}
+                  value={caption}
+                  onChange={handleCaptionChange}
+                  onClick={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
+                  onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
+                  onSelect={(e) => setCursorPos(e.currentTarget.selectionStart || 0)}
+                  placeholder="Write thoughts, add #hashtags, @mention creators, or paste a link..."
+                  maxLength={1200}
+                  className="w-full min-h-[140px] p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm sm:text-base leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none overflow-hidden"
+                />
+
+                {/* Mention Autocomplete Dropdown */}
+                {activeMentionQuery && mentionSuggestions.length > 0 && (
+                  <div
+                    data-testid="composer-mention-suggestions"
+                    className="mt-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5 max-h-48 overflow-y-auto"
+                  >
+                    <p className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                      <AtSign className="w-3 h-3 text-blue-600 dark:text-blue-400" /> Mention Creator
+                    </p>
+                    {mentionSuggestions.map((creator) => (
+                      <button
+                        key={creator.uid}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertMention(creator.handle)}
+                        className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <Avatar src={creator.avatarUrl} name={creator.displayName} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
+                            <span className="truncate">{creator.displayName}</span>
+                            {creator.isVerified && <VerifiedBadge size={12} />}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            @{creator.handle}
+                          </p>
                         </div>
-                      )}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-                    {parsedPreview.kind === 'video' && (
-                      <div>
-                        <video
-                          src={parsedPreview.url}
-                          controls
-                          playsInline
-                          className="w-full max-h-72 bg-black block"
+                {/* Hashtag Autocomplete Dropdown */}
+                {activeHashtagQuery && (hashtagSuggestions.length > 0 || newCustomHashtag) && (
+                  <div
+                    data-testid="composer-hashtag-suggestions"
+                    className="mt-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-0.5 max-h-48 overflow-y-auto"
+                  >
+                    <p className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                      <Hash className="w-3 h-3 text-blue-600 dark:text-blue-400" /> Add Hashtag
+                    </p>
+                    {newCustomHashtag && (
+                      <button
+                        key={`create-${newCustomHashtag}`}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertHashtag(newCustomHashtag)}
+                        className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
+                      >
+                        <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
+                          #{newCustomHashtag}
+                        </span>
+                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                          Create &amp; save
+                        </span>
+                      </button>
+                    )}
+                    {hashtagSuggestions.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertHashtag(tag)}
+                        className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          #{tag}
+                        </span>
+                        <span className="text-[11px] text-slate-400">Insert</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Mention, Tag, GIF Icon Button & 0/1200 Counter */}
+              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const before = caption.slice(0, cursorPos);
+                      const after = caption.slice(cursorPos);
+                      const space = before.length > 0 && !before.endsWith(' ') ? ' ' : '';
+                      const next = `${before}${space}@${after}`;
+                      setCaption(next);
+                      const nextPos = before.length + space.length + 1;
+                      setCursorPos(nextPos);
+                      setTimeout(() => {
+                        textareaRef.current?.focus();
+                        textareaRef.current?.setSelectionRange(nextPos, nextPos);
+                      }, 0);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <AtSign className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Mention</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const before = caption.slice(0, cursorPos);
+                      const after = caption.slice(cursorPos);
+                      const space = before.length > 0 && !before.endsWith(' ') ? ' ' : '';
+                      const next = `${before}${space}#${after}`;
+                      setCaption(next);
+                      const nextPos = before.length + space.length + 1;
+                      setCursorPos(nextPos);
+                      setTimeout(() => {
+                        textareaRef.current?.focus();
+                        textareaRef.current?.setSelectionRange(nextPos, nextPos);
+                      }, 0);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Hash className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Tag</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGifPickerOpen(true)}
+                    aria-label="Choose GIF"
+                    title="Choose GIF"
+                    className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-pink-600 dark:text-pink-400 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>GIF</span>
+                  </button>
+                </div>
+
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                  {caption.length}/1200
+                </span>
+              </div>
+            </div>
+
+            {/* Dashed Upload Area or Live Media Preview (No outer studio card or label) */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*,audio/*"
+              onChange={handleAllInOneFileChange}
+              className="hidden"
+              id="all-in-one-file-upload"
+            />
+
+            {parsedPreview ? (
+              <div
+                data-testid="composer-live-preview"
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 overflow-hidden"
+              >
+                <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                    {parsedPreview.kind}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearAllMedia}
+                    aria-label="Remove preview attachment"
+                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                </div>
+
+                {parsedPreview.kind === 'image' && (
+                  <img
+                    src={parsedPreview.url}
+                    alt={parsedPreview.displayTitle}
+                    className="w-full max-h-80 object-cover block"
+                  />
+                )}
+
+                {(parsedPreview.kind === 'youtube' ||
+                  parsedPreview.kind === 'vimeo') &&
+                  parsedPreview.embedUrl && (
+                    <div>
+                      <div className="aspect-video bg-black">
+                        <iframe
+                          src={parsedPreview.embedUrl}
+                          title={parsedPreview.displayTitle}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                          className="w-full h-full border-0"
                         />
-                        <div className="p-3">
+                      </div>
+                      <div className="p-3 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
                           <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                             {parsedPreview.displayTitle}
                           </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {parsedPreview.kind === 'audio' && (
-                      <div className="p-4 space-y-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <Music className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                              {parsedPreview.displayTitle}
+                          {parsedPreview.subtitle &&
+                          !/cloudflare|r2\.dev|r2-storage|direct video|image preview/i.test(
+                            parsedPreview.subtitle
+                          ) ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {parsedPreview.subtitle}
                             </p>
-                            {parsedPreview.subtitle &&
-                            !/cloudflare|r2\.dev|r2-storage|direct audio/i.test(
-                              parsedPreview.subtitle
-                            ) ? (
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {parsedPreview.subtitle}
-                              </p>
-                            ) : null}
-                          </div>
+                          ) : null}
                         </div>
-                        <audio src={parsedPreview.url} controls className="w-full" />
+                        <Play className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
                       </div>
-                    )}
+                    </div>
+                  )}
 
-                    {parsedPreview.kind === 'link' && (
-                      <div className="overflow-hidden">
-                        {derivedLinkPreview?.embedUrl ? (
-                          <div className="aspect-video bg-black">
-                            <iframe
-                              src={derivedLinkPreview.embedUrl}
-                              title={derivedLinkPreview.title || parsedPreview.displayTitle}
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                              className="w-full h-full border-0"
-                            />
-                          </div>
-                        ) : derivedLinkPreview?.videoUrl ? (
-                          <video
-                            src={derivedLinkPreview.videoUrl}
-                            poster={derivedLinkPreview.imageUrl || undefined}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="w-full max-h-60 bg-black block"
-                          />
-                        ) : derivedLinkPreview?.imageUrl && !derivedImgFailed ? (
-                          <img
-                            src={derivedLinkPreview.imageUrl}
-                            alt={derivedLinkPreview.title || parsedPreview.displayTitle}
-                            referrerPolicy="no-referrer"
-                            onError={() => setDerivedImgFailed(true)}
-                            className="w-full max-h-52 object-cover block bg-slate-100 dark:bg-slate-900"
-                          />
-                        ) : null}
-                        <div className="p-4 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider truncate">
-                              <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
-                              {derivedLinkPreview?.siteName || parsedPreview.hostname}
-                            </span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          </div>
-                          <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {derivedLinkPreview?.title || parsedPreview.displayTitle}
-                          </p>
-                          {derivedLinkPreview?.description && (
-                            <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
-                              {derivedLinkPreview.description}
-                            </p>
-                          )}
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {parsedPreview.url}
-                          </p>
-                        </div>
-                      </div>
-                    )}
+                {parsedPreview.kind === 'video' && (
+                  <div>
+                    <video
+                      src={parsedPreview.url}
+                      controls
+                      playsInline
+                      className="w-full max-h-72 bg-black block"
+                    />
+                    <div className="p-3">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        {parsedPreview.displayTitle}
+                      </p>
+                    </div>
                   </div>
-                ) : (
-                  <label
-                    htmlFor="all-in-one-file-upload"
-                    className="flex-1 min-h-[220px] rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 bg-white/70 dark:bg-slate-950/60 p-6 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition-colors"
-                  >
-                    <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                      <ImagePlus className="w-6 h-6" aria-hidden="true" />
-                    </div>
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                        {uploading
-                          ? `Uploading${uploadProgress > 0 ? ` ${uploadProgress}%` : '...'}`
-                          : 'Attach image, video, or audio'}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
-                        Images up to 15 MB · Video & Audio up to 50 MB · Or paste a link in your post caption
-                      </p>
-                    </div>
-                  </label>
                 )}
 
-                {uploading && (
-                  <div className="space-y-1.5">
-                    <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className="h-full bg-blue-600 transition-all"
-                        style={{ width: `${Math.max(8, uploadProgress)}%` }}
-                      />
+                {parsedPreview.kind === 'audio' && (
+                  <div className="p-4 space-y-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <Music className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {parsedPreview.displayTitle}
+                        </p>
+                        {parsedPreview.subtitle &&
+                        !/cloudflare|r2\.dev|r2-storage|direct audio/i.test(
+                          parsedPreview.subtitle
+                        ) ? (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {parsedPreview.subtitle}
+                          </p>
+                        ) : null}
+                      </div>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      Uploading media to Cloudflare R2 ({uploadProgress}%)
-                    </p>
+                    <audio src={parsedPreview.url} controls className="w-full" />
+                  </div>
+                )}
+
+                {parsedPreview.kind === 'link' && (
+                  <div className="overflow-hidden">
+                    {derivedLinkPreview?.embedUrl ? (
+                      <div className="aspect-video bg-black">
+                        <iframe
+                          src={derivedLinkPreview.embedUrl}
+                          title={derivedLinkPreview.title || parsedPreview.displayTitle}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                          className="w-full h-full border-0"
+                        />
+                      </div>
+                    ) : derivedLinkPreview?.videoUrl ? (
+                      <video
+                        src={derivedLinkPreview.videoUrl}
+                        poster={derivedLinkPreview.imageUrl || undefined}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full max-h-60 bg-black block"
+                      />
+                    ) : derivedLinkPreview?.imageUrl && !derivedImgFailed ? (
+                      <img
+                        src={derivedLinkPreview.imageUrl}
+                        alt={derivedLinkPreview.title || parsedPreview.displayTitle}
+                        referrerPolicy="no-referrer"
+                        onError={() => setDerivedImgFailed(true)}
+                        className="w-full max-h-52 object-cover block bg-slate-100 dark:bg-slate-900"
+                      />
+                    ) : null}
+                    <div className="p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider truncate">
+                          <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                          {derivedLinkPreview?.siteName || parsedPreview.hostname}
+                        </span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {derivedLinkPreview?.title || parsedPreview.displayTitle}
+                      </p>
+                      {derivedLinkPreview?.description && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                          {derivedLinkPreview.description}
+                        </p>
+                      )}
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {parsedPreview.url}
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
+            ) : (
+              <label
+                htmlFor="all-in-one-file-upload"
+                data-testid="create-post-dashed-upload"
+                onClick={(e) => {
+                  if (!isNativePlatformRuntime()) return;
+                  e.preventDefault();
+                  void (async () => {
+                    const status = await requestPermission('media');
+                    setMediaPermissionStatus(status);
+                    if (status !== 'granted') {
+                      setError(
+                        status === 'blocked'
+                          ? 'Photos and media access was denied. Enable media access in Settings to continue.'
+                          : 'Photos and media access is needed to attach files.'
+                      );
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  })();
+                }}
+                className="min-h-[160px] rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 bg-slate-50/60 dark:bg-slate-900/50 p-6 flex flex-col items-center justify-center text-center gap-2.5 cursor-pointer transition-colors"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                  <ImagePlus className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {uploading
+                    ? `Uploading${uploadProgress > 0 ? ` ${uploadProgress}%` : '...'}`
+                    : 'Image, video or audio'}
+                </p>
+              </label>
+            )}
+
+            {uploading && (
+              <div className="space-y-1.5">
+                <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-blue-600 transition-all"
+                    style={{ width: `${Math.max(8, uploadProgress)}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  Uploading media ({uploadProgress}%)
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Sticky Bottom Studio Bar */}
-        <footer className="shrink-0 px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="all-in-one-file-upload"
-              className="min-h-[44px] px-3.5 sm:px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 cursor-pointer"
-            >
-              <File className="w-4 h-4" aria-hidden="true" />
-              <span>
-                {uploading
-                  ? `Uploading${uploadProgress > 0 ? ` ${uploadProgress}%` : '...'}`
-                  : hasUploadedFile
-                    ? 'Replace'
-                    : 'Add File'}
-              </span>
-            </label>
-
-            <button
-              type="button"
-              onClick={() => setGifPickerOpen(true)}
-              className="min-h-[44px] px-3 sm:px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <span className="px-1.5 py-0.5 rounded bg-pink-500/10 text-pink-500 font-bold text-[10px]">
-                GIF
-              </span>
-              <span className="hidden xs:inline">Choose GIF</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || uploading}
-              className="min-h-[44px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
-            >
-              {submitting ? 'Publishing...' : 'Publish Post'}
-            </button>
-          </div>
+        {/* Sticky Bottom Bar Above Gesture Bar */}
+        <footer className="looma-safe-footer-bar shrink-0 px-4 sm:px-6 pt-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || uploading || !hasPostContent}
+            className="w-full sm:w-auto min-h-[44px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {(submitting || uploading) && (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {submitting
+                ? 'Publishing...'
+                : uploading
+                  ? 'Uploading...'
+                  : 'Publish Post'}
+            </span>
+          </button>
         </footer>
       </form>
 

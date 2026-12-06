@@ -82,10 +82,10 @@ export interface ActiveIdentityContextValue {
   deleteBusinessNotification: (notificationId: string) => Promise<void>;
   deleteSelectedBusinessNotifications: (notificationIds: string[]) => Promise<void>;
   clearAllBusinessNotifications: () => Promise<void>;
-  switchToNormal: () => void;
-  switchToPersonal: () => void;
-  switchToBusiness: (businessProfileId: string, initialSection?: BusinessWorkspaceSection) => void;
-  switchProfile: (profileId: string) => void;
+  switchToNormal: () => Promise<void>;
+  switchToPersonal: () => Promise<void>;
+  switchToBusiness: (businessProfileId: string, initialSection?: BusinessWorkspaceSection) => Promise<void>;
+  switchProfile: (profileId: string) => Promise<void>;
 }
 
 const ActiveIdentityContext = createContext<ActiveIdentityContextValue | null>(null);
@@ -283,23 +283,26 @@ export function ActiveIdentityProvider({
     if (transitionTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(transitionTimerRef.current);
     }
-    if (typeof window !== 'undefined') {
-      transitionTimerRef.current = window.setTimeout(() => {
-        transitionTimerRef.current = null;
+    return new Promise<void>((resolve) => {
+      if (typeof window !== 'undefined') {
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null;
+          setIsTransitioning(false);
+          resolve();
+        }, 750);
+      } else {
         setIsTransitioning(false);
-      }, 280);
-    } else {
-      setIsTransitioning(false);
-    }
+        resolve();
+      }
+    });
   }, []);
 
-  const switchToPersonal = useCallback(() => {
+  const switchToPersonal = useCallback(async () => {
     setActiveProfileHeaderContext({
       platformMode: 'normal',
       personalUid: profile.uid,
       activeBusinessProfileId: null,
     });
-    triggerTransition();
     setBusinessNotifications([]);
     setActiveBusinessConversations([]);
     setUnreadBusinessChats(0);
@@ -312,18 +315,18 @@ export function ActiveIdentityProvider({
         // Ignore storage error
       }
     }
+    await triggerTransition();
   }, [profile.uid, triggerTransition]);
 
   const switchToNormal = switchToPersonal;
 
   const switchToBusiness = useCallback(
-    (businessProfileId: string, initialSection: BusinessWorkspaceSection = 'dashboard') => {
+    async (businessProfileId: string, initialSection: BusinessWorkspaceSection = 'dashboard') => {
       setActiveProfileHeaderContext({
         platformMode: 'business',
         personalUid: profile.uid,
         activeBusinessProfileId: businessProfileId,
       });
-      triggerTransition();
       setBusinessNotifications([]);
       setActiveBusinessConversations([]);
       setUnreadBusinessChats(0);
@@ -336,16 +339,17 @@ export function ActiveIdentityProvider({
           // Ignore storage error
         }
       }
+      await triggerTransition();
     },
     [profile.uid, triggerTransition]
   );
 
   const switchProfile = useCallback(
-    (profileId: string) => {
+    async (profileId: string) => {
       if (!profileId || profileId === profile.uid) {
-        switchToPersonal();
+        await switchToPersonal();
       } else {
-        switchToBusiness(profileId);
+        await switchToBusiness(profileId);
       }
     },
     [profile.uid, switchToBusiness, switchToPersonal]

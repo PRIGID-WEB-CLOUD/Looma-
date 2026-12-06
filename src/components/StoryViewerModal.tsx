@@ -259,7 +259,7 @@ export function StoryViewerModal({
         data-testid="story-sponsored-ad"
         className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between h-[100dvh] w-screen overflow-hidden select-none"
       >
-        <header className="relative z-30 px-4 pt-3 pb-4 sm:px-6 sm:pt-4 bg-gradient-to-b from-black/90 via-black/65 to-transparent space-y-3 shrink-0">
+        <header className="relative z-30 px-4 looma-safe-overlay-top pb-4 sm:px-6 bg-gradient-to-b from-black/90 via-black/65 to-transparent space-y-3 shrink-0">
           <div className="flex items-center gap-1.5 max-w-3xl mx-auto w-full">
             <div className="h-1.5 flex-1 rounded-full bg-white" />
           </div>
@@ -589,7 +589,7 @@ export function StoryViewerModal({
       className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between h-[100dvh] w-screen overflow-hidden select-none"
     >
       {/* Top Progress Bars, Header & Author Switcher */}
-      <header className="relative z-30 px-4 pt-3 pb-4 sm:px-6 sm:pt-4 bg-gradient-to-b from-black/90 via-black/65 to-transparent space-y-3 shrink-0">
+      <header className="relative z-30 px-4 looma-safe-overlay-top pb-4 sm:px-6 bg-gradient-to-b from-black/90 via-black/65 to-transparent space-y-3 shrink-0">
         <div className="flex items-center gap-1.5 max-w-3xl mx-auto w-full">
           {activeGroup.items.map((item, idx) => (
             <button
@@ -794,7 +794,7 @@ export function StoryViewerModal({
         </button>
 
         {activeItem.caption && activeItem.imageUrl && !imgFailed && (
-          <div className="absolute bottom-5 sm:bottom-6 left-4 right-4 sm:left-16 sm:right-16 z-30 text-center pointer-events-none">
+          <div className="absolute bottom-[calc(1.25rem+var(--looma-safe-bottom,0px))] sm:bottom-6 left-4 right-4 sm:left-16 sm:right-16 z-30 text-center pointer-events-none">
             <p className="inline-block px-4 py-2.5 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 text-sm sm:text-base font-medium text-white leading-relaxed shadow-lg max-w-2xl">
               {activeItem.caption}
             </p>
@@ -804,7 +804,7 @@ export function StoryViewerModal({
 
       {/* Bottom Reply Bar */}
       {!isOwnStory && (
-        <footer className="relative z-40 px-4 py-3.5 sm:px-6 sm:py-4 bg-black/90 border-t border-white/10 shrink-0">
+        <footer className="relative z-40 px-4 pt-3.5 looma-safe-footer-bar sm:px-6 bg-black/90 border-t border-white/10 shrink-0">
           <form
             onSubmit={handleSubmitReply}
             className="max-w-2xl mx-auto flex items-center gap-3"

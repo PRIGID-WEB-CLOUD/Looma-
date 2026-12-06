@@ -40,6 +40,7 @@ import {
 } from '../services/firebase';
 import { deleteUploadedMedia } from '../services/storage';
 import { getActiveProfileHeaderContext } from '../services/activeProfileHeaders';
+import { preacquireCallMediaStream } from '../utils/mediaPermissions';
 import { shouldDeliverRealtimeNotificationInMode } from '../utils/profileIsolation';
 import {
   emitBusinessNotification,
@@ -98,13 +99,21 @@ import {
 import {
   dispatchBrowserPush,
   getPushPermissionState,
+  registerUserPushNotifications,
   requestPushPermission,
   type PushPermissionState,
 } from '../services/notifications';
+import {
+  clearNativeIncomingCallNotification,
+  triggerNativeIncomingCallNotification,
+} from '../utils/permissions';
+import { CALL_RING_TIMEOUT_MS } from '../utils/callsLogic';
 import type {
   AppNotification,
   CallParticipant,
+  CallRecord,
   CallSession,
+  CallStatus,
   ChatMessage,
   ChatReadReceipt,
   ChatThread,
@@ -991,6 +1000,8 @@ export function useSocialStore() {
     useState<IncomingCallInvite | null>(null);
   const declinedCallIdsRef = useRef<Set<string>>(new Set());
   const callSessionRef = useRef<CallSession | null>(null);
+  const [callRecordsById, setCallRecordsById] = useState<Record<string, CallRecord>>({});
+  const ringingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     themeRef.current = theme;
@@ -2030,18 +2041,53 @@ export function useSocialStore() {
       (snapshot) => {
         const now = Date.now();
         let nextInvite: IncomingCallInvite | null = null;
+        const nextRecords: Record<string, CallRecord> = {};
+
         for (const docSnap of snapshot.docs) {
           const d = docSnap.data();
           const callId = d.id || docSnap.id;
-          const status = String(d.status || '');
+          const status = String(d.status || '') as CallStatus;
           const createdAtMs = timestampToMs(d.createdAt);
-          if (status === 'ended') {
+          const startedAt = typeof d.startedAt === 'number' ? d.startedAt : createdAtMs;
+          const answeredAt = typeof d.answeredAt === 'number' ? d.answeredAt : null;
+          const endedAt = typeof d.endedAt === 'number' ? d.endedAt : null;
+
+          nextRecords[callId] = {
+            id: callId,
+            roomId: String(d.roomId || callId),
+            chatId: String(d.chatId || ''),
+            title: String(d.title || 'Looma Call'),
+            callerId: String(d.callerId || ''),
+            callerName: String(d.callerName || 'Looma Member'),
+            callerAvatar: normalizeAssetUrl(String(d.callerAvatar || '')),
+            calleeId: String(d.calleeId || ''),
+            isAudioOnly: Boolean(d.isAudioOnly),
+            status,
+            startedAt,
+            answeredAt,
+            endedAt,
+            memberIds: Array.isArray(d.memberIds) ? d.memberIds : [],
+            createdAt: createdAtMs,
+            updatedAt: timestampToMs(d.updatedAt),
+          };
+
+          if (
+            status === 'ended' ||
+            status === 'cancelled' ||
+            status === 'declined' ||
+            status === 'no_answer'
+          ) {
+            void clearNativeIncomingCallNotification();
             if (callSessionRef.current?.callId === callId) {
               setCallSession(null);
             }
             continue;
           }
-          if (status === 'active' && callSessionRef.current?.callId === callId) {
+          if (
+            (status === 'active' || status === 'answered') &&
+            callSessionRef.current?.callId === callId
+          ) {
+            void clearNativeIncomingCallNotification();
             setCallSession((prev) =>
               reconcileCallSessionWithRemoteStatus(prev, callId, status)
             );
@@ -2056,17 +2102,26 @@ export function useSocialStore() {
           ) {
             nextInvite = {
               callId,
+              roomId: String(d.roomId || callId),
               chatId: String(d.chatId || ''),
               title: String(d.title || 'Incoming Call'),
               callerId: String(d.callerId || ''),
               callerName: String(d.callerName || 'Looma Member'),
               callerAvatar: normalizeAssetUrl(String(d.callerAvatar || '')),
+              calleeId: String(d.calleeId || firebaseUser.uid),
               isAudioOnly: Boolean(d.isAudioOnly),
               memberIds: Array.isArray(d.memberIds) ? d.memberIds : [],
               createdAtMs,
+              startedAt,
             };
+            void triggerNativeIncomingCallNotification({
+              callId,
+              callerName: String(d.callerName || 'Looma Member'),
+              callType: Boolean(d.isAudioOnly) ? 'Voice call' : 'Video call',
+            });
           }
         }
+        setCallRecordsById(nextRecords);
         setIncomingCallInvite(nextInvite);
       },
       (err) => {
@@ -2657,6 +2712,13 @@ export function useSocialStore() {
       throw new Error('Unauthorized: Sign in with a verified Google account.');
     }
   }, [isAuthorized]);
+
+  // Register push notifications when authorized user session is established
+  useEffect(() => {
+    if (firebaseUser && isAuthorized) {
+      void registerUserPushNotifications(firebaseUser.uid);
+    }
+  }, [firebaseUser, isAuthorized]);
 
   const requireModerationAllowed = useCallback(
     (action: ModerationActionKind) => {
@@ -3553,12 +3615,22 @@ export function useSocialStore() {
         targetPostId: postId,
       });
 
+      const activeBusinessAuthor = biz;
       const mentionedHandles = extractMentions(newPost.caption);
       for (const handle of mentionedHandles) {
-        if (handle !== profile.handle.toLowerCase()) {
+        const isSelf =
+          !activeBusinessAuthor && handle === profile.handle.toLowerCase();
+        if (!isSelf) {
           const mentionedUser = communityUsersRef.current.find(
             (u) => u.handle.toLowerCase() === handle
           );
+          const authorDisplayName = activeBusinessAuthor
+            ? activeBusinessAuthor.displayName
+            : profile.displayName;
+          const authorAvatarUrl = activeBusinessAuthor
+            ? activeBusinessAuthor.logoUrl
+            : profile.avatarUrl;
+
           if (firebaseUser && mentionedUser) {
             const mentionNotifId = makeSafeId('notif_mention');
             void setDoc(
@@ -3567,10 +3639,10 @@ export function useSocialStore() {
                 id: mentionNotifId,
                 recipientId: mentionedUser.uid,
                 actorId: firebaseUser.uid,
-                actorName: profile.displayName,
-                actorAvatar: profile.avatarUrl,
+                actorName: authorDisplayName,
+                actorAvatar: authorAvatarUrl,
                 type: 'mention',
-                title: `${profile.displayName} mentioned you in a post`,
+                title: `${authorDisplayName} mentioned you in a post`,
                 body: newPost.caption.slice(0, 90) || 'Mentioned you in a post.',
                 targetPostId: postId,
                 read: false,
@@ -3580,10 +3652,10 @@ export function useSocialStore() {
           } else {
             await triggerNotification({
               actorId: profile.uid,
-              actorName: profile.displayName,
-              actorAvatar: profile.avatarUrl,
+              actorName: authorDisplayName,
+              actorAvatar: authorAvatarUrl,
               type: 'mention',
-              title: `${profile.displayName} mentioned @${handle}`,
+              title: `${authorDisplayName} mentioned @${handle}`,
               body: newPost.caption.slice(0, 90) || 'Mentioned in a post.',
               targetPostId: postId,
             });
@@ -5487,6 +5559,7 @@ export function useSocialStore() {
       if (!featureFlags.callsEnabled) {
         throw new Error('Voice & video calls are currently disabled by platform administrators.');
       }
+      void preacquireCallMediaStream(isAudioOnly);
       const resolvedThread = resolveChatThreadForViewer(
         thread,
         profile.uid,
@@ -5502,31 +5575,25 @@ export function useSocialStore() {
         new Set([profile.uid, ...resolvedThread.memberIds].filter(Boolean))
       ).slice(0, 10);
 
-      const participants: CallParticipant[] = uniqueMembers.map((uid) => {
-        const u = allKnownChatUsersRef.current.find((member) => member.uid === uid);
-        return {
-          uid,
-          name:
-            uid === profile.uid
-              ? safeCallerName
-              : u?.displayName || 'Participant',
-          avatar: uid === profile.uid ? profile.avatarUrl : u?.avatarUrl || '',
-          isMuted: false,
-          isVideoOff: isAudioOnly,
-          connectionState: uid === profile.uid ? 'joined' : 'invited',
-        };
-      });
+      const calleeId =
+        uniqueMembers.find((id) => id !== profile.uid) || '';
+      const now = Date.now();
 
       if (firebaseUser) {
         await setDoc(doc(db, 'calls', callId), {
           id: callId,
+          roomId: callId,
           chatId: resolvedThread.id,
           title: safeTitle,
           callerId: firebaseUser.uid,
           callerName: safeCallerName,
           callerAvatar: profile.avatarUrl,
+          calleeId,
           isAudioOnly,
           status: 'ringing',
+          startedAt: now,
+          answeredAt: null,
+          endedAt: null,
           memberIds: uniqueMembers,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -5534,73 +5601,45 @@ export function useSocialStore() {
           console.warn('Failed to create call room in Firestore:', err);
         });
 
-        const callInviteMsg = formatCallMessage(callId, isAudioOnly, safeTitle);
+        const callInviteMsg = formatCallMessage(callId, isAudioOnly, safeTitle, {
+          status: 'ringing',
+          callerId: firebaseUser.uid,
+          calleeId,
+          startedAt: now,
+        });
         void persistCallChatEventMessage(
           resolvedThread.id,
           uniqueMembers,
           callInviteMsg
         ).catch(() => {});
+
+        firebaseUser.getIdToken().then((token) => {
+          fetch('/api/calls/notify', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              callId,
+              status: 'ringing',
+              callerName: safeCallerName,
+              isAudioOnly,
+              recipientIds: uniqueMembers.filter((id) => id !== firebaseUser.uid),
+            }),
+          }).catch(() => {});
+        }).catch(() => {});
       }
 
       setCallSession({
         callId,
+        roomId: callId,
         chatId: resolvedThread.id,
         title: safeTitle,
         callerId: profile.uid,
         callerName: safeCallerName,
         callerAvatar: profile.avatarUrl,
-        isAudioOnly,
-        active: true,
-        status: 'ringing',
-        isMuted: false,
-        isVideoOff: isAudioOnly,
-        isScreenSharing: false,
-        participants,
-        startedAtMs: Date.now(),
-      });
-    },
-    [firebaseUser, persistCallChatEventMessage, profile, requireAuthorized]
-  );
-
-  const startInstantCall = useCallback(
-    async (title: string = 'Studio Live Room', isAudioOnly: boolean = false) => {
-      requireAuthorized();
-      requireModerationAllowed('call');
-      if (!featureFlags.callsEnabled) {
-        throw new Error('Voice & video calls are currently disabled by platform administrators.');
-      }
-      const callId = makeSafeId('call');
-      const roomChatId = makeSafeId('room');
-      const safeTitle = title.trim().slice(0, 80) || 'Studio Live Room';
-      const safeCallerName =
-        (profile.displayName || 'Looma Member').trim().slice(0, 60) || 'Looma Member';
-      const memberIds = [profile.uid];
-
-      if (firebaseUser) {
-        await setDoc(doc(db, 'calls', callId), {
-          id: callId,
-          chatId: roomChatId,
-          title: safeTitle,
-          callerId: firebaseUser.uid,
-          callerName: safeCallerName,
-          callerAvatar: profile.avatarUrl,
-          isAudioOnly,
-          status: 'ringing',
-          memberIds,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) => {
-          console.warn('Failed to create instant call room in Firestore:', err);
-        });
-      }
-
-      setCallSession({
-        callId,
-        chatId: roomChatId,
-        title: safeTitle,
-        callerId: profile.uid,
-        callerName: safeCallerName,
-        callerAvatar: profile.avatarUrl,
+        calleeId,
         isAudioOnly,
         active: true,
         status: 'ringing',
@@ -5617,7 +5656,139 @@ export function useSocialStore() {
             connectionState: 'joined',
           },
         ],
-        startedAtMs: Date.now(),
+        startedAtMs: now,
+        startedAt: now,
+        answeredAt: null,
+        endedAt: null,
+      });
+
+      // 35-second ringing timeout
+      if (ringingTimeoutRef.current) {
+        window.clearTimeout(ringingTimeoutRef.current);
+      }
+      ringingTimeoutRef.current = window.setTimeout(async () => {
+        const currentSession = callSessionRef.current;
+        if (
+          currentSession &&
+          currentSession.callId === callId &&
+          currentSession.status === 'ringing'
+        ) {
+          const timeoutEndedAt = Date.now();
+          setCallSession(null);
+          if (firebaseUser) {
+            await updateDoc(doc(db, 'calls', callId), {
+              status: 'no_answer',
+              endedAt: timeoutEndedAt,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+
+            const noAnswerMsg = formatMissedCallMessage(
+              callId,
+              isAudioOnly,
+              safeTitle,
+              {
+                status: 'no_answer',
+                callerId: firebaseUser.uid,
+                calleeId,
+                startedAt: now,
+                endedAt: timeoutEndedAt,
+              }
+            );
+            void persistCallChatEventMessage(
+              resolvedThread.id,
+              uniqueMembers,
+              noAnswerMsg
+            ).catch(() => {});
+
+            firebaseUser.getIdToken().then((token) => {
+              fetch('/api/calls/notify', {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  callId,
+                  status: 'no_answer',
+                  recipientIds: uniqueMembers.filter((id) => id !== firebaseUser.uid),
+                }),
+              }).catch(() => {});
+            }).catch(() => {});
+          }
+        }
+      }, CALL_RING_TIMEOUT_MS);
+    },
+    [firebaseUser, persistCallChatEventMessage, profile, requireAuthorized]
+  );
+
+  const startInstantCall = useCallback(
+    async (title: string = 'Studio Live Room', isAudioOnly: boolean = false) => {
+      requireAuthorized();
+      requireModerationAllowed('call');
+      if (!featureFlags.callsEnabled) {
+        throw new Error('Voice & video calls are currently disabled by platform administrators.');
+      }
+      void preacquireCallMediaStream(isAudioOnly);
+      const callId = makeSafeId('call');
+      const roomChatId = makeSafeId('room');
+      const safeTitle = title.trim().slice(0, 80) || 'Studio Live Room';
+      const safeCallerName =
+        (profile.displayName || 'Looma Member').trim().slice(0, 60) || 'Looma Member';
+      const memberIds = [profile.uid];
+      const now = Date.now();
+
+      if (firebaseUser) {
+        await setDoc(doc(db, 'calls', callId), {
+          id: callId,
+          roomId: callId,
+          chatId: roomChatId,
+          title: safeTitle,
+          callerId: firebaseUser.uid,
+          callerName: safeCallerName,
+          callerAvatar: profile.avatarUrl,
+          calleeId: '',
+          isAudioOnly,
+          status: 'ringing',
+          startedAt: now,
+          answeredAt: null,
+          endedAt: null,
+          memberIds,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch((err) => {
+          console.warn('Failed to create instant call room in Firestore:', err);
+        });
+      }
+
+      setCallSession({
+        callId,
+        roomId: callId,
+        chatId: roomChatId,
+        title: safeTitle,
+        callerId: profile.uid,
+        callerName: safeCallerName,
+        callerAvatar: profile.avatarUrl,
+        calleeId: '',
+        isAudioOnly,
+        active: true,
+        status: 'ringing',
+        isMuted: false,
+        isVideoOff: isAudioOnly,
+        isScreenSharing: false,
+        participants: [
+          {
+            uid: profile.uid,
+            name: safeCallerName,
+            avatar: profile.avatarUrl || '',
+            isMuted: false,
+            isVideoOff: isAudioOnly,
+            connectionState: 'joined',
+          },
+        ],
+        startedAtMs: now,
+        startedAt: now,
+        answeredAt: null,
+        endedAt: null,
       });
     },
     [firebaseUser, profile.avatarUrl, profile.displayName, profile.uid, requireAuthorized]
@@ -5638,7 +5809,10 @@ export function useSocialStore() {
       if (!featureFlags.callsEnabled) {
         throw new Error('Voice & video calls are currently disabled by platform administrators.');
       }
+      void clearNativeIncomingCallNotification();
+      void preacquireCallMediaStream(invite.isAudioOnly);
       setIncomingCallInvite(null);
+      const now = Date.now();
       const safeDisplayName =
         (profile.displayName || 'Looma Member').trim().slice(0, 60) || 'Looma Member';
       const participants: CallParticipant[] = invite.memberIds.map((uid) => {
@@ -5667,7 +5841,8 @@ export function useSocialStore() {
       if (firebaseUser) {
         const batch = writeBatch(db);
         batch.update(doc(db, 'calls', invite.callId), {
-          status: 'active',
+          status: 'answered',
+          answeredAt: now,
           updatedAt: serverTimestamp(),
         });
         batch.set(doc(db, 'calls', invite.callId, 'peers', firebaseUser.uid), {
@@ -5690,28 +5865,46 @@ export function useSocialStore() {
 
       setCallSession({
         callId: invite.callId,
+        roomId: invite.roomId || invite.callId,
         chatId: invite.chatId,
         title: invite.title,
         callerId: invite.callerId,
         callerName: invite.callerName,
         callerAvatar: invite.callerAvatar,
+        calleeId: profile.uid,
         isAudioOnly: invite.isAudioOnly,
         active: true,
-        status: 'active',
+        status: 'answered',
         isMuted: false,
         isVideoOff: invite.isAudioOnly,
         isScreenSharing: false,
         participants,
-        startedAtMs: Date.now(),
+        startedAtMs: invite.createdAtMs || now,
+        startedAt: invite.createdAtMs || now,
+        answeredAt: now,
+        endedAt: null,
       });
     },
-    [firebaseUser, profile.avatarUrl, profile.displayName, profile.uid, requireAuthorized]
+    [featureFlags.callsEnabled, firebaseUser, profile.avatarUrl, profile.displayName, profile.uid, requireAuthorized, requireModerationAllowed]
   );
 
   const declineIncomingCall = useCallback(
     async (invite: IncomingCallInvite) => {
       declinedCallIdsRef.current.add(invite.callId);
       setIncomingCallInvite(null);
+      void clearNativeIncomingCallNotification();
+      const now = Date.now();
+      const calleeId = profile.uid;
+      const callerId = invite.callerId;
+
+      const declineMsg = formatMissedCallMessage(invite.callId, invite.isAudioOnly, invite.title, {
+        status: 'declined',
+        callerId,
+        calleeId,
+        startedAt: invite.createdAtMs,
+        endedAt: now,
+      });
+
       if (firebaseUser) {
         const safeDisplayName =
           (profile.displayName || 'Looma Member').trim().slice(0, 60) || 'Looma Member';
@@ -5731,28 +5924,22 @@ export function useSocialStore() {
           updatedAt: serverTimestamp(),
         }).catch(() => {});
 
-        if (invite.memberIds.length <= 2) {
-          await updateDoc(doc(db, 'calls', invite.callId), {
-            status: 'ended',
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+        await updateDoc(doc(db, 'calls', invite.callId), {
+          status: 'declined',
+          endedAt: now,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
 
-          if (invite.chatId) {
-            const missedText = formatMissedCallMessage(
-              invite.callId,
-              invite.isAudioOnly,
-              invite.title
-            );
-            await persistCallChatEventMessage(
-              invite.chatId,
-              invite.memberIds,
-              missedText
-            ).catch(() => {});
-          }
+        if (invite.chatId && !invite.chatId.startsWith('room_')) {
+          await persistCallChatEventMessage(
+            invite.chatId,
+            invite.memberIds,
+            declineMsg
+          ).catch(() => {});
         }
       }
     },
-    [firebaseUser, persistCallChatEventMessage, profile.avatarUrl, profile.displayName]
+    [firebaseUser, persistCallChatEventMessage, profile.avatarUrl, profile.displayName, profile.uid]
   );
 
   const publishCallPeerSession = useCallback(
@@ -5804,7 +5991,8 @@ export function useSocialStore() {
         })
       ) {
         await updateDoc(doc(db, 'calls', callId), {
-          status: 'active',
+          status: 'answered',
+          answeredAt: Date.now(),
           updatedAt: serverTimestamp(),
         }).catch(() => {});
       }
@@ -5852,21 +6040,46 @@ export function useSocialStore() {
   const endCall = useCallback(() => {
     const active = callSessionRef.current;
     setCallSession(null);
+    if (ringingTimeoutRef.current) {
+      window.clearTimeout(ringingTimeoutRef.current);
+      ringingTimeoutRef.current = null;
+    }
+    void clearNativeIncomingCallNotification();
     if (!active?.callId) return;
 
+    const now = Date.now();
     const otherJoined = active.participants.some(
       (p) => p.uid !== profile.uid && p.connectionState === 'joined'
     );
-    const shouldLogMissed =
-      active.callerId === profile.uid &&
-      active.status === 'ringing' &&
-      !otherJoined &&
-      active.participants.length > 1 &&
-      Boolean(active.chatId);
+    const wasRinging = active.status === 'ringing';
+    const isCaller = active.callerId === profile.uid;
+    const calleeId =
+      active.calleeId ||
+      active.participants.find((p) => p.uid !== active.callerId)?.uid ||
+      '';
 
-    const missedText = shouldLogMissed
-      ? formatMissedCallMessage(active.callId, active.isAudioOnly, active.title)
-      : '';
+    let finalStatus: CallStatus = 'ended';
+    if (wasRinging && isCaller && !otherJoined) {
+      finalStatus = 'cancelled';
+    }
+
+    const finalMsg =
+      finalStatus === 'cancelled'
+        ? formatMissedCallMessage(active.callId, active.isAudioOnly, active.title, {
+            status: 'cancelled',
+            callerId: active.callerId,
+            calleeId,
+            startedAt: active.startedAtMs,
+            endedAt: now,
+          })
+        : formatCallMessage(active.callId, active.isAudioOnly, active.title, {
+            status: 'ended',
+            callerId: active.callerId,
+            calleeId,
+            startedAt: active.startedAtMs,
+            answeredAt: active.answeredAt || active.startedAtMs,
+            endedAt: now,
+          });
 
     if (firebaseUser) {
       const safeDisplayName =
@@ -5875,6 +6088,7 @@ export function useSocialStore() {
       const safeMembers = memberIds.includes(firebaseUser.uid)
         ? memberIds
         : [firebaseUser.uid, ...memberIds];
+
       setDoc(doc(db, 'calls', active.callId, 'peers', firebaseUser.uid), {
         callId: active.callId,
         uid: firebaseUser.uid,
@@ -5891,29 +6105,44 @@ export function useSocialStore() {
         updatedAt: serverTimestamp(),
       }).catch(() => {});
 
-      if (active.callerId === firebaseUser.uid || !otherJoined) {
-        updateDoc(doc(db, 'calls', active.callId), {
-          status: 'ended',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
+      updateDoc(doc(db, 'calls', active.callId), {
+        status: finalStatus,
+        endedAt: now,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
 
-      if (shouldLogMissed && missedText) {
+      if (active.chatId && !active.chatId.startsWith('room_')) {
         void persistCallChatEventMessage(
           active.chatId,
           safeMembers,
-          missedText
+          finalMsg
         ).catch(() => {});
       }
-    } else if (shouldLogMissed && missedText) {
-      const now = Date.now();
-      const missedMsg: ChatMessage = {
-        id: makeSafeId('msg_missed'),
+
+      if (finalStatus === 'cancelled') {
+        firebaseUser.getIdToken().then((token) => {
+          fetch('/api/calls/notify', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              callId: active.callId,
+              status: 'cancelled',
+              recipientIds: safeMembers.filter((id) => id !== firebaseUser.uid),
+            }),
+          }).catch(() => {});
+        }).catch(() => {});
+      }
+    } else if (active.chatId && !active.chatId.startsWith('room_')) {
+      const eventMsg: ChatMessage = {
+        id: makeSafeId('msg_call'),
         chatId: active.chatId,
         senderId: profile.uid,
         senderName: profile.displayName,
         senderAvatar: profile.avatarUrl,
-        text: missedText,
+        text: finalMsg,
         memberIds: Array.from(
           new Set([profile.uid, ...active.participants.map((p) => p.uid)])
         ),
@@ -5921,20 +6150,8 @@ export function useSocialStore() {
       };
       setMessagesByChat((prev) => ({
         ...prev,
-        [active.chatId]: [...(prev[active.chatId] || []), missedMsg],
+        [active.chatId]: [...(prev[active.chatId] || []), eventMsg],
       }));
-      setRawThreads((prev) =>
-        prev.map((t) =>
-          t.id === active.chatId
-            ? {
-                ...t,
-                lastMessageText: missedText,
-                lastMessageSenderId: profile.uid,
-                updatedAtMs: now,
-              }
-            : t
-        )
-      );
     }
   }, [firebaseUser, persistCallChatEventMessage, profile.avatarUrl, profile.displayName, profile.uid]);
 
@@ -6193,6 +6410,7 @@ export function useSocialStore() {
     categories,
     callSession,
     incomingCallInvite,
+    callRecordsById,
     startCall,
     startCallWithUser,
     startInstantCall,

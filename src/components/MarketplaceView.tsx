@@ -5692,7 +5692,7 @@ export function MarketplaceView({
         const safeIdx = Math.max(0, Math.min(lightboxIndex, imgs.length - 1));
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4"
+            className="looma-safe-overlay-top looma-safe-footer-bar fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Listing Photos"
@@ -5755,7 +5755,7 @@ export function MarketplaceView({
           aria-label="Shopping Bag"
         >
           <div className="w-full max-w-md bg-white dark:bg-slate-950 h-full flex flex-col border-l border-slate-200 dark:border-slate-800 shadow-2xl">
-            <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="looma-safe-overlay-top px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                   Shopping Bag ({bagCount})
@@ -5855,7 +5855,7 @@ export function MarketplaceView({
             </div>
 
             {bagItems.length > 0 && (
-              <div className="px-6 py-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-4">
+              <div className="looma-safe-footer-bar px-6 py-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-4">
                 <div className="space-y-1.5 text-sm tabular-nums">
                   <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                     <span>Subtotal</span>

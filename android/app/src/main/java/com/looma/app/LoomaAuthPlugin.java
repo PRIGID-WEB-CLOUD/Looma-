@@ -1,20 +1,267 @@
 package com.looma.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.view.View;
+import android.view.Window;
+import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
-@CapacitorPlugin(name = "LoomaAuth")
+@CapacitorPlugin(
+    name = "LoomaAuth",
+    permissions = {
+        @Permission(
+            alias = "microphone",
+            strings = {
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.MODIFY_AUDIO_SETTINGS
+            }
+        ),
+        @Permission(
+            alias = "camera",
+            strings = { Manifest.permission.CAMERA }
+        ),
+        @Permission(
+            alias = "location",
+            strings = {
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            }
+        ),
+        @Permission(
+            alias = "notifications",
+            strings = { "android.permission.POST_NOTIFICATIONS" }
+        ),
+        @Permission(
+            alias = "media",
+            strings = {
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.READ_MEDIA_VIDEO",
+                "android.permission.READ_MEDIA_AUDIO"
+            }
+        ),
+        @Permission(
+            alias = "mediaLegacy",
+            strings = {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+        )
+    }
+)
 public class LoomaAuthPlugin extends Plugin {
 
     private static final String CALLBACK_SCHEME = "com.looma.app";
     private static final String CALLBACK_HOST = "auth-callback";
     private String pendingCallbackUrl = null;
+    private WebViewListener safeAreaWebViewListener = null;
+
+    @Override
+    public void load() {
+        super.load();
+        if (safeAreaWebViewListener == null && getBridge() != null) {
+            safeAreaWebViewListener = new WebViewListener() {
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    super.onPageCommitVisible(view, url);
+                    syncSafeAreaInsetsToWebView(null);
+                }
+
+                @Override
+                public void onPageLoaded(WebView view) {
+                    super.onPageLoaded(view);
+                    syncSafeAreaInsetsToWebView(null);
+                }
+            };
+            getBridge().addWebViewListener(safeAreaWebViewListener);
+        }
+
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                try {
+                    View decorView = activity.getWindow().getDecorView();
+                    decorView.addOnLayoutChangeListener(
+                        (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                            syncSafeAreaInsetsToWebView(null);
+                        }
+                    );
+                    decorView.post(() -> syncSafeAreaInsetsToWebView(null));
+                } catch (Exception ignored) {
+                    // Best-effort layout listener attachment
+                }
+            });
+        }
+    }
+
+    @PluginMethod
+    public void configureSystemBars(PluginCall call) {
+        final Boolean overlayOption = call.getBoolean("overlaysWebView");
+        final String style = call.getString("style", "DEFAULT");
+        final String backgroundColor = call.getString("backgroundColor");
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android activity is not available.");
+            return;
+        }
+
+        activity.runOnUiThread(() -> {
+            try {
+                Window window = activity.getWindow();
+                View decorView = window.getDecorView();
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+                if (controller != null) {
+                    controller.show(WindowInsetsCompat.Type.systemBars());
+                    if ("DARK".equalsIgnoreCase(style)) {
+                        controller.setAppearanceLightStatusBars(false);
+                        controller.setAppearanceLightNavigationBars(false);
+                    } else if ("LIGHT".equalsIgnoreCase(style)) {
+                        controller.setAppearanceLightStatusBars(true);
+                        controller.setAppearanceLightNavigationBars(true);
+                    }
+                }
+
+                if (backgroundColor != null && !backgroundColor.trim().isEmpty()) {
+                    try {
+                        int parsedColor = Color.parseColor(backgroundColor.trim());
+                        window.setStatusBarColor(parsedColor);
+                        window.setNavigationBarColor(parsedColor);
+                        decorView.setBackgroundColor(parsedColor);
+                        if (getBridge() != null && getBridge().getWebView() != null) {
+                            getBridge().getWebView().setBackgroundColor(parsedColor);
+                        }
+                    } catch (IllegalArgumentException ignored) {
+                        // Ignore invalid color string
+                    }
+                }
+
+                JSObject result = syncSafeAreaInsetsToWebView(overlayOption);
+                if (backgroundColor != null) {
+                    result.put("backgroundColor", backgroundColor);
+                }
+                call.resolve(result);
+            } catch (Exception ex) {
+                call.reject("Unable to configure Android system bars.", ex);
+            }
+        });
+    }
+
+    private int getAndroidSystemDimenPx(Activity activity, String resourceName) {
+        try {
+            int resourceId = activity.getResources().getIdentifier(resourceName, "dimen", "android");
+            if (resourceId > 0) {
+                return activity.getResources().getDimensionPixelSize(resourceId);
+            }
+        } catch (Exception ignored) {
+            // Ignore resource lookup failure
+        }
+        return 0;
+    }
+
+    private JSObject syncSafeAreaInsetsToWebView(Boolean forceOverlaysWebView) {
+        JSObject result = new JSObject();
+        Activity activity = getActivity();
+        if (activity == null || getBridge() == null || getBridge().getWebView() == null) {
+            result.put("top", 0);
+            result.put("right", 0);
+            result.put("bottom", 0);
+            result.put("left", 0);
+            result.put("overlaysWebView", true);
+            return result;
+        }
+
+        View decorView = activity.getWindow().getDecorView();
+        WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(decorView);
+        int topPx = 0;
+        int rightPx = 0;
+        int bottomPx = 0;
+        int leftPx = 0;
+
+        if (rootInsets != null) {
+            Insets systemBarsInsets = rootInsets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            topPx = systemBarsInsets.top;
+            rightPx = systemBarsInsets.right;
+            bottomPx = systemBarsInsets.bottom;
+            leftPx = systemBarsInsets.left;
+        }
+
+        if (topPx <= 0) {
+            topPx = getAndroidSystemDimenPx(activity, "status_bar_height");
+        }
+        if (bottomPx <= 0) {
+            bottomPx = getAndroidSystemDimenPx(activity, "navigation_bar_height");
+        }
+
+        float density = activity.getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            density = 1f;
+        }
+
+        if (forceOverlaysWebView != null && !forceOverlaysWebView) {
+            decorView.setPadding(leftPx, topPx, rightPx, bottomPx);
+        }
+
+        boolean nativePadded = decorView.getPaddingTop() > 0 || decorView.getPaddingBottom() > 0;
+        int topCssPx = nativePadded ? 0 : Math.round(topPx / density);
+        int rightCssPx = nativePadded ? 0 : Math.round(rightPx / density);
+        int bottomCssPx = nativePadded ? 0 : Math.round(bottomPx / density);
+        int leftCssPx = nativePadded ? 0 : Math.round(leftPx / density);
+
+        String script = String.format(
+            Locale.US,
+            "try{var r=document.documentElement.style;" +
+            "r.setProperty('--safe-area-inset-top','%dpx');" +
+            "r.setProperty('--safe-area-inset-right','%dpx');" +
+            "r.setProperty('--safe-area-inset-bottom','%dpx');" +
+            "r.setProperty('--safe-area-inset-left','%dpx');" +
+            "}catch(e){}",
+            topCssPx,
+            rightCssPx,
+            bottomCssPx,
+            leftCssPx
+        );
+        getBridge().getWebView().evaluateJavascript(script, null);
+
+        result.put("top", topCssPx);
+        result.put("right", rightCssPx);
+        result.put("bottom", bottomCssPx);
+        result.put("left", leftCssPx);
+        result.put("overlaysWebView", !nativePadded);
+        return result;
+    }
 
     @PluginMethod
     public void openAuthBrowser(PluginCall call) {
@@ -46,6 +293,257 @@ public class LoomaAuthPlugin extends Plugin {
         ret.put("url", pendingCallbackUrl);
         pendingCallbackUrl = null;
         call.resolve(ret);
+    }
+
+    private static final String PREFS_NAME = "LoomaPermissionsPrefs";
+    private static final String CALL_CHANNEL_ID = "looma_incoming_calls_high";
+    private static final int CALL_NOTIFICATION_ID = 9412;
+
+    private String normalizeInternalAlias(String requestedAlias) {
+        if ("media".equals(requestedAlias)) {
+            return Build.VERSION.SDK_INT >= 33 ? "media" : "mediaLegacy";
+        }
+        return requestedAlias;
+    }
+
+    private String[] getManifestStringsForAlias(String requestedAlias) {
+        if ("microphone".equals(requestedAlias)) {
+            return new String[] { Manifest.permission.RECORD_AUDIO };
+        }
+        if ("camera".equals(requestedAlias)) {
+            return new String[] { Manifest.permission.CAMERA };
+        }
+        if ("location".equals(requestedAlias)) {
+            return new String[] {
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            };
+        }
+        if ("notifications".equals(requestedAlias)) {
+            return Build.VERSION.SDK_INT >= 33
+                ? new String[] { "android.permission.POST_NOTIFICATIONS" }
+                : new String[0];
+        }
+        if ("media".equals(requestedAlias)) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return new String[] {
+                    "android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.READ_MEDIA_VIDEO",
+                    "android.permission.READ_MEDIA_AUDIO"
+                };
+            }
+            return new String[] { Manifest.permission.READ_EXTERNAL_STORAGE };
+        }
+        return new String[0];
+    }
+
+    private void markPermissionRequested(String requestedAlias) {
+        Activity activity = getActivity();
+        if (activity == null) return;
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("requested_" + requestedAlias, true).apply();
+    }
+
+    private boolean wasPermissionRequestedBefore(String requestedAlias) {
+        Activity activity = getActivity();
+        if (activity == null) return false;
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean("requested_" + requestedAlias, false);
+    }
+
+    private String evaluateAliasStatus(String requestedAlias, boolean afterRequest) {
+        if ("notifications".equals(requestedAlias) && Build.VERSION.SDK_INT < 33) {
+            return "granted";
+        }
+        String internalAlias = normalizeInternalAlias(requestedAlias);
+        PermissionState state = getPermissionState(internalAlias);
+        if (state == PermissionState.GRANTED) {
+            return "granted";
+        }
+        Activity activity = getActivity();
+        if (activity != null) {
+            String[] perms = getManifestStringsForAlias(requestedAlias);
+            boolean rationaleShown = false;
+            for (String perm : perms) {
+                if (ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)) {
+                    rationaleShown = true;
+                    break;
+                }
+            }
+            if (rationaleShown) {
+                return "denied";
+            }
+            if (afterRequest || wasPermissionRequestedBefore(requestedAlias)) {
+                return "blocked";
+            }
+        }
+        return "denied";
+    }
+
+    @PluginMethod
+    public void checkPermissionsState(PluginCall call) {
+        resolvePermissionStates(call, false);
+    }
+
+    @PluginMethod
+    public void ensurePermissions(PluginCall call) {
+        JSArray requested = call.getArray("permissions");
+        List<String> internalAliasesToRequest = new ArrayList<>();
+
+        if (requested != null) {
+            try {
+                List<String> rawList = requested.toList();
+                for (Object item : rawList) {
+                    if (!(item instanceof String)) continue;
+                    String alias = ((String) item).trim().toLowerCase();
+                    if ("notifications".equals(alias) && Build.VERSION.SDK_INT < 33) {
+                        continue;
+                    }
+                    if (
+                        "microphone".equals(alias) ||
+                        "camera".equals(alias) ||
+                        "location".equals(alias) ||
+                        "notifications".equals(alias) ||
+                        "media".equals(alias)
+                    ) {
+                        String internalAlias = normalizeInternalAlias(alias);
+                        if (getPermissionState(internalAlias) != PermissionState.GRANTED) {
+                            markPermissionRequested(alias);
+                            internalAliasesToRequest.add(internalAlias);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Fall through to current state report
+            }
+        }
+
+        if (internalAliasesToRequest.isEmpty()) {
+            resolvePermissionStates(call, false);
+            return;
+        }
+
+        requestPermissionForAliases(
+            internalAliasesToRequest.toArray(new String[0]),
+            call,
+            "handlePermissionsResult"
+        );
+    }
+
+    @PermissionCallback
+    private void handlePermissionsResult(PluginCall call) {
+        resolvePermissionStates(call, true);
+    }
+
+    private void resolvePermissionStates(PluginCall call, boolean afterRequest) {
+        JSObject ret = new JSObject();
+        String[] publicAliases = new String[] {
+            "microphone",
+            "camera",
+            "location",
+            "notifications",
+            "media"
+        };
+        for (String alias : publicAliases) {
+            ret.put(alias, evaluateAliasStatus(alias, afterRequest));
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void showIncomingCallNotification(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+        String callerName = call.getString("callerName", "Looma Caller");
+        String callType = call.getString("callType", "Voice call");
+        String callId = call.getString("callId", "");
+
+        try {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) {
+                call.reject("NotificationManager unavailable");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(
+                    CALL_CHANNEL_ID,
+                    "Incoming Calls",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                channel.setDescription("High-priority notifications for incoming Looma calls");
+                channel.enableVibration(true);
+                Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+                channel.setSound(ringtoneUri, audioAttributes);
+                manager.createNotificationChannel(channel);
+            }
+
+            Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            if (launchIntent == null) {
+                launchIntent = new Intent(context, MainActivity.class);
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            launchIntent.putExtra("callId", callId);
+
+            int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, launchIntent, pendingFlags);
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CALL_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.sym_action_call)
+                .setContentTitle(callerName)
+                .setContentText("Incoming " + callType + " on Looma")
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setAutoCancel(true)
+                .setOngoing(true)
+                .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true);
+
+            manager.notify(CALL_NOTIFICATION_ID, builder.build());
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject("Failed to show incoming call notification", ex);
+        }
+    }
+
+    @PluginMethod
+    public void cancelIncomingCallNotification(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(CALL_NOTIFICATION_ID);
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android activity is not available.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            Uri uri = Uri.fromParts("package", activity.getPackageName(), null);
+            intent.setData(uri);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject("Unable to open Android application settings.", ex);
+        }
     }
 
     @Override

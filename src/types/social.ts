@@ -181,33 +181,69 @@ export interface CallParticipant {
   videoTrackName?: string;
 }
 
-export interface CallSession {
-  callId?: string;
-  chatId: string;
-  title: string;
-  callerId?: string;
-  callerName?: string;
-  callerAvatar?: string;
-  isAudioOnly: boolean;
-  active: boolean;
-  status?: 'ringing' | 'active' | 'ended';
-  isMuted: boolean;
-  isVideoOff: boolean;
-  isScreenSharing: boolean;
-  participants: CallParticipant[];
-  startedAtMs: number;
-}
+export type CallStatus =
+  | 'ringing'
+  | 'answered'
+  | 'declined'
+  | 'cancelled'
+  | 'no_answer'
+  | 'ended'
+  | 'active';
 
-export interface IncomingCallInvite {
-  callId: string;
+export interface CallRecord {
+  id: string;
+  roomId: string;
   chatId: string;
   title: string;
   callerId: string;
   callerName: string;
   callerAvatar: string;
+  calleeId: string;
+  isAudioOnly: boolean;
+  status: CallStatus;
+  startedAt: number;
+  answeredAt: number | null;
+  endedAt: number | null;
+  memberIds: string[];
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface CallSession {
+  callId?: string;
+  roomId?: string;
+  chatId: string;
+  title: string;
+  callerId?: string;
+  callerName?: string;
+  callerAvatar?: string;
+  calleeId?: string;
+  isAudioOnly: boolean;
+  active: boolean;
+  status?: CallStatus;
+  isMuted: boolean;
+  isVideoOff: boolean;
+  isScreenSharing: boolean;
+  participants: CallParticipant[];
+  startedAtMs: number;
+  startedAt?: number;
+  answeredAt?: number | null;
+  endedAt?: number | null;
+}
+
+export interface IncomingCallInvite {
+  callId: string;
+  roomId?: string;
+  chatId: string;
+  title: string;
+  callerId: string;
+  callerName: string;
+  callerAvatar: string;
+  calleeId?: string;
   isAudioOnly: boolean;
   memberIds: string[];
   createdAtMs: number;
+  startedAt?: number;
 }
 
 export type NotificationType =
@@ -216,7 +252,8 @@ export type NotificationType =
   | 'message'
   | 'follow'
   | 'system'
-  | 'mention';
+  | 'mention'
+  | 'call';
 
 export interface AppNotification {
   id: string;

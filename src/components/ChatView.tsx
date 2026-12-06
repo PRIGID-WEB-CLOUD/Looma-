@@ -6,6 +6,7 @@ import {
   Building2,
   Check,
   CheckCheck,
+  Copy,
   ExternalLink,
   Flag,
   Globe,
@@ -13,6 +14,7 @@ import {
   MapPin,
   MessageSquare,
   Mic,
+  MoreVertical,
   Pause,
   Phone,
   PhoneOff,
@@ -41,6 +43,7 @@ import type {
   BusinessChatThread,
 } from '../types/businessChat';
 import type {
+  CallRecord,
   ChatMessage,
   ChatReadReceipt,
   ChatThread,
@@ -48,9 +51,11 @@ import type {
   UserProfile,
 } from '../types/social';
 import {
+  buildConsolidatedCallEntries,
   extractFirstUrl,
   filterActiveTypingUids,
   filterUsersByQuery,
+  formatEndedCallDurationLine,
   formatGifMessage,
   formatLastMessageSnippet,
   formatRelativeTime,
@@ -64,6 +69,7 @@ import {
   parseMissedCallMessage,
   parseRichUrl,
   parseVoiceNote,
+  resolveCallMessageDisplay,
   resolveThreadReadStatus,
   type CuratedGif,
 } from '../utils/socialLogic';
@@ -161,6 +167,8 @@ interface ChatViewProps {
   ) => Promise<void>;
   callsEnabled?: boolean;
   voiceNotesEnabled?: boolean;
+  callRecordsById?: Record<string, CallRecord>;
+  onConversationOpenChange?: (open: boolean) => void;
   onOpenBusinessProfile?: (slug: string) => void;
   onOpenProduct?: (productId: string) => void;
 }
@@ -315,7 +323,7 @@ function GifBubble({
   );
 }
 
-function CallBubble({
+function CompactLiveCallBubble({
   isAudioOnly,
   title,
   mine,
@@ -329,81 +337,121 @@ function CallBubble({
   onJoin: () => void;
 }) {
   return (
-    <div className="space-y-2.5 min-w-[220px]">
-      <div className="flex items-center gap-3">
+    <div
+      className={`rounded-2xl px-3.5 py-2.5 shadow-2xs max-w-sm flex items-center justify-between gap-3 ${
+        mine
+          ? 'bg-blue-600 text-white rounded-br-xs'
+          : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-xs'
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <div
-          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-            mine ? 'bg-white/20 text-white' : 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+            mine
+              ? 'bg-white/20 text-white'
+              : 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
           }`}
         >
-          {isAudioOnly ? <Phone className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+          {isAudioOnly ? (
+            <Phone className="w-4 h-4" />
+          ) : (
+            <Video className="w-4 h-4" />
+          )}
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
-            {isAudioOnly ? 'Voice Call Room' : 'Video Call Room'}
+        <div className="min-w-0">
+          <p
+            className={`text-[11px] font-semibold uppercase tracking-wider ${
+              mine ? 'text-white/80' : 'text-blue-600 dark:text-blue-400'
+            }`}
+          >
+            {isAudioOnly ? 'Voice call' : 'Video call'} · Live
           </p>
-          <p className="font-display text-sm font-bold truncate">{title}</p>
+          <p className="text-xs font-semibold truncate">{title}</p>
         </div>
       </div>
       <button
         type="button"
         disabled={disabled}
         onClick={onJoin}
-        className={`w-full min-h-[38px] px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed ${
+        className={`min-h-[32px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition ${
           mine
             ? 'bg-white text-blue-600 hover:bg-white/90 shadow-sm'
-            : 'bg-blue-600 hover:bg-blue-700 text-white'
-        }`}
+            : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
+        } disabled:opacity-50 disabled:cursor-not-allowed`}
       >
-        {isAudioOnly ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-        <span>{disabled ? 'Calls Paused' : 'Join Call'}</span>
+        <span>{disabled ? 'Paused' : 'Join Call'}</span>
       </button>
     </div>
   );
 }
 
-function MissedCallBubble({
+function CompactUnansweredCallBubble({
   isAudioOnly,
   title,
-  mine,
-  disabled = false,
-  onCallBack,
+  label,
+  alignment,
+  onAction,
 }: {
   isAudioOnly: boolean;
   title: string;
-  mine: boolean;
-  disabled?: boolean;
-  onCallBack: () => void;
+  label: string;
+  alignment: 'right' | 'left' | 'center';
+  onAction: () => void;
 }) {
+  const isCaller = alignment === 'right';
   return (
-    <div className="space-y-2.5 min-w-[220px]">
-      <div className="flex items-center gap-3">
+    <div
+      className={`rounded-2xl px-3.5 py-2.5 shadow-2xs max-w-sm flex items-center justify-between gap-3 ${
+        isCaller
+          ? 'bg-blue-600 text-white rounded-br-xs'
+          : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-xs'
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <div
-          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-            mine ? 'bg-white/20 text-white' : 'bg-rose-600/15 text-rose-600 dark:text-rose-400'
+          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+            isCaller ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-500'
           }`}
         >
-          {isAudioOnly ? <PhoneOff className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
+          {isCaller ? (
+            isAudioOnly ? (
+              <Phone className="w-4 h-4 text-white" />
+            ) : (
+              <Video className="w-4 h-4 text-white" />
+            )
+          ) : isAudioOnly ? (
+            <PhoneOff className="w-4 h-4 text-rose-500" />
+          ) : (
+            <VideoOff className="w-4 h-4 text-rose-500" />
+          )}
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-80 text-rose-500">
-            Missed {isAudioOnly ? 'Voice' : 'Video'} Call
+        <div className="min-w-0">
+          <p
+            className={`text-xs font-semibold truncate ${
+              isCaller ? 'text-white' : 'text-slate-900 dark:text-white'
+            }`}
+          >
+            {label}
           </p>
-          <p className="font-display text-sm font-bold truncate">{title}</p>
+          <p
+            className={`text-[11px] truncate ${
+              isCaller ? 'text-white/70' : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {title}
+          </p>
         </div>
       </div>
       <button
         type="button"
-        disabled={disabled}
-        onClick={onCallBack}
-        className={`w-full min-h-[38px] px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed ${
-          mine
-            ? 'bg-white text-rose-600 hover:bg-white/90 shadow-sm'
-            : 'bg-rose-600 hover:bg-rose-700 text-white'
+        onClick={onAction}
+        className={`min-h-[32px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition ${
+          isCaller
+            ? 'bg-white text-blue-600 hover:bg-white/90 shadow-sm'
+            : 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
         }`}
       >
-        {isAudioOnly ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-        <span>{disabled ? 'Calls Paused' : 'Call Back'}</span>
+        <span>{isCaller ? 'Call again' : 'Call back'}</span>
       </button>
     </div>
   );
@@ -476,6 +524,8 @@ export function ChatView({
   onReportChat,
   callsEnabled = true,
   voiceNotesEnabled = true,
+  callRecordsById = {},
+  onConversationOpenChange,
   onOpenBusinessProfile,
   onOpenProduct,
 }: ChatViewProps) {
@@ -510,6 +560,69 @@ export function ChatView({
   const [mobileShowThread, setMobileShowThread] = useState(
     Boolean(initialThreadId || initialBusinessChatId)
   );
+  const [personalOverflowOpen, setPersonalOverflowOpen] = useState(false);
+  const [messageActionMenu, setMessageActionMenu] = useState<{
+    isOpen: boolean;
+    canDelete: boolean;
+    textToCopy: string;
+    onDelete?: () => void;
+  } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const isConvOpen = Boolean(mobileShowThread && selectedTarget);
+    onConversationOpenChange?.(isConvOpen);
+    return () => {
+      onConversationOpenChange?.(false);
+    };
+  }, [mobileShowThread, selectedTarget, onConversationOpenChange]);
+
+  const handleStartLongPress = (
+    text: string,
+    canDelete: boolean,
+    onDelete?: () => void
+  ) => {
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      setMessageActionMenu({
+        isOpen: true,
+        canDelete,
+        textToCopy: text,
+        onDelete,
+      });
+    }, 500);
+  };
+
+  const handleCancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleContextMenuMessage = (
+    e: React.MouseEvent,
+    text: string,
+    canDelete: boolean,
+    onDelete?: () => void
+  ) => {
+    e.preventDefault();
+    setMessageActionMenu({
+      isOpen: true,
+      canDelete,
+      textToCopy: text,
+      onDelete,
+    });
+  };
+
+  const handleCopyMessageText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore
+    }
+    setMessageActionMenu(null);
+  };
   const [draft, setDraft] = useState('');
   const [threadSearch, setThreadSearch] = useState('');
   const [showNewPicker, setShowNewPicker] = useState(false);
@@ -1187,11 +1300,12 @@ export function ChatView({
       return;
     }
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        setChatComposerError('Voice recording is not supported in this browser.');
+      const { acquireVoiceNoteStream } = await import('../utils/mediaPermissions');
+      const { stream, error } = await acquireVoiceNoteStream();
+      if (!stream) {
+        setChatComposerError(error || 'Microphone access was denied or unavailable.');
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
         : 'audio/mp4';
@@ -1903,23 +2017,23 @@ export function ChatView({
                         key={msg.id}
                         className="group flex items-center justify-center gap-1.5 my-2"
                       >
-                        <div className="max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-600 dark:text-slate-300 text-center">
+                        <div
+                          onContextMenu={(e) =>
+                            handleContextMenuMessage(e, msg.text, canDeleteMsg, () =>
+                              setPendingBizDelete({ kind: 'message', message: msg })
+                            )
+                          }
+                          onTouchStart={() =>
+                            handleStartLongPress(msg.text, canDeleteMsg, () =>
+                              setPendingBizDelete({ kind: 'message', message: msg })
+                            )
+                          }
+                          onTouchEnd={handleCancelLongPress}
+                          onTouchMove={handleCancelLongPress}
+                          className="max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-600 dark:text-slate-300 text-center select-text"
+                        >
                           {msg.text}
                         </div>
-                        {canDeleteMsg && (
-                          <button
-                            type="button"
-                            data-testid="biz-msg-delete-btn"
-                            aria-label="Delete message"
-                            title="Delete message"
-                            onClick={() =>
-                              setPendingBizDelete({ kind: 'message', message: msg })
-                            }
-                            className="min-h-[28px] min-w-[28px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        )}
                       </div>
                     );
                   }
@@ -1934,21 +2048,6 @@ export function ChatView({
                       msg.senderAvatar
                     : activeBizPerspective.counterpartyAvatar;
 
-                  const deleteBtn = canDeleteMsg ? (
-                    <button
-                      type="button"
-                      data-testid="biz-msg-delete-btn"
-                      aria-label="Delete message"
-                      title="Delete message"
-                      onClick={() =>
-                        setPendingBizDelete({ kind: 'message', message: msg })
-                      }
-                      className="min-h-[28px] min-w-[28px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0 self-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  ) : null;
-
                   return (
                     <div
                       key={msg.id}
@@ -1960,7 +2059,6 @@ export function ChatView({
                           mine ? 'justify-end' : 'justify-start'
                         }`}
                       >
-                        {mine && deleteBtn}
                         {!mine && (
                           <div className="w-7 shrink-0">
                             <Avatar
@@ -1976,7 +2074,19 @@ export function ChatView({
                           </div>
                         )}
                         <div
-                          className={`rounded-2xl px-3.5 py-2 text-sm space-y-1.5 ${
+                          onContextMenu={(e) =>
+                            handleContextMenuMessage(e, msg.text, canDeleteMsg, () =>
+                              setPendingBizDelete({ kind: 'message', message: msg })
+                            )
+                          }
+                          onTouchStart={() =>
+                            handleStartLongPress(msg.text, canDeleteMsg, () =>
+                              setPendingBizDelete({ kind: 'message', message: msg })
+                            )
+                          }
+                          onTouchEnd={handleCancelLongPress}
+                          onTouchMove={handleCancelLongPress}
+                          className={`rounded-2xl px-3.5 py-2 text-sm space-y-1.5 select-text ${
                             mine
                               ? 'bg-blue-600 text-white rounded-br-xs'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-xs'
@@ -2051,7 +2161,6 @@ export function ChatView({
                             </button>
                           )}
                         </div>
-                        {!mine && deleteBtn}
                       </div>
                       <span className="text-[10px] text-slate-400 mt-1 px-1 tabular-nums">
                         {mine && activeBizPerspective.actingAsBusiness
@@ -2150,7 +2259,7 @@ export function ChatView({
                         setBizDraft(text);
                       }
                     }}
-                    className="p-3 flex items-center gap-2"
+                    className="p-3 pb-[calc(0.75rem+var(--looma-safe-bottom,0px))] flex items-center gap-2"
                   >
                     <button
                       type="button"
@@ -2192,7 +2301,7 @@ export function ChatView({
                       type="submit"
                       disabled={!bizDraft.trim() || sendingBizMessage}
                       aria-label="Send message"
-                      className="min-h-[40px] min-w-[40px] rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white flex items-center justify-center cursor-pointer transition shrink-0"
+                      className="min-h-[40px] min-w-[40px] rounded-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center cursor-pointer transition shrink-0"
                     >
                       <Send className="w-4 h-4 ml-0.5" aria-hidden="true" />
                     </button>
@@ -2207,12 +2316,15 @@ export function ChatView({
               data-testid="active-thread-header"
               className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 shadow-sm"
             >
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => setMobileShowThread(false)}
+                  onClick={() => {
+                    setMobileShowThread(false);
+                    setSelectedTarget(null);
+                  }}
                   aria-label="Back to conversations"
-                  className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-5 h-5" aria-hidden="true" />
                 </button>
@@ -2220,7 +2332,7 @@ export function ChatView({
                   type="button"
                   onClick={() => setShowChatInfo(true)}
                   aria-label={`View information for ${activeThread.title}`}
-                  className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-xl py-0.5 pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+                  className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-xl py-0.5 pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex-1"
                 >
                   <div className="relative shrink-0">
                     <Avatar
@@ -2230,9 +2342,9 @@ export function ChatView({
                       online={Boolean(activeStatus?.isOnline)}
                     />
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-sm font-semibold truncate flex items-center gap-1.5 min-w-0 text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                      <span className="truncate">{activeThread.title}</span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-sm font-semibold flex items-center gap-1.5 text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors flex-wrap">
+                      <span>{activeThread.title}</span>
                       {!activeThread.isGroup &&
                         activeThread.partnerUid &&
                         verifiedUidSet.has(activeThread.partnerUid) && (
@@ -2245,7 +2357,7 @@ export function ChatView({
                         />
                       )}
                     </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       {activeStatus?.isOnline ? (
                         <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                           Active now
@@ -2268,22 +2380,12 @@ export function ChatView({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {activeThread.isGroup && (
-                  <button
-                    type="button"
-                    onClick={() => setShowChatInfo(true)}
-                    aria-label="Manage group participants"
-                    className="min-h-[38px] w-[38px] rounded-full text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center justify-center cursor-pointer transition-colors"
-                  >
-                    <UserPlus className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
                 {callsEnabled && (
                   <>
                     <button
                       type="button"
                       onClick={() => onStartCall(activeThread, true)}
-                      aria-label="Start audio call"
+                      aria-label="Start voice call"
                       className="min-h-[38px] w-[38px] rounded-full text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center justify-center cursor-pointer transition-colors"
                     >
                       <Phone className="w-4 h-4" aria-hidden="true" />
@@ -2298,28 +2400,62 @@ export function ChatView({
                     </button>
                   </>
                 )}
-                {onReportChat && (
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => {
-                      setReportFeedback(null);
-                      setReportReason('');
-                      setShowReportModal(true);
-                    }}
-                    aria-label="Report conversation"
-                    className="min-h-[38px] w-[38px] rounded-full text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center cursor-pointer transition-colors"
+                    onClick={() => setPersonalOverflowOpen((prev) => !prev)}
+                    aria-label="More conversation options"
+                    className="min-h-[38px] w-[38px] rounded-full text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors"
                   >
-                    <Flag className="w-4 h-4" aria-hidden="true" />
+                    <MoreVertical className="w-4 h-4" aria-hidden="true" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowChatInfo(true)}
-                  aria-label="Chat information"
-                  className="min-h-[38px] w-[38px] rounded-full text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <Info className="w-4 h-4" aria-hidden="true" />
-                </button>
+                  {personalOverflowOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-1.5 w-48 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-30 py-1.5 text-xs font-medium"
+                      onMouseLeave={() => setPersonalOverflowOpen(false)}
+                    >
+                      {activeThread.isGroup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPersonalOverflowOpen(false);
+                            setShowChatInfo(true);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                          <span>Add members</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPersonalOverflowOpen(false);
+                          setShowChatInfo(true);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Info className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        <span>Chat information</span>
+                      </button>
+                      {onReportChat && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPersonalOverflowOpen(false);
+                            setReportFeedback(null);
+                            setReportReason('');
+                            setShowReportModal(true);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left flex items-center gap-2.5 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 cursor-pointer"
+                        >
+                          <Flag className="w-4 h-4 text-red-600 dark:text-red-400" />
+                          <span>Report conversation</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -2360,36 +2496,127 @@ export function ChatView({
             )}
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-white dark:bg-slate-900">
-              {activeMessages.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-sm text-slate-400 gap-2">
-                  <Avatar src={activeThread.partnerAvatar} name={activeThread.title} size="lg" />
-                  <p className="font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5 max-w-full min-w-0">
-                    <span className="truncate">{activeThread.title}</span>
-                    {!activeThread.isGroup &&
-                      activeThread.partnerUid &&
-                      verifiedUidSet.has(activeThread.partnerUid) && (
-                        <VerifiedBadge size={14} />
-                      )}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    Say hello to start the conversation!
-                  </p>
-                </div>
-              ) : (
-                activeMessages.map((msg, idx) => {
+              {(() => {
+                const { visibleMessages, callEntriesByMessageId } =
+                  buildConsolidatedCallEntries({
+                    messages: activeMessages,
+                    callRecordsById,
+                    activeCallId: null,
+                  });
+
+                if (visibleMessages.length === 0) {
+                  return (
+                    <div className="h-full flex flex-col items-center justify-center text-sm text-slate-400 gap-2">
+                      <Avatar src={activeThread.partnerAvatar} name={activeThread.title} size="lg" />
+                      <p className="font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5 max-w-full min-w-0">
+                        <span className="truncate">{activeThread.title}</span>
+                        {!activeThread.isGroup &&
+                          activeThread.partnerUid &&
+                          verifiedUidSet.has(activeThread.partnerUid) && (
+                            <VerifiedBadge size={14} />
+                          )}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Say hello to start the conversation!
+                      </p>
+                    </div>
+                  );
+                }
+
+                return visibleMessages.map((msg, idx) => {
+                  const callEntry = callEntriesByMessageId[msg.id];
+                  if (callEntry) {
+                    const callDisplay = resolveCallMessageDisplay({
+                      viewerId: profile.uid,
+                      callerId: callEntry.callerId,
+                      calleeId: callEntry.calleeId,
+                      roomId: callEntry.roomId,
+                      isAudioOnly: callEntry.isAudioOnly,
+                      title: callEntry.title,
+                      status: callEntry.status,
+                      isLive: callEntry.isLive,
+                      startedAt: callEntry.startedAt,
+                      answeredAt: callEntry.answeredAt,
+                      endedAt: callEntry.endedAt,
+                    });
+
+                    if (callDisplay.kind === 'ended_line') {
+                      return (
+                        <div key={msg.id} className="w-full flex justify-center my-2 py-0.5">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 px-3 py-1 rounded-full bg-slate-100/80 dark:bg-slate-800/60 select-none">
+                            {callDisplay.label}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const isCaller = callDisplay.isCaller;
+                    const callerAvatar = callEntry.callerAvatar;
+                    const callerName = callEntry.callerName;
+                    const nextMsg = visibleMessages[idx + 1];
+                    const isLastInGroup = !nextMsg || nextMsg.senderId !== msg.senderId;
+
+                    return (
+                      <div
+                        key={msg.id}
+                        data-testid={isCaller ? 'call-item-outgoing' : 'call-item-incoming'}
+                        className={`group flex flex-col ${
+                          isCaller ? 'items-end' : 'items-start'
+                        } ${isLastInGroup ? 'mb-3' : 'mb-1'}`}
+                      >
+                        <div
+                          className={`flex items-end gap-2 max-w-[85%] sm:max-w-[75%] ${
+                            isCaller ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
+                          {!isCaller && (
+                            <div className="w-7 shrink-0">
+                              {isLastInGroup ? (
+                                <Avatar src={callerAvatar} name={callerName} size="sm" />
+                              ) : (
+                                <div className="w-7" />
+                              )}
+                            </div>
+                          )}
+                          {callDisplay.kind === 'live_card' ? (
+                            <CompactLiveCallBubble
+                              isAudioOnly={callDisplay.isAudioOnly}
+                              title={callDisplay.roomTitle}
+                              mine={isCaller}
+                              disabled={!callsEnabled}
+                              onJoin={() =>
+                                callsEnabled &&
+                                onStartCall(activeThread, callDisplay.isAudioOnly)
+                              }
+                            />
+                          ) : (
+                            <CompactUnansweredCallBubble
+                              isAudioOnly={callDisplay.isAudioOnly}
+                              title={callDisplay.roomTitle}
+                              label={callDisplay.label}
+                              alignment={callDisplay.alignment}
+                              onAction={() =>
+                                callsEnabled &&
+                                onStartCall(activeThread, callDisplay.isAudioOnly)
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   const mine = msg.senderId === profile.uid;
-                  const nextMsg = activeMessages[idx + 1];
+                  const nextMsg = visibleMessages[idx + 1];
                   const isLastInGroup = !nextMsg || nextMsg.senderId !== msg.senderId;
                   const isLastMine =
                     mine &&
-                    idx === activeMessages.map((m) => m.senderId).lastIndexOf(profile.uid);
+                    idx === visibleMessages.map((m) => m.senderId).lastIndexOf(profile.uid);
 
                   const voiceData = parseVoiceNote(msg.text);
                   const gifData = parseGifMessage(msg.text);
-                  const callData = parseCallMessage(msg.text);
-                  const missedCallData = parseMissedCallMessage(msg.text);
                   const urlMatch =
-                    !voiceData && !gifData && !callData && !missedCallData
+                    !voiceData && !gifData
                       ? extractFirstUrl(msg.text)
                       : null;
 
@@ -2416,25 +2643,6 @@ export function ChatView({
                     Boolean(onDeleteMessage) &&
                     canDeletePersonalChatMessage(activeThread, msg, profile.uid);
 
-                  const personalDeleteBtn = canDeletePersonalMsg ? (
-                    <button
-                      type="button"
-                      data-testid="personal-msg-delete-btn"
-                      aria-label="Delete message"
-                      title="Delete message"
-                      onClick={() =>
-                        setPendingBizDelete({
-                          kind: 'personal_message',
-                          thread: activeThread,
-                          message: msg,
-                        })
-                      }
-                      className="min-h-[28px] min-w-[28px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0 self-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  ) : null;
-
                   return (
                     <div
                       key={msg.id}
@@ -2448,7 +2656,6 @@ export function ChatView({
                           mine ? 'justify-end' : 'justify-start'
                         }`}
                       >
-                        {mine && personalDeleteBtn}
                         {!mine && (
                           <div className="w-7 shrink-0">
                             {isLastInGroup ? (
@@ -2463,7 +2670,27 @@ export function ChatView({
                           </div>
                         )}
                         <div
-                          className={`rounded-2xl px-3.5 py-2 text-sm shadow-2xs ${
+                          onContextMenu={(e) =>
+                            handleContextMenuMessage(e, msg.text, canDeletePersonalMsg, () =>
+                              setPendingBizDelete({
+                                kind: 'personal_message',
+                                thread: activeThread,
+                                message: msg,
+                              })
+                            )
+                          }
+                          onTouchStart={() =>
+                            handleStartLongPress(msg.text, canDeletePersonalMsg, () =>
+                              setPendingBizDelete({
+                                kind: 'personal_message',
+                                thread: activeThread,
+                                message: msg,
+                              })
+                            )
+                          }
+                          onTouchEnd={handleCancelLongPress}
+                          onTouchMove={handleCancelLongPress}
+                          className={`rounded-2xl px-3.5 py-2 text-sm shadow-2xs select-text ${
                             mine
                               ? 'bg-blue-600 text-white rounded-br-xs'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-xs'
@@ -2491,27 +2718,6 @@ export function ChatView({
                               caption={gifData.caption}
                               mine={mine}
                             />
-                          ) : callData ? (
-                            <CallBubble
-                              isAudioOnly={callData.isAudioOnly}
-                              title={callData.title}
-                              mine={mine}
-                              disabled={!callsEnabled}
-                              onJoin={() =>
-                                callsEnabled && onStartCall(activeThread, callData.isAudioOnly)
-                              }
-                            />
-                          ) : missedCallData ? (
-                            <MissedCallBubble
-                              isAudioOnly={missedCallData.isAudioOnly}
-                              title={missedCallData.title}
-                              mine={mine}
-                              disabled={!callsEnabled}
-                              onCallBack={() =>
-                                callsEnabled &&
-                                onStartCall(activeThread, missedCallData.isAudioOnly)
-                              }
-                            />
                           ) : (
                             <div>
                               <p className="leading-relaxed break-words">{msg.text}</p>
@@ -2519,7 +2725,6 @@ export function ChatView({
                             </div>
                           )}
                         </div>
-                        {!mine && personalDeleteBtn}
                       </div>
 
                       {isLastMine && (() => {
@@ -2560,8 +2765,8 @@ export function ChatView({
                       })()}
                     </div>
                   );
-                })
-              )}
+                });
+              })()}
 
               {activeFailedMessages.map((failed) => (
                 <div key={failed.id} className="flex flex-col items-end mb-2">
@@ -2686,7 +2891,7 @@ export function ChatView({
             ) : (
               <form
                 onSubmit={handleSend}
-                className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900"
+                className="p-3 pb-[calc(0.75rem+var(--looma-safe-bottom,0px))] border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900"
               >
                 <button
                   type="button"
@@ -2728,7 +2933,7 @@ export function ChatView({
                   type="submit"
                   disabled={!draft.trim() || sendingMessage}
                   aria-label="Send message"
-                  className="min-h-[40px] min-w-[40px] rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white flex items-center justify-center cursor-pointer transition shadow-sm"
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center cursor-pointer transition shadow-sm"
                 >
                   <Send className="w-4 h-4 ml-0.5" aria-hidden="true" />
                 </button>
@@ -2799,7 +3004,7 @@ export function ChatView({
           data-testid="chat-user-list-fullscreen"
           className="fixed inset-0 z-50 h-[100dvh] w-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
         >
-          <header className="h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+          <header className="looma-safe-header-bar min-h-[4rem] px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -2970,7 +3175,7 @@ export function ChatView({
           </div>
 
           {/* Full-Screen Responsive Directory Grid */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="looma-safe-footer-bar flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="max-w-6xl mx-auto w-full">
               {pickerMode === 'group' ? (
                 filteredGroupUsers.length === 0 ? (
@@ -3142,7 +3347,7 @@ export function ChatView({
           {pickerMode === 'group' && (
             <form
               onSubmit={handleCreateGroup}
-              className="shrink-0 px-4 sm:px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-3"
+              className="looma-safe-footer-bar shrink-0 px-4 sm:px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-3"
             >
               <p className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                 {selectedGroupIds.length} member
@@ -3380,6 +3585,55 @@ export function ChatView({
                     : 'Delete Message'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {messageActionMenu?.isOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Message options"
+          onClick={() => setMessageActionMenu(null)}
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-2.5 space-y-1.5 animate-in zoom-in-95 duration-150"
+          >
+            <p className="px-3 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              Message options
+            </p>
+            <button
+              type="button"
+              onClick={() => handleCopyMessageText(messageActionMenu.textToCopy)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <Copy className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <span>Copy text</span>
+            </button>
+            {messageActionMenu.canDelete && messageActionMenu.onDelete && (
+              <button
+                type="button"
+                data-testid="personal-msg-delete-btn"
+                onClick={() => {
+                  const deleteFn = messageActionMenu.onDelete;
+                  setMessageActionMenu(null);
+                  deleteFn?.();
+                }}
+                className="w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                <span>Delete message</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMessageActionMenu(null)}
+              className="w-full min-h-[36px] px-3.5 rounded-xl flex items-center justify-center text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

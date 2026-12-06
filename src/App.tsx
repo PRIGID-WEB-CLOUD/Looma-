@@ -51,7 +51,10 @@ import {
   type LegalDocId,
 } from './utils/legalLogic';
 import {
+  buildAuthModeUrl,
   getTabRoutePath,
+  isAuthPath,
+  resolveAuthModeFromUrl,
   resolveRouteAccess,
 } from './utils/workspaceAccess';
 import {
@@ -71,6 +74,7 @@ import { OrbitSyncOverlay } from './components/OrbitSyncOverlay';
 import { DeferredMount } from './components/DeferredMount';
 import { RightRailSkeleton, RouteSkeleton } from './components/SkeletonScreens';
 import { scheduleIdlePrefetch } from './utils/routePrefetch';
+import { syncSystemBarsAndSafeArea } from './utils/safeAreaInsets';
 import { useInitialization } from './app/initialization';
 import { InitializationScreen } from './app/startup/InitializationScreen';
 
@@ -195,6 +199,18 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void syncSystemBarsAndSafeArea(store.theme);
+    const onViewportChange = () => {
+      void syncSystemBarsAndSafeArea(store.theme);
+    };
+    window.addEventListener('orientationchange', onViewportChange);
+    return () => {
+      window.removeEventListener('orientationchange', onViewportChange);
+    };
+  }, [store.theme]);
+
   return (
     <>
       {mapsQuotaExceeded && (
@@ -273,9 +289,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       ? new URLSearchParams(window.location.search)
       : null;
   const onboardingParam = searchParams?.get('onboarding') === '1';
-  const authQuery = searchParams?.get('auth');
   const initialAuthMode: AuthMode =
-    authQuery === 'signup' ? 'signup' : 'signin';
+    typeof window !== 'undefined'
+      ? resolveAuthModeFromUrl(window.location.pathname, window.location.search)
+      : 'signin';
 
   const [routeLocation, setRouteLocation] = useState<{
     pathname: string;
@@ -355,6 +372,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activeBusinessChatId, setActiveBusinessChatId] = useState<string | null>(null);
+  const [isChatConversationOpen, setIsChatConversationOpen] = useState(false);
 
   const [selectedPublicProfile, setSelectedPublicProfile] =
     useState<UserProfile | null>(null);
@@ -516,6 +534,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       isBusinessMode ? 'business' : 'normal'
     );
     setActiveTab(safeTab);
+    if (safeTab !== 'messages') {
+      setIsChatConversationOpen(false);
+    }
     if (safeTab === 'profile' && isBusinessMode && activeBusinessProfile) {
       setSelectedBusinessSlug(activeBusinessProfile.slug);
       navigateToPath('/profile');
@@ -568,7 +589,24 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     ]
   );
 
-  // Enforce Protected Workspace Redirect: unauthenticated visitors hitting /feed, /messages, /settings, /admin, etc. are moved to /auth cleanly
+  // Sync authMode with URL (/auth?mode=signup) on initial load, deep links, and browser back/forward navigation
+  useEffect(() => {
+    if (
+      isAuthPath(routeLocation.pathname) ||
+      routeLocation.pathname === '/' ||
+      routeAccess.surface === 'auth'
+    ) {
+      const nextUrlMode = resolveAuthModeFromUrl(
+        routeLocation.pathname,
+        routeLocation.search
+      );
+      setAuthMode((prev) => (prev === nextUrlMode ? prev : nextUrlMode));
+    }
+  }, [routeAccess.surface, routeLocation.pathname, routeLocation.search]);
+
+  // Enforce Protected Workspace Redirect & Signed-In Auth Redirect:
+  // - Unauthenticated visitors hitting protected routes are moved to /auth cleanly
+  // - Already signed-in users on /auth (or /) are redirected straight to the feed (/feed)
   useEffect(() => {
     if (routeAccess.surface === 'auth' && routeAccess.protectedNotice) {
       pendingProtectedPathRef.current = routeAccess.returnToPath || '/feed';
@@ -576,7 +614,23 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       if (routeLocation.pathname !== '/auth') {
         navigateToPath('/auth', true);
       }
-    } else if (routeAccess.surface !== 'auth' && store.isAuthorized) {
+      return;
+    }
+
+    if (
+      store.authReady &&
+      store.isAuthorized &&
+      store.profile.onboardingCompleted &&
+      (isAuthPath(routeLocation.pathname) || routeLocation.pathname === '/')
+    ) {
+      const target = pendingProtectedPathRef.current || '/feed';
+      pendingProtectedPathRef.current = null;
+      setProtectedRedirectNotice(null);
+      navigateToPath(target, true);
+      return;
+    }
+
+    if (routeAccess.surface !== 'auth' && store.isAuthorized) {
       setProtectedRedirectNotice(null);
     }
   }, [
@@ -584,8 +638,26 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     routeAccess.returnToPath,
     routeAccess.surface,
     routeLocation.pathname,
+    store.authReady,
     store.isAuthorized,
+    store.profile.onboardingCompleted,
   ]);
+
+  // Keep status bar and gesture bar areas matched to the active page background color
+  const isOnAuthSurface =
+    !activeLegalDoc &&
+    (appStage === 'auth' || !store.isAuthorized || routeAccess.surface === 'auth');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const pageBgColor = isOnAuthSurface
+      ? store.theme === 'dark'
+        ? '#020617'
+        : '#FFFFFF'
+      : store.theme === 'dark'
+        ? '#080C14'
+        : '#F8F9FC';
+    void syncSystemBarsAndSafeArea(store.theme, pageBgColor);
+  }, [isOnAuthSurface, store.theme]);
 
   // Keep workspace activeTab & URL sub-params aligned and block personal-only routes/deep links in Business mode
   useEffect(() => {
@@ -1008,7 +1080,6 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   };
 
   const handleOpenMention = (handle: string) => {
-    if (isBusinessMode) return;
     const clean = handle.toLowerCase().replace(/^@+/, '');
     if (clean === store.profile.handle.toLowerCase()) {
       selectWorkspaceTab('profile');
@@ -1225,8 +1296,8 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   if (!store.isAuthorized && (routeAccess.surface === 'marketplace' || routeAccess.surface === 'business-profile')) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 looma-stage-enter">
-        <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-          <div className="max-w-7xl mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+          <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 md:px-6 flex items-center justify-between gap-4">
             <button
               type="button"
               onClick={() => navigateToPath('/marketplace')}
@@ -1354,11 +1425,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           mode={authMode}
           onModeChange={(nextMode) => {
             setAuthMode(nextMode);
-            if (routeLocation.pathname === '/auth') {
-              navigateToPath(
-                nextMode === 'signup' ? '/auth?mode=signup' : '/auth',
-                true
-              );
+            const targetUrl = buildAuthModeUrl(nextMode, routeLocation.search);
+            const currentFull = `${routeLocation.pathname}${routeLocation.search}`;
+            if (currentFull !== targetUrl) {
+              navigateToPath(targetUrl, false);
             }
           }}
           consent={signupConsent}
@@ -1460,7 +1530,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   if (store.memberModeration?.status === 'suspended' && !isUserAdmin) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-        <header className="h-16 px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4">
+        <header className="box-content h-16 pt-[var(--looma-safe-top,0px)] px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4">
           <LoomaLogo />
           <button
             type="button"
@@ -1793,6 +1863,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           businessProfile={activeBusinessProfile}
           role={role}
           activeTab={effectiveBusinessTab}
+          isConversationOpen={isChatConversationOpen}
           unreadBusinessNotifications={unreadBusinessNotifications}
           unreadBusinessChats={unreadBusinessChats}
           theme={store.theme}
@@ -2027,8 +2098,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 mutedChatIds={store.mutedChatIds}
                 pushEnabled={store.pushEnabled}
                 onlineUserIds={store.onlineUserIds}
-                communityUsers={[]}
-                chatUsers={[]}
+                communityUsers={store.communityUsers}
+                chatUsers={store.allKnownChatUsers}
+                callRecordsById={store.callRecordsById}
+                onConversationOpenChange={setIsChatConversationOpen}
                 initialThreadId={null}
                 isFirebaseBacked={
                   Boolean(store.firebaseUser) && !store.isLocalAutostart
@@ -2196,6 +2269,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           profile={store.profile}
           isUserAdmin={isUserAdmin}
           activeTab={activeTab}
+          isConversationOpen={isChatConversationOpen}
           publicProfileReturnTab={publicProfileReturnTab}
           unreadNotifications={unreadCount}
           friendsCount={store.connections.friends.length}
@@ -2663,6 +2737,8 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onlineUserIds={store.onlineUserIds}
                 communityUsers={store.communityUsers}
                 chatUsers={store.allKnownChatUsers}
+                callRecordsById={store.callRecordsById}
+                onConversationOpenChange={setIsChatConversationOpen}
                 initialThreadId={activeChatId}
                 isFirebaseBacked={
                   Boolean(store.firebaseUser) && !store.isLocalAutostart
@@ -3050,7 +3126,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             canPublishAsBusiness={
               isBusinessMode && accountCapabilities.business.publishBusinessPost
             }
-            communityUsers={isBusinessMode ? [] : store.communityUsers}
+            communityUsers={store.communityUsers}
             savedHashtags={store.savedHashtags}
             categories={store.categories}
             voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}

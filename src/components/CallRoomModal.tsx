@@ -27,6 +27,15 @@ import {
   resolveCallStatusPresentation,
   validateIceServersConfig,
 } from '../utils/callsLogic';
+import {
+  acquireCallMediaStream,
+  consumePreacquiredCallMediaStream,
+  ensureNativeAppPermissions,
+  isNativeCapacitorRuntime,
+  openNativeAppPermissionSettings,
+  preacquireCallMediaStream,
+  releasePreacquiredCallMediaStream,
+} from '../utils/mediaPermissions';
 import { Avatar } from './Avatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -58,59 +67,6 @@ interface CallRoomModalProps {
 }
 
 type SfuConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'error';
-
-function createFallbackMediaStream(
-  displayName: string,
-  isAudioOnly: boolean
-): MediaStream {
-  const tracks: MediaStreamTrack[] = [];
-
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (AudioCtx) {
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const dst = ctx.createMediaStreamDestination();
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      osc.connect(gain);
-      gain.connect(dst);
-      osc.start();
-      const audioTrack = dst.stream.getAudioTracks()[0];
-      if (audioTrack) tracks.push(audioTrack);
-    }
-  } catch {
-    // Ignore audio context restriction errors
-  }
-
-  if (!isAudioOnly && typeof document !== 'undefined') {
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 360;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = 'bold 32px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(displayName || 'Looma', canvas.width / 2, canvas.height / 2);
-      }
-      const canvasStream = canvas.captureStream ? canvas.captureStream(15) : null;
-      const videoTrack = canvasStream?.getVideoTracks()[0];
-      if (videoTrack) tracks.push(videoTrack);
-    } catch {
-      // Ignore canvas stream errors
-    }
-  }
-
-  return new MediaStream(tracks);
-}
 
 function RemoteVideoPlayer({
   stream,
@@ -221,7 +177,10 @@ export function CallRoomModal({
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [isUsingFallbackStream, setIsUsingFallbackStream] = useState(false);
+  const [hasHardwareStream, setHasHardwareStream] = useState(false);
+  const [hardwarePermissionStatus, setHardwarePermissionStatus] = useState<
+    'granted' | 'denied' | 'blocked'
+  >('granted');
   const [cfSessionId, setCfSessionId] = useState<string | null>(null);
   const [cfStatus, setCfStatus] = useState<SfuConnectionStatus>('connecting');
   const [cfError, setCfError] = useState<string | null>(null);
@@ -268,12 +227,12 @@ export function CallRoomModal({
   const joinedParticipantsCount =
     session?.participants.filter((p) => p.connectionState === 'joined').length || 0;
 
-  // Call timer starts only when session.status === 'active' and at least 2 parties have accepted/joined
+  // Call timer starts only when session.status is active/answered and at least 2 parties have accepted/joined
   useEffect(() => {
     if (
       !session ||
       !session.active ||
-      session.status !== 'active' ||
+      (session.status !== 'active' && session.status !== 'answered') ||
       joinedParticipantsCount < 2
     ) {
       setElapsedSec(0);
@@ -324,6 +283,7 @@ export function CallRoomModal({
   // Main hardware capture + authenticated Cloudflare Calls WebRTC negotiation
   useEffect(() => {
     if (!session || !session.active) {
+      releasePreacquiredCallMediaStream();
       if (localStreamRef.current) {
         for (const track of localStreamRef.current.getTracks()) {
           track.stop();
@@ -338,6 +298,7 @@ export function CallRoomModal({
         return null;
       });
       setCameraError(null);
+      setHasHardwareStream(true);
       setCfSessionId(null);
       cfSessionIdRef.current = null;
       sessionTokenRef.current = null;
@@ -358,72 +319,49 @@ export function CallRoomModal({
     const idempotencyKey = `looma-${callId}-${profile.uid}-${retryNonce}`;
 
     const initMediaAndSignaling = async () => {
-      let stream: MediaStream | null = null;
-      let hardwareIssue: string | null = null;
-
-      // 1. Request hardware camera / microphone
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: !session.isAudioOnly,
-            audio: true,
+      // 1. Consume pre-acquired gesture stream or request real hardware camera / microphone
+      const preacquiredPromise = consumePreacquiredCallMediaStream(
+        session.isAudioOnly
+      );
+      const mediaResult = preacquiredPromise
+        ? await preacquiredPromise
+        : await acquireCallMediaStream({
+            isAudioOnly: session.isAudioOnly,
+            isVideoOff: session.isVideoOff,
           });
-        } catch (err) {
-          if (!session.isAudioOnly) {
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({
-                video: false,
-                audio: true,
-              });
-              hardwareIssue =
-                'Camera permission denied or unavailable. Running with audio only.';
-            } catch {
-              const name = err instanceof Error ? err.name : '';
-              hardwareIssue =
-                name === 'NotAllowedError'
-                  ? 'Camera and microphone permissions were denied by your browser.'
-                  : 'No active camera or microphone detected by your browser.';
-            }
-          } else {
-            const name = err instanceof Error ? err.name : '';
-            hardwareIssue =
-              name === 'NotAllowedError'
-                ? 'Microphone permission was denied by your browser.'
-                : 'No active microphone detected by your browser.';
-          }
-        }
-      } else {
-        hardwareIssue = 'This browser does not support getUserMedia hardware capture.';
-      }
 
-      if (!stream) {
-        stream = createFallbackMediaStream(profile.displayName, session.isAudioOnly);
-        setIsUsingFallbackStream(true);
-        setCameraError(
-          hardwareIssue
-            ? `${hardwareIssue} Using silent fallback stream.`
-            : 'Using fallback media stream. Click Retry Hardware to attach mic/cam.'
-        );
-      } else {
-        setIsUsingFallbackStream(false);
-        setCameraError(hardwareIssue);
-      }
+      const stream = mediaResult.stream;
 
       if (cancelled) {
-        for (const track of stream.getTracks()) track.stop();
+        if (stream) {
+          for (const track of stream.getTracks()) track.stop();
+        }
         return;
       }
 
-      for (const track of stream.getAudioTracks()) {
-        track.enabled = !session.isMuted;
+      if (!stream) {
+        setHasHardwareStream(false);
+        setHardwarePermissionStatus(mediaResult.permissionStatus || 'denied');
+        setCameraError(
+          mediaResult.error ||
+            'Microphone access is needed for calls.'
+        );
+        localStreamRef.current = null;
+        setLocalStream(null);
+      } else {
+        setHasHardwareStream(true);
+        setHardwarePermissionStatus('granted');
+        setCameraError(mediaResult.warning);
+        for (const track of stream.getAudioTracks()) {
+          track.enabled = !session.isMuted;
+        }
+        for (const track of stream.getVideoTracks()) {
+          track.enabled = !session.isAudioOnly && !session.isVideoOff;
+        }
+        activeStream = stream;
+        localStreamRef.current = stream;
+        setLocalStream(stream);
       }
-      for (const track of stream.getVideoTracks()) {
-        track.enabled = !session.isAudioOnly && !session.isVideoOff;
-      }
-
-      activeStream = stream;
-      localStreamRef.current = stream;
-      setLocalStream(stream);
 
       // 2. Require authenticated Firebase ID token before calling protected Calls endpoints
       setCfStatus('connecting');
@@ -566,98 +504,105 @@ export function CallRoomModal({
           });
         };
 
-        for (const track of stream.getTracks()) {
-          pc.addTrack(track, stream);
-        }
+        if (stream && stream.getTracks().length > 0) {
+          for (const track of stream.getTracks()) {
+            pc.addTrack(track, stream);
+          }
 
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
 
-        if (pc.iceGatheringState !== 'complete') {
-          await new Promise<void>((resolve) => {
-            const onState = () => {
-              if (pc.iceGatheringState === 'complete') {
+          if (pc.iceGatheringState !== 'complete') {
+            await new Promise<void>((resolve) => {
+              const onState = () => {
+                if (pc.iceGatheringState === 'complete') {
+                  pc.removeEventListener('icegatheringstatechange', onState);
+                  resolve();
+                }
+              };
+              pc.addEventListener('icegatheringstatechange', onState);
+              window.setTimeout(() => {
                 pc.removeEventListener('icegatheringstatechange', onState);
                 resolve();
-              }
-            };
-            pc.addEventListener('icegatheringstatechange', onState);
-            window.setTimeout(() => {
-              pc.removeEventListener('icegatheringstatechange', onState);
-              resolve();
-            }, 1400);
-          });
-        }
-
-        if (cancelled) return;
-
-        const audioName = `audio-${profile.uid}`;
-        const videoName = `video-${profile.uid}`;
-        let hasAudio = false;
-        let hasVideo = false;
-        const trackRequests = pc
-          .getTransceivers()
-          .filter((t) => t.sender.track)
-          .map((t, i) => {
-            const kind = t.sender.track?.kind === 'video' ? 'video' : 'audio';
-            if (kind === 'audio') hasAudio = true;
-            if (kind === 'video') hasVideo = true;
-            return {
-              location: 'local' as const,
-              mid: t.mid || String(i),
-              trackName: kind === 'audio' ? audioName : videoName,
-            };
-          });
-
-        audioTrackNameRef.current = hasAudio ? audioName : '';
-        videoTrackNameRef.current = hasVideo ? videoName : '';
-
-        const sdpToSend = pc.localDescription?.sdp || offer.sdp || '';
-        const pubRes = await fetch(
-          `/api/calls/sessions/${encodeURIComponent(newSessionId)}/tracks/new`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${idToken}`,
-              'X-Call-Session-Token': newSessionToken,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              sessionDescription: {
-                type: 'offer',
-                sdp: sdpToSend,
-              },
-              tracks: trackRequests,
-            }),
+              }, 1400);
+            });
           }
-        );
 
-        const pubData = (await pubRes.json().catch(() => ({}))) as {
-          sessionDescription?: { type: string; sdp: string };
-          tracks?: Array<{ mid?: string; errorCode?: string; errorDescription?: string }>;
-          error?: string;
-          errorCode?: string;
-          errorDescription?: string;
-        };
+          if (cancelled) return;
 
-        const trackFailure = Array.isArray(pubData.tracks)
-          ? pubData.tracks.find((t) => Boolean(t.errorCode || t.errorDescription))
-          : undefined;
+          const audioName = `audio-${profile.uid}`;
+          const videoName = `video-${profile.uid}`;
+          let hasAudio = false;
+          let hasVideo = false;
+          const trackRequests = pc
+            .getTransceivers()
+            .filter((t) => t.sender.track)
+            .map((t, i) => {
+              const kind = t.sender.track?.kind === 'video' ? 'video' : 'audio';
+              if (kind === 'audio') hasAudio = true;
+              if (kind === 'video') hasVideo = true;
+              return {
+                location: 'local' as const,
+                mid: t.mid || String(i),
+                trackName: kind === 'audio' ? audioName : videoName,
+              };
+            });
 
-        if (!pubRes.ok || !pubData.sessionDescription || pubData.errorCode || trackFailure) {
-          throw new Error(extractCallsErrorMessage(pubData, pubRes.status));
+          audioTrackNameRef.current = hasAudio ? audioName : '';
+          videoTrackNameRef.current = hasVideo ? videoName : '';
+
+          const sdpToSend = pc.localDescription?.sdp || offer.sdp || '';
+          const pubRes = await fetch(
+            `/api/calls/sessions/${encodeURIComponent(newSessionId)}/tracks/new`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+                'X-Call-Session-Token': newSessionToken,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                sessionDescription: {
+                  type: 'offer',
+                  sdp: sdpToSend,
+                },
+                tracks: trackRequests,
+              }),
+            }
+          );
+
+          const pubData = (await pubRes.json().catch(() => ({}))) as {
+            sessionDescription?: { type: string; sdp: string };
+            tracks?: Array<{ mid?: string; errorCode?: string; errorDescription?: string }>;
+            error?: string;
+            errorCode?: string;
+            errorDescription?: string;
+          };
+
+          const trackFailure = Array.isArray(pubData.tracks)
+            ? pubData.tracks.find((t) => Boolean(t.errorCode || t.errorDescription))
+            : undefined;
+
+          if (!pubRes.ok || !pubData.sessionDescription || pubData.errorCode || trackFailure) {
+            throw new Error(extractCallsErrorMessage(pubData, pubRes.status));
+          }
+
+          await pc.setRemoteDescription(
+            new RTCSessionDescription(
+              pubData.sessionDescription as RTCSessionDescriptionInit
+            )
+          );
+
+          publishedMidsRef.current = trackRequests.map((t) => t.mid);
+        } else {
+          audioTrackNameRef.current = '';
+          videoTrackNameRef.current = '';
+          publishedMidsRef.current = [];
         }
 
-        await pc.setRemoteDescription(
-          new RTCSessionDescription(
-            pubData.sessionDescription as RTCSessionDescriptionInit
-          )
-        );
-
-        publishedMidsRef.current = trackRequests.map((t) => t.mid);
         if (cancelled) return;
 
-        // Only transition to connected strictly after SFU session + SDP answer succeed
+        // Transition to connected once SFU session is ready
         setCfStatus('connected');
         setCfError(null);
 
@@ -960,45 +905,47 @@ export function CallRoomModal({
     }
 
     let cancelled = false;
-    void navigator.mediaDevices
-      .getUserMedia({ video: true, audio: false })
-      .then(async (camStream) => {
-        if (cancelled) {
-          for (const t of camStream.getTracks()) t.stop();
-          return;
+    void (async () => {
+      await ensureNativeAppPermissions(['camera']);
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
+      if (cancelled) {
+        for (const t of camStream.getTracks()) t.stop();
+        return;
+      }
+      const newVideoTrack = camStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+      const baseStream = localStreamRef.current || new MediaStream();
+      baseStream.addTrack(newVideoTrack);
+      localStreamRef.current = baseStream;
+      const updatedStream = new MediaStream(baseStream.getTracks());
+      setLocalStream(updatedStream);
+      setHasHardwareStream(true);
+      setCameraError(null);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = updatedStream;
+      }
+      if (peerConnRef.current) {
+        const videoSender =
+          peerConnRef.current
+            .getSenders()
+            .find((s) => s.track?.kind === 'video') ||
+          peerConnRef.current
+            .getTransceivers()
+            .find(
+              (t) =>
+                t.sender.track?.kind === 'video' ||
+                t.receiver.track?.kind === 'video'
+            )?.sender;
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack).catch(() => {});
+        } else {
+          peerConnRef.current.addTrack(newVideoTrack, updatedStream);
         }
-        const newVideoTrack = camStream.getVideoTracks()[0];
-        if (!newVideoTrack) return;
-        const baseStream = localStreamRef.current || new MediaStream();
-        baseStream.addTrack(newVideoTrack);
-        localStreamRef.current = baseStream;
-        const updatedStream = new MediaStream(baseStream.getTracks());
-        setLocalStream(updatedStream);
-        setIsUsingFallbackStream(false);
-        setCameraError(null);
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = updatedStream;
-        }
-        if (peerConnRef.current) {
-          const videoSender =
-            peerConnRef.current
-              .getSenders()
-              .find((s) => s.track?.kind === 'video') ||
-            peerConnRef.current
-              .getTransceivers()
-              .find(
-                (t) =>
-                  t.sender.track?.kind === 'video' ||
-                  t.receiver.track?.kind === 'video'
-              )?.sender;
-          if (videoSender) {
-            await videoSender.replaceTrack(newVideoTrack).catch(() => {});
-          } else {
-            peerConnRef.current.addTrack(newVideoTrack, updatedStream);
-          }
-        }
-      })
-      .catch(() => {});
+      }
+    })().catch(() => {});
 
     return () => {
       cancelled = true;
@@ -1019,22 +966,40 @@ export function CallRoomModal({
   };
 
   const handleRetryHardware = async () => {
+    const preacquired = await preacquireCallMediaStream(session.isAudioOnly);
+    if (!preacquired.stream) {
+      setHasHardwareStream(false);
+      setHardwarePermissionStatus(preacquired.permissionStatus || 'denied');
+      setCameraError(
+        preacquired.error ||
+          'Microphone access is needed for calls.'
+      );
+      return;
+    }
+
+    setHardwarePermissionStatus('granted');
+
+    if (publishedMidsRef.current.length === 0 || !peerConnRef.current) {
+      // Trigger full signaling setup consuming the newly pre-acquired stream
+      setRetryNonce((n) => n + 1);
+      return;
+    }
+
+    const hwStream = consumePreacquiredCallMediaStream(session.isAudioOnly)
+      ? (await consumePreacquiredCallMediaStream(session.isAudioOnly))?.stream ||
+        preacquired.stream
+      : preacquired.stream;
+
     try {
-      const hwStream = await navigator.mediaDevices.getUserMedia({
-        video: !session.isAudioOnly && !session.isVideoOff,
-        audio: true,
-      });
-      if (peerConnRef.current) {
-        const nextAudio = hwStream.getAudioTracks()[0];
-        const nextVideo = hwStream.getVideoTracks()[0];
-        for (const transceiver of peerConnRef.current.getTransceivers()) {
-          const kind =
-            transceiver.sender.track?.kind || transceiver.receiver.track?.kind;
-          if (kind === 'audio' && nextAudio) {
-            await transceiver.sender.replaceTrack(nextAudio);
-          } else if (kind === 'video' && nextVideo) {
-            await transceiver.sender.replaceTrack(nextVideo);
-          }
+      const nextAudio = hwStream.getAudioTracks()[0];
+      const nextVideo = hwStream.getVideoTracks()[0];
+      for (const transceiver of peerConnRef.current.getTransceivers()) {
+        const kind =
+          transceiver.sender.track?.kind || transceiver.receiver.track?.kind;
+        if (kind === 'audio' && nextAudio) {
+          await transceiver.sender.replaceTrack(nextAudio);
+        } else if (kind === 'video' && nextVideo) {
+          await transceiver.sender.replaceTrack(nextVideo);
         }
       }
       if (localStreamRef.current) {
@@ -1042,13 +1007,13 @@ export function CallRoomModal({
       }
       localStreamRef.current = hwStream;
       setLocalStream(hwStream);
-      setIsUsingFallbackStream(false);
+      setHasHardwareStream(true);
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = hwStream;
       }
-      setCameraError(null);
+      setCameraError(preacquired.warning);
     } catch {
-      setCameraError('Microphone/camera access still blocked by browser permissions.');
+      setRetryNonce((n) => n + 1);
     }
   };
 
@@ -1061,6 +1026,15 @@ export function CallRoomModal({
     sessionStatus: session.status || 'active',
     cfStatus,
   });
+
+  const hasLocalAudioTrack = Boolean(
+    hasHardwareStream && localStream && localStream.getAudioTracks().length > 0
+  );
+  const localMicLabel = !hasLocalAudioTrack
+    ? 'Mic unavailable'
+    : session.isMuted
+      ? 'Muted'
+      : 'Mic active';
 
   const getPeerStatusText = (peer: CallParticipant) =>
     peer.connectionState === 'declined'
@@ -1082,8 +1056,11 @@ export function CallRoomModal({
   }, [verifiedUserIds, profile.isVerified, profile.uid]);
 
   const renderLocalVideoTile = (className: string, isCompact = false) => {
+    const hasLocalVideoTrack =
+      Boolean(localStream && localStream.getVideoTracks().length > 0);
     const showAvatarPlaceholder =
-      (session.isVideoOff || isUsingFallbackStream) && !session.isScreenSharing;
+      (session.isVideoOff || !hasHardwareStream || !hasLocalVideoTrack) &&
+      !session.isScreenSharing;
     return (
       <div
         className={`relative rounded-2xl bg-[#0D121D] border border-white/[0.08] overflow-hidden flex flex-col items-center justify-center ${className}`}
@@ -1106,18 +1083,18 @@ export function CallRoomModal({
                   {verifiedSet.has(profile.uid) && <VerifiedBadge size={14} />}
                 </p>
                 <p className="text-xs text-slate-400 inline-flex items-center justify-center gap-1.5 flex-wrap">
-                  {session.isMuted ? (
+                  {session.isMuted || !hasLocalAudioTrack ? (
                     <MicOff className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
                   ) : (
                     <Mic className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                   )}
                   <span>
-                    {isUsingFallbackStream
+                    {!hasHardwareStream || !hasLocalVideoTrack
                       ? 'Camera unavailable'
                       : 'Camera off'}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{session.isMuted ? 'Muted' : 'Mic active'}</span>
+                  <span>{localMicLabel}</span>
                 </p>
               </div>
             )}
@@ -1266,7 +1243,7 @@ export function CallRoomModal({
       />
 
       {/* Minimal Studio Top Bar */}
-      <header className="relative z-20 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+      <header className="relative z-20 looma-safe-header-bar h-16 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
         <div className="min-w-0 flex flex-col justify-center">
           <h2 className="font-display text-sm sm:text-base font-semibold tracking-tight text-white truncate">
             {session.title}
@@ -1357,8 +1334,18 @@ export function CallRoomModal({
                       onClick={handleRetryHardware}
                       className="min-h-[32px] px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 font-semibold cursor-pointer text-xs transition-colors whitespace-nowrap"
                     >
-                      Retry Hardware
+                      Try again
                     </button>
+                    {(hardwarePermissionStatus === 'blocked' ||
+                      isNativeCapacitorRuntime()) && (
+                      <button
+                        type="button"
+                        onClick={() => void openNativeAppPermissionSettings()}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white font-semibold cursor-pointer text-xs transition-colors whitespace-nowrap"
+                      >
+                        Open Settings
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setCameraError(null)}
@@ -1402,12 +1389,13 @@ export function CallRoomModal({
                   : profile.avatarUrl;
                 const focalStatus = primaryPartner
                   ? getPeerStatusText(primaryPartner)
-                  : isUsingFallbackStream
-                    ? 'Microphone unavailable · Waiting for others'
+                  : !hasLocalAudioTrack
+                    ? 'Microphone access is needed for calls'
                     : session.isMuted
                       ? 'Your microphone is muted'
                       : 'Calling · Ready for conversation';
-                const isLiveVoice = cfStatus === 'connected' && !session.isMuted;
+                const isLiveVoice =
+                  cfStatus === 'connected' && hasLocalAudioTrack && !session.isMuted;
 
                 return (
                   <div className="flex flex-col items-center text-center max-w-md w-full space-y-7">
@@ -1447,7 +1435,7 @@ export function CallRoomModal({
                     </div>
 
                     <div className="flex items-center justify-center gap-2 text-xs text-slate-400">
-                      {session.isMuted ? (
+                      {session.isMuted || !hasLocalAudioTrack ? (
                         <MicOff className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
                       ) : (
                         <Mic className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
@@ -1455,7 +1443,7 @@ export function CallRoomModal({
                       <span>{profile.displayName} (You)</span>
                       {verifiedSet.has(profile.uid) && <VerifiedBadge size={12} />}
                       <span aria-hidden="true">·</span>
-                      <span>{session.isMuted ? 'Muted' : 'Mic active'}</span>
+                      <span data-testid="call-local-mic-status">{localMicLabel}</span>
                     </div>
                   </div>
                 );
@@ -1473,15 +1461,15 @@ export function CallRoomModal({
                         {verifiedSet.has(profile.uid) && <VerifiedBadge size={13} />}
                       </p>
                       <p className="text-xs text-slate-400 inline-flex items-center justify-center gap-1">
-                        {session.isMuted ? (
+                        {session.isMuted || !hasLocalAudioTrack ? (
                           <>
                             <MicOff className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-                            <span>Muted</span>
+                            <span>{localMicLabel}</span>
                           </>
                         ) : (
                           <>
                             <Mic className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                            <span>Mic active</span>
+                            <span>{localMicLabel}</span>
                           </>
                         )}
                       </p>
@@ -1610,16 +1598,12 @@ export function CallRoomModal({
                           )}
                         </p>
                         <p className="text-[11px] text-slate-400 truncate">
-                          {isSelf
-                            ? session.isMuted
-                              ? 'Muted'
-                              : 'Mic active'
-                            : getPeerStatusText(p)}
+                          {isSelf ? localMicLabel : getPeerStatusText(p)}
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {(isSelf ? session.isMuted : p.isMuted) ? (
+                      {(isSelf ? session.isMuted || !hasLocalAudioTrack : p.isMuted) ? (
                         <MicOff className="w-4 h-4 text-rose-400" aria-hidden="true" />
                       ) : (
                         <Mic className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -1640,7 +1624,7 @@ export function CallRoomModal({
       </div>
 
       {/* Floating Studio Control Dock */}
-      <footer className="relative z-30 px-4 pt-2 pb-5 shrink-0 flex justify-center">
+      <footer className="relative z-30 px-4 pt-2 looma-safe-footer-bar shrink-0 flex justify-center">
         <div className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-2xl bg-[#101522]/90 backdrop-blur-2xl border border-white/[0.1] shadow-2xl max-w-full">
           <button
             type="button"

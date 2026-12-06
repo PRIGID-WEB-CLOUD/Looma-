@@ -8,6 +8,17 @@
 }
 
 @layer base {
+  :root {
+    --safe-area-inset-top: env(safe-area-inset-top, 0px);
+    --safe-area-inset-right: env(safe-area-inset-right, 0px);
+    --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-area-inset-left: env(safe-area-inset-left, 0px);
+    --looma-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+    --looma-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+    --looma-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+    --looma-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  }
+
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
@@ -20,6 +31,33 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Shared system-bar / safe-area utilities used across headers, bottom nav, and full-screen modals */
+.looma-safe-top {
+  padding-top: var(--looma-safe-top, 0px);
+}
+
+.looma-safe-bottom {
+  padding-bottom: var(--looma-safe-bottom, 0px);
+}
+
+.looma-safe-header-bar {
+  box-sizing: content-box;
+  padding-top: var(--looma-safe-top, 0px);
+}
+
+.looma-safe-overlay-top {
+  padding-top: calc(0.75rem + var(--looma-safe-top, 0px));
+}
+
+.looma-safe-footer-bar {
+  padding-bottom: calc(0.875rem + var(--looma-safe-bottom, 0px));
+}
+
+.looma-safe-bottom-nav {
+  box-sizing: content-box;
+  padding-bottom: var(--looma-safe-bottom, 0px);
 }
 
 @keyframes looma-orbit-rotate {

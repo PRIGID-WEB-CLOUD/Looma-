@@ -216,8 +216,8 @@ export function OnboardingFlow({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Studio Top Bar */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto h-full flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+        <div className="max-w-5xl mx-auto h-14 md:h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <LoomaLogo />
             <span className="hidden sm:inline text-xs text-slate-400 dark:text-slate-500">

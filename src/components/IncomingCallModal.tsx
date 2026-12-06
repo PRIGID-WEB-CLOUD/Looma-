@@ -90,7 +90,7 @@ export function IncomingCallModal({
       aria-modal="true"
       aria-label={`Incoming ${invite.isAudioOnly ? 'audio' : 'video'} call from ${invite.callerName}`}
       data-testid="incoming-call-modal"
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 rounded-2xl bg-[#0D121E]/95 border border-white/[0.12] text-white p-5 shadow-2xl backdrop-blur-2xl space-y-5 looma-stage-enter"
+      className="fixed bottom-[calc(1rem+var(--looma-safe-bottom,0px))] right-4 left-4 sm:left-auto sm:w-96 z-50 rounded-2xl bg-[#0D121E]/95 border border-white/[0.12] text-white p-5 shadow-2xl backdrop-blur-2xl space-y-5 looma-stage-enter"
     >
       <div className="flex items-center gap-4">
         <div className="relative shrink-0">

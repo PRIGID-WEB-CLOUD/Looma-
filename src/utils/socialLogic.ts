@@ -1,6 +1,8 @@
 import type {
   AccountType,
   AppNotification,
+  CallRecord,
+  CallStatus,
   ChatMessage,
   ChatReadReceipt,
   ChatThread,
@@ -2126,18 +2128,94 @@ export function parseGifMessage(text: string): GifMessagePayload | null {
   return null;
 }
 
-export interface CallMessagePayload {
+export interface CallMessageMeta {
+  status?: CallStatus;
+  callerId?: string;
+  calleeId?: string;
+  startedAt?: number;
+  answeredAt?: number | null;
+  endedAt?: number | null;
+  roomId?: string;
+}
+
+export interface CallMessagePayload extends CallMessageMeta {
   callId: string;
+  roomId?: string;
   isAudioOnly: boolean;
   title: string;
+}
+
+function encodeCallMetaSuffix(meta?: CallMessageMeta): string {
+  if (!meta) return '';
+  const pairs: string[] = [];
+  if (meta.status) pairs.push(`status=${encodeURIComponent(meta.status)}`);
+  if (meta.callerId) pairs.push(`callerId=${encodeURIComponent(meta.callerId)}`);
+  if (meta.calleeId) pairs.push(`calleeId=${encodeURIComponent(meta.calleeId)}`);
+  if (typeof meta.startedAt === 'number' && Number.isFinite(meta.startedAt)) {
+    pairs.push(`startedAt=${Math.floor(meta.startedAt)}`);
+  }
+  if (typeof meta.answeredAt === 'number' && Number.isFinite(meta.answeredAt)) {
+    pairs.push(`answeredAt=${Math.floor(meta.answeredAt)}`);
+  }
+  if (typeof meta.endedAt === 'number' && Number.isFinite(meta.endedAt)) {
+    pairs.push(`endedAt=${Math.floor(meta.endedAt)}`);
+  }
+  return pairs.length > 0 ? `|${pairs.join('|')}` : '';
+}
+
+function splitTitleAndCallMeta(rawTail: string): {
+  title: string;
+  meta: CallMessageMeta;
+} {
+  const segments = rawTail.split('|');
+  const titlePart = segments[0]?.trim() || 'Looma Call';
+  const meta: CallMessageMeta = {};
+
+  for (let i = 1; i < segments.length; i++) {
+    const seg = segments[i].trim();
+    const eqIdx = seg.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = seg.slice(0, eqIdx).trim();
+    const val = decodeURIComponent(seg.slice(eqIdx + 1).trim());
+    if (
+      key === 'status' &&
+      (val === 'ringing' ||
+        val === 'answered' ||
+        val === 'declined' ||
+        val === 'cancelled' ||
+        val === 'no_answer' ||
+        val === 'ended' ||
+        val === 'active')
+    ) {
+      meta.status = val;
+    } else if (key === 'callerId' && val) {
+      meta.callerId = val;
+    } else if (key === 'calleeId' && val) {
+      meta.calleeId = val;
+    } else if (key === 'startedAt') {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) meta.startedAt = n;
+    } else if (key === 'answeredAt') {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) meta.answeredAt = n;
+    } else if (key === 'endedAt') {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) meta.endedAt = n;
+    }
+  }
+
+  return { title: titlePart, meta };
 }
 
 export function formatCallMessage(
   callId: string,
   isAudioOnly: boolean,
-  title: string = 'Looma Call'
+  title: string = 'Looma Call',
+  meta?: CallMessageMeta
 ): string {
-  return `[call:${callId.trim()}:${isAudioOnly ? 'voice' : 'video'}:${title.trim()}]`;
+  const cleanTitle = (title || 'Looma Call').replace(/\|/g, ' ').trim() || 'Looma Call';
+  const suffix = encodeCallMetaSuffix(meta);
+  return `[call:${callId.trim()}:${isAudioOnly ? 'voice' : 'video'}:${cleanTitle}${suffix}]`;
 }
 
 export function parseCallMessage(text: string): CallMessagePayload | null {
@@ -2149,17 +2227,21 @@ export function parseCallMessage(text: string): CallMessagePayload | null {
   if (parts.length < 2) return null;
   const callId = parts[0].trim();
   const mode = parts[1].trim().toLowerCase();
-  const title = parts.slice(2).join(':').trim() || 'Looma Call';
+  const rawTail = parts.slice(2).join(':').trim() || 'Looma Call';
   if (!callId) return null;
+  const { title, meta } = splitTitleAndCallMeta(rawTail);
   return {
     callId,
+    ...(meta.roomId ? { roomId: meta.roomId } : {}),
     isAudioOnly: mode === 'voice' || mode === 'audio',
     title,
+    ...meta,
   };
 }
 
-export interface MissedCallMessagePayload {
+export interface MissedCallMessagePayload extends CallMessageMeta {
   callId: string;
+  roomId?: string;
   isAudioOnly: boolean;
   title: string;
 }
@@ -2167,9 +2249,12 @@ export interface MissedCallMessagePayload {
 export function formatMissedCallMessage(
   callId: string,
   isAudioOnly: boolean,
-  title: string = 'Looma Call'
+  title: string = 'Looma Call',
+  meta?: CallMessageMeta
 ): string {
-  return `[missed-call:${callId.trim()}:${isAudioOnly ? 'voice' : 'video'}:${title.trim()}]`;
+  const cleanTitle = (title || 'Looma Call').replace(/\|/g, ' ').trim() || 'Looma Call';
+  const suffix = encodeCallMetaSuffix(meta);
+  return `[missed-call:${callId.trim()}:${isAudioOnly ? 'voice' : 'video'}:${cleanTitle}${suffix}]`;
 }
 
 export function parseMissedCallMessage(text: string): MissedCallMessagePayload | null {
@@ -2181,13 +2266,341 @@ export function parseMissedCallMessage(text: string): MissedCallMessagePayload |
   if (parts.length < 2) return null;
   const callId = parts[0].trim();
   const mode = parts[1].trim().toLowerCase();
-  const title = parts.slice(2).join(':').trim() || 'Looma Call';
+  const rawTail = parts.slice(2).join(':').trim() || 'Looma Call';
   if (!callId) return null;
+  const { title, meta } = splitTitleAndCallMeta(rawTail);
   return {
     callId,
+    ...(meta.roomId ? { roomId: meta.roomId } : {}),
     isAudioOnly: mode === 'voice' || mode === 'audio',
     title,
+    ...meta,
   };
+}
+
+export function formatEndedCallDurationLine(params: {
+  isAudioOnly: boolean;
+  startedAt: number;
+  answeredAt?: number | null;
+  endedAt?: number | null;
+}): string {
+  const prefix = params.isAudioOnly ? 'Voice call' : 'Video call';
+  const startBase =
+    typeof params.answeredAt === 'number' && params.answeredAt > 0
+      ? params.answeredAt
+      : params.startedAt;
+  const endBase =
+    typeof params.endedAt === 'number' && params.endedAt >= startBase
+      ? params.endedAt
+      : startBase + 60_000;
+  const durationSec = Math.max(1, Math.round((endBase - startBase) / 1000));
+  const durationMin = Math.max(1, Math.round(durationSec / 60));
+  return `${prefix} · ${durationMin} min`;
+}
+
+export interface ResolvedCallChatDisplay {
+  kind: 'live_card' | 'unanswered_card' | 'ended_line';
+  alignment: 'right' | 'left' | 'center';
+  bubbleTone: 'sent_blue' | 'received_gray' | 'centered_gray';
+  isCaller: boolean;
+  callerId: string;
+  calleeId: string;
+  roomId: string;
+  isAudioOnly: boolean;
+  status: CallStatus;
+  label: string;
+  roomTitle: string;
+  buttonLabel: 'Join Call' | 'Call again' | 'Call back' | null;
+  showMissedIcon: boolean;
+}
+
+export function resolveCallMessageDisplay(params: {
+  viewerId: string;
+  callerId: string;
+  calleeId?: string;
+  roomId: string;
+  isAudioOnly: boolean;
+  status: CallStatus;
+  isLive: boolean;
+  title: string;
+  startedAt: number;
+  answeredAt?: number | null;
+  endedAt?: number | null;
+}): ResolvedCallChatDisplay {
+  const isCaller = Boolean(params.viewerId && params.callerId && params.viewerId === params.callerId);
+  const alignment: 'right' | 'left' = isCaller ? 'right' : 'left';
+  const bubbleTone: 'sent_blue' | 'received_gray' = isCaller ? 'sent_blue' : 'received_gray';
+  const kindWord = params.isAudioOnly ? 'voice' : 'video';
+  const capitalKind = params.isAudioOnly ? 'Voice call' : 'Video call';
+
+  if (
+    params.isLive &&
+    (params.status === 'ringing' ||
+      params.status === 'answered' ||
+      params.status === 'active')
+  ) {
+    return {
+      kind: 'live_card',
+      alignment,
+      bubbleTone,
+      isCaller,
+      callerId: params.callerId,
+      calleeId: params.calleeId || '',
+      roomId: params.roomId,
+      isAudioOnly: params.isAudioOnly,
+      status: params.status,
+      label: capitalKind,
+      roomTitle: params.title,
+      buttonLabel: 'Join Call',
+      showMissedIcon: false,
+    };
+  }
+
+  if (params.status === 'ended') {
+    return {
+      kind: 'ended_line',
+      alignment: 'center',
+      bubbleTone: 'centered_gray',
+      isCaller,
+      callerId: params.callerId,
+      calleeId: params.calleeId || '',
+      roomId: params.roomId,
+      isAudioOnly: params.isAudioOnly,
+      status: 'ended',
+      label: formatEndedCallDurationLine({
+        isAudioOnly: params.isAudioOnly,
+        startedAt: params.startedAt,
+        answeredAt: params.answeredAt,
+        endedAt: params.endedAt,
+      }),
+      roomTitle: params.title,
+      buttonLabel: null,
+      showMissedIcon: false,
+    };
+  }
+
+  // Unanswered terminal states: 'no_answer' | 'cancelled' | 'declined'
+  if (isCaller) {
+    const statusLabel =
+      params.status === 'cancelled'
+        ? 'Cancelled'
+        : params.status === 'declined'
+          ? 'Declined'
+          : 'No answer';
+    return {
+      kind: 'unanswered_card',
+      alignment: 'right',
+      bubbleTone: 'sent_blue',
+      isCaller: true,
+      callerId: params.callerId,
+      calleeId: params.calleeId || '',
+      roomId: params.roomId,
+      isAudioOnly: params.isAudioOnly,
+      status: params.status,
+      label: `Outgoing ${kindWord} call · ${statusLabel}`,
+      roomTitle: params.title,
+      buttonLabel: 'Call again',
+      showMissedIcon: false,
+    };
+  }
+
+  return {
+    kind: 'unanswered_card',
+    alignment: 'left',
+    bubbleTone: 'received_gray',
+    isCaller: false,
+    callerId: params.callerId,
+    calleeId: params.calleeId || '',
+    roomId: params.roomId,
+    isAudioOnly: params.isAudioOnly,
+    status: params.status,
+    label: `Missed ${kindWord} call`,
+    roomTitle: params.title,
+    buttonLabel: 'Call back',
+    showMissedIcon: true,
+  };
+}
+
+export interface ConsolidatedCallChatEntry {
+  roomId: string;
+  primaryMessageId: string;
+  allMessageIds: string[];
+  callerId: string;
+  callerName: string;
+  callerAvatar: string;
+  calleeId: string;
+  isAudioOnly: boolean;
+  title: string;
+  status: CallStatus;
+  isLive: boolean;
+  startedAt: number;
+  answeredAt: number | null;
+  endedAt: number | null;
+}
+
+export function buildConsolidatedCallEntries(params: {
+  messages: ChatMessage[];
+  callRecordsById?: Record<string, CallRecord>;
+  activeCallId?: string | null;
+  activeCallStatus?: CallStatus | null;
+  nowMs?: number;
+}): {
+  visibleMessages: ChatMessage[];
+  callEntriesByMessageId: Record<string, ConsolidatedCallChatEntry>;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+  const records = params.callRecordsById || {};
+  const roomMessagesMap = new Map<
+    string,
+    Array<{
+      msg: ChatMessage;
+      kind: 'call' | 'missed';
+      parsed: CallMessagePayload | MissedCallMessagePayload;
+    }>
+  >();
+
+  for (const msg of params.messages) {
+    const callParsed = parseCallMessage(msg.text);
+    if (callParsed) {
+      const list = roomMessagesMap.get(callParsed.callId) || [];
+      list.push({ msg, kind: 'call', parsed: callParsed });
+      roomMessagesMap.set(callParsed.callId, list);
+      continue;
+    }
+    const missedParsed = parseMissedCallMessage(msg.text);
+    if (missedParsed) {
+      const list = roomMessagesMap.get(missedParsed.callId) || [];
+      list.push({ msg, kind: 'missed', parsed: missedParsed });
+      roomMessagesMap.set(missedParsed.callId, list);
+    }
+  }
+
+  const hiddenMessageIds = new Set<string>();
+  const callEntriesByMessageId: Record<string, ConsolidatedCallChatEntry> = {};
+
+  for (const [roomId, entries] of roomMessagesMap.entries()) {
+    const sorted = [...entries].sort((a, b) => a.msg.createdAtMs - b.msg.createdAtMs);
+    const firstEntry = sorted[0];
+    const lastEntry = sorted[sorted.length - 1];
+    // Anchor the deduplicated call item at the latest message for that roomId and hide earlier duplicates
+    for (let i = 0; i < sorted.length - 1; i++) {
+      hiddenMessageIds.add(sorted[i].msg.id);
+    }
+
+    const callInitEntry = sorted.find((e) => e.kind === 'call') || firstEntry;
+    const missedEntry = [...sorted].reverse().find((e) => e.kind === 'missed');
+    const liveRecord = records[roomId];
+
+    // Resolve callerId: liveRecord.callerId -> explicit meta callerId -> senderId of initial [call:...] message
+    const callerId =
+      liveRecord?.callerId ||
+      lastEntry.parsed.callerId ||
+      callInitEntry.parsed.callerId ||
+      callInitEntry.msg.senderId;
+
+    const callerName =
+      liveRecord?.callerName || callInitEntry.msg.senderName || 'Caller';
+    const callerAvatar =
+      liveRecord?.callerAvatar || callInitEntry.msg.senderAvatar || '';
+
+    const otherMemberId =
+      callInitEntry.msg.memberIds.find((id) => id !== callerId) || '';
+    const calleeId =
+      liveRecord?.calleeId ||
+      lastEntry.parsed.calleeId ||
+      callInitEntry.parsed.calleeId ||
+      otherMemberId;
+
+    const startedAt =
+      liveRecord?.startedAt ||
+      lastEntry.parsed.startedAt ||
+      callInitEntry.parsed.startedAt ||
+      callInitEntry.msg.createdAtMs;
+
+    const answeredAt =
+      liveRecord?.answeredAt ??
+      lastEntry.parsed.answeredAt ??
+      callInitEntry.parsed.answeredAt ??
+      null;
+
+    const endedAt =
+      liveRecord?.endedAt ??
+      lastEntry.parsed.endedAt ??
+      (missedEntry ? missedEntry.msg.createdAtMs : null);
+
+    const isCurrentlyActiveLocal =
+      params.activeCallId === roomId &&
+      (params.activeCallStatus === 'ringing' ||
+        params.activeCallStatus === 'answered' ||
+        params.activeCallStatus === 'active');
+
+    const isFreshRemoteLive =
+      Boolean(
+        liveRecord &&
+          (liveRecord.status === 'ringing' ||
+            liveRecord.status === 'answered' ||
+            liveRecord.status === 'active') &&
+          nowMs - startedAt < 2 * 60 * 60 * 1000
+      );
+
+    const isLive = isCurrentlyActiveLocal || isFreshRemoteLive;
+
+    let status: CallStatus = 'ended';
+    if (isLive) {
+      status =
+        liveRecord?.status ||
+        params.activeCallStatus ||
+        lastEntry.parsed.status ||
+        'ringing';
+    } else if (liveRecord?.status) {
+      status =
+        liveRecord.status === 'ringing'
+          ? 'no_answer'
+          : liveRecord.status === 'active' || liveRecord.status === 'answered'
+            ? 'ended'
+            : liveRecord.status;
+    } else if (lastEntry.parsed.status) {
+      status =
+        lastEntry.parsed.status === 'ringing'
+          ? 'no_answer'
+          : lastEntry.parsed.status === 'active' || lastEntry.parsed.status === 'answered'
+            ? 'ended'
+            : lastEntry.parsed.status;
+    } else if (missedEntry) {
+      // Infer whether receiver declined or caller cancelled / no_answer from legacy missed-call senderId
+      if (missedEntry.msg.senderId && missedEntry.msg.senderId !== callerId) {
+        status = 'declined';
+      } else {
+        const ringDurationMs = Math.max(
+          0,
+          missedEntry.msg.createdAtMs - callInitEntry.msg.createdAtMs
+        );
+        status = ringDurationMs >= 28_000 ? 'no_answer' : 'cancelled';
+      }
+    } else {
+      status = 'ended';
+    }
+
+    callEntriesByMessageId[lastEntry.msg.id] = {
+      roomId,
+      primaryMessageId: lastEntry.msg.id,
+      allMessageIds: sorted.map((e) => e.msg.id),
+      callerId,
+      callerName,
+      callerAvatar,
+      calleeId,
+      isAudioOnly: lastEntry.parsed.isAudioOnly,
+      title: lastEntry.parsed.title,
+      status,
+      isLive,
+      startedAt,
+      answeredAt,
+      endedAt,
+    };
+  }
+
+  const visibleMessages = params.messages.filter((m) => !hiddenMessageIds.has(m.id));
+  return { visibleMessages, callEntriesByMessageId };
 }
 
 export interface CuratedGif {

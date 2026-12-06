@@ -129,9 +129,21 @@ export function resolveAuthModeFromUrl(pathname: string, search: string): AuthMo
   const normalized = normalizeAppPathname(pathname);
   if (normalized === '/signup') return 'signup';
   const params = new URLSearchParams(search || '');
-  const qAuth = params.get('auth') || params.get('mode');
+  const qAuth = (params.get('mode') || params.get('auth') || '').trim().toLowerCase();
   if (qAuth === 'signup') return 'signup';
   return 'signin';
+}
+
+export function buildAuthModeUrl(mode: AuthMode, currentSearch = ''): string {
+  const params = new URLSearchParams(currentSearch || '');
+  params.delete('auth');
+  if (mode === 'signup') {
+    params.set('mode', 'signup');
+  } else {
+    params.delete('mode');
+  }
+  const qs = params.toString();
+  return qs ? `/auth?${qs}` : '/auth';
 }
 
 export function buildProtectedRedirectNotice(resourceLabel: string): string {
@@ -241,8 +253,8 @@ export function resolveRouteAccess(input: {
 
   if (requestingAuth) {
     return {
-      surface: 'auth',
-      authMode: authModeFromUrl,
+      surface: 'workspace',
+      tab: 'feed',
     };
   }
 

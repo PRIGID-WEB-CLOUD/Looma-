@@ -53,6 +53,7 @@ interface NormalPlatformLayoutProps {
   onOpenAppealModal: () => void;
   onCreateBusiness: () => void;
   onLogout: () => void;
+  isConversationOpen?: boolean;
   rightRail?: ReactNode;
   children: ReactNode;
 }
@@ -81,6 +82,7 @@ export function NormalPlatformLayout({
   onOpenAppealModal,
   onCreateBusiness,
   onLogout,
+  isConversationOpen = false,
   rightRail,
   children,
 }: NormalPlatformLayoutProps) {
@@ -105,26 +107,28 @@ export function NormalPlatformLayout({
       className={
         isViewportLockedFullScreen
           ? 'h-[100dvh] overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors looma-stage-enter'
-          : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10 transition-colors looma-stage-enter'
+          : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter'
       }
     >
-      <TopBar
-        activeTab={activeTab}
-        onSelectTab={onSelectTab}
-        unreadNotifications={unreadNotifications}
-        onLogoClick={onLogoClick}
-        rightSlot={
-          <BusinessSwitcherMenu
-            profile={profile}
-            align="right"
-            onCreateBusiness={onCreateBusiness}
-          />
-        }
-        searchQuery={searchQuery}
-        onSearchChange={onSearchChange}
-        onSearchFocus={onSearchFocus}
-        onSearchSubmit={onSearchSubmit}
-      />
+      {!(isMessagesFullScreen && isConversationOpen) && (
+        <TopBar
+          activeTab={activeTab}
+          onSelectTab={onSelectTab}
+          unreadNotifications={unreadNotifications}
+          onLogoClick={onLogoClick}
+          rightSlot={
+            <BusinessSwitcherMenu
+              profile={profile}
+              align="right"
+              onCreateBusiness={onCreateBusiness}
+            />
+          }
+          searchQuery={searchQuery}
+          onSearchChange={onSearchChange}
+          onSearchFocus={onSearchFocus}
+          onSearchSubmit={onSearchSubmit}
+        />
+      )}
 
       <PushToast
         notification={activeToast}
@@ -368,7 +372,11 @@ export function NormalPlatformLayout({
         <div
           className={
             isViewportLockedFullScreen
-              ? 'w-full flex-1 min-h-0 flex flex-col pb-14 md:pb-0'
+              ? `w-full flex-1 min-h-0 flex flex-col ${
+                  isMessagesFullScreen && isConversationOpen
+                    ? 'pb-0'
+                    : 'pb-[calc(3.5rem+var(--looma-safe-bottom,0px))] md:pb-0'
+                }`
               : isMarketplaceFullScreen || isFullWidthStage
                 ? 'w-full flex-1 min-w-0'
                 : isMessageProfileFullScreen
@@ -382,13 +390,15 @@ export function NormalPlatformLayout({
         {!hideWorkspaceRail && rightRail}
       </main>
 
-      <MobileBottomNav
-        activeTab={activeTab}
-        onSelectTab={onSelectTab}
-        unreadNotifications={unreadNotifications}
-        activeAvatarUrl={profile.avatarUrl}
-        activeDisplayName={profile.displayName}
-      />
+      {!(isMessagesFullScreen && isConversationOpen) && (
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSelectTab={onSelectTab}
+          unreadNotifications={unreadNotifications}
+          activeAvatarUrl={profile.avatarUrl}
+          activeDisplayName={profile.displayName}
+        />
+      )}
     </div>
   );
 }

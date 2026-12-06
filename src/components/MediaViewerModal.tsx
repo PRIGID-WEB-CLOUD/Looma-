@@ -314,7 +314,7 @@ export function MediaViewerModal({
         data-testid="reel-sponsored-ad"
         className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md text-white flex flex-col"
       >
-        <header className="px-4 sm:px-6 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+        <header className="px-4 sm:px-6 looma-safe-overlay-top pb-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <a
             href={ad.destinationUrl}
             target="_blank"
@@ -632,7 +632,7 @@ export function MediaViewerModal({
       className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md text-white flex flex-col"
     >
       {/* Top Bar */}
-      <header className="px-4 sm:px-6 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+      <header className="px-4 sm:px-6 looma-safe-overlay-top pb-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -973,7 +973,7 @@ export function MediaViewerModal({
       </div>
 
       {/* Footer Metadata & Actions */}
-      <footer className="px-4 sm:px-6 py-3.5 border-t border-white/10 bg-slate-950/90 shrink-0">
+      <footer className="px-4 sm:px-6 pt-3.5 looma-safe-footer-bar border-t border-white/10 bg-slate-950/90 shrink-0">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             {post.caption ? (

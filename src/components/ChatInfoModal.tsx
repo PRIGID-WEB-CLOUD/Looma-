@@ -171,7 +171,7 @@ export function ChatInfoModal({
       className="fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 flex flex-col overflow-hidden"
     >
       {/* Full-Screen Sticky Header */}
-      <header className="shrink-0 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
+      <header className="looma-safe-overlay-top shrink-0 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
         <div className="max-w-5xl mx-auto w-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -207,7 +207,7 @@ export function ChatInfoModal({
       </header>
 
       {/* Full-Screen Scrollable Content Area */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-8">
+      <div className="looma-safe-footer-bar flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-8">
         <div className="max-w-5xl mx-auto w-full space-y-6">
           {actionError && (
             <p

@@ -141,7 +141,7 @@ export function RequestVerificationModal({
       aria-labelledby="verify-modal-title"
       className="fixed inset-0 z-50 h-[100dvh] w-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden looma-stage-enter"
     >
-      <header className="h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+      <header className="looma-safe-header-bar min-h-[4rem] px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -182,7 +182,7 @@ export function RequestVerificationModal({
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-3xl mx-auto w-full p-4 sm:p-6 lg:p-8 space-y-6">
+        <div className="looma-safe-footer-bar max-w-3xl mx-auto w-full p-4 sm:p-6 lg:p-8 space-y-6">
           {/* Context Banner */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-4 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">

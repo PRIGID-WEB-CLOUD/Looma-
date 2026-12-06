@@ -18,7 +18,7 @@ export function PushToast({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:w-96 z-50 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg p-3.5 flex items-start gap-3 transition-all"
+      className="fixed bottom-[calc(5rem+var(--looma-safe-bottom,0px))] md:bottom-6 right-4 left-4 md:left-auto md:w-96 z-50 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg p-3.5 flex items-start gap-3 transition-all"
     >
       <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
         <Bell className="w-4 h-4" aria-hidden="true" />

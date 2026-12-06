@@ -161,6 +161,7 @@ export interface WorkerEnv {
   LOOMA_ADAPTER_KEY?: string;
   GOOGLE_MAPS_API_KEY?: string;
   VITE_GOOGLE_MAPS_API_KEY?: string;
+  FCM_SERVICE_ACCOUNT_JSON?: string;
 }
 
 async function fetchCommerceUpstream(
@@ -1957,6 +1958,196 @@ export function createWorkerApp() {
     }
   });
 
+  async function getGoogleOAuthTokenForFcm(serviceAccountJson: string): Promise<string | null> {
+    try {
+      const parsed = JSON.parse(serviceAccountJson) as {
+        client_email?: string;
+        private_key?: string;
+        token_uri?: string;
+      };
+      if (!parsed.client_email || !parsed.private_key) return null;
+      const pem = parsed.private_key
+        .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+        .replace(/-----END PRIVATE KEY-----/g, '')
+        .replace(/\s+/g, '');
+      const binaryDer = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+      const key = await crypto.subtle.importKey(
+        'pkcs8',
+        binaryDer.buffer,
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const nowSec = Math.floor(Date.now() / 1000);
+      const header = btoa(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const claim = btoa(
+        JSON.stringify({
+          iss: parsed.client_email,
+          scope:
+            'https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/datastore',
+          aud: parsed.token_uri || 'https://oauth2.googleapis.com/token',
+          exp: nowSec + 3600,
+          iat: nowSec,
+        })
+      )
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const signingInput = new TextEncoder().encode(`${header}.${claim}`);
+      const sigBuffer = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, signingInput);
+      const sigBytes = new Uint8Array(sigBuffer);
+      let sigStr = '';
+      for (const b of sigBytes) sigStr += String.fromCharCode(b);
+      const sigB64 = btoa(sigStr)
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const jwt = `${header}.${claim}.${sigB64}`;
+
+      const tokenRes = await fetch(parsed.token_uri || 'https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(
+          jwt
+        )}`,
+      });
+      if (!tokenRes.ok) return null;
+      const tokenData = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+      return tokenData.access_token || null;
+    } catch {
+      return null;
+    }
+  }
+
+  app.post('/api/calls/notify', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const authToken = c.get('authToken');
+    const rate = rateLimiter.check(`calls:notify:${authUser.uid}`, 40, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Call notify rate limit exceeded.' }, 429);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      callId?: string;
+      status?: string;
+      callerName?: string;
+      isAudioOnly?: boolean;
+      recipientIds?: string[];
+    };
+
+    const callId = typeof body.callId === 'string' ? body.callId.trim() : '';
+    const status = typeof body.status === 'string' ? body.status.trim() : 'ringing';
+    if (!isValidCallRoomId(callId)) {
+      return c.json({ error: 'Valid callId is required.' }, 400);
+    }
+
+    const membership = await verifyCallRoomMembership(
+      c.env,
+      callId,
+      authUser.uid,
+      authToken
+    );
+    if (!membership.allowed) {
+      return c.json({ error: membership.error || 'Forbidden.' }, 403);
+    }
+
+    const serviceAccountJson = (c.env.FCM_SERVICE_ACCOUNT_JSON || '').trim();
+    if (!serviceAccountJson) {
+      return c.json({ ok: true, delivered: 0, mode: 'firestore-realtime' });
+    }
+
+    const accessToken = await getGoogleOAuthTokenForFcm(serviceAccountJson);
+    if (!accessToken) {
+      return c.json({ ok: true, delivered: 0, mode: 'firestore-realtime' });
+    }
+
+    const fb = getFirebaseSettings(c.env);
+    const recipients = Array.isArray(body.recipientIds)
+      ? body.recipientIds.filter((id) => typeof id === 'string' && id && id !== authUser.uid).slice(0, 10)
+      : [];
+
+    let delivered = 0;
+    const callerName = (body.callerName || 'Looma Caller').trim().slice(0, 60);
+    const callKind = body.isAudioOnly ? 'Voice call' : 'Video call';
+
+    for (const recipientUid of recipients) {
+      const tokensUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        fb.projectId
+      )}/databases/${encodeURIComponent(fb.databaseId)}/documents/users/${encodeURIComponent(
+        recipientUid
+      )}/pushTokens`;
+      const tokensRes = await fetch(tokensUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }).catch(() => null);
+      if (!tokensRes || !tokensRes.ok) continue;
+
+      const tokensJson = (await tokensRes.json().catch(() => ({}))) as {
+        documents?: Array<{ fields?: { token?: { stringValue?: string } } }>;
+      };
+      const docs = Array.isArray(tokensJson.documents) ? tokensJson.documents : [];
+      for (const d of docs) {
+        const token = d.fields?.token?.stringValue;
+        if (!token) continue;
+        const fcmRes = await fetch(
+          `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(
+            fb.projectId
+          )}/messages:send`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              message: {
+                token,
+                data: {
+                  type: 'call',
+                  callId,
+                  roomId: callId,
+                  callerId: authUser.uid,
+                  callerName,
+                  status,
+                  isAudioOnly: body.isAudioOnly ? 'true' : 'false',
+                },
+                android: {
+                  priority: 'HIGH',
+                  ttl: '35s',
+                  ...(status === 'ringing'
+                    ? {
+                        notification: {
+                          channel_id: 'looma_incoming_calls_high',
+                          title: callerName,
+                          body: `Incoming ${callKind} on Looma`,
+                          sound: 'default',
+                        },
+                      }
+                    : {}),
+                },
+                ...(status === 'ringing'
+                  ? {
+                      notification: {
+                        title: callerName,
+                        body: `Incoming ${callKind} on Looma`,
+                      },
+                    }
+                  : {}),
+              },
+            }),
+          }
+        ).catch(() => null);
+        if (fcmRes?.ok) {
+          delivered += 1;
+        }
+      }
+    }
+
+    return c.json({ ok: true, delivered, mode: 'fcm-high-priority' });
+  });
+
   // --- Marketplace & Ecommerce Reverse Proxy + Merchant SSO Endpoints ---
   type FirestoreDocFields = Record<string, { stringValue?: string; booleanValue?: boolean }>;
 
@@ -3591,12 +3782,29 @@ export function createWorkerApp() {
         return res;
       };
 
+      const attachPermissionsPolicy = (response: Response): Response => {
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('text/html')) {
+          return response;
+        }
+        const headers = new Headers(response.headers);
+        headers.set(
+          'Permissions-Policy',
+          'camera=(self), microphone=(self), geolocation=(self), display-capture=(self), autoplay=(self)'
+        );
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      };
+
       const fetchAssetHtml = async (assetPath: string): Promise<Response> => {
         const primary = await fetchSingleAsset(assetPath);
         if (primary.ok || assetPath === '/index.html' || assetPath.startsWith('/seller')) {
-          return primary;
+          return attachPermissionsPolicy(primary);
         }
-        return fetchSingleAsset('/index.html');
+        return attachPermissionsPolicy(await fetchSingleAsset('/index.html'));
       };
 
       const isStaticAssetFile = (p: string): boolean =>
@@ -3640,7 +3848,7 @@ export function createWorkerApp() {
           return fetchAssetHtml('/landingpage/index.html');
         }
       }
-      return res;
+      return attachPermissionsPolicy(res);
     }
     return c.text('Not found', 404);
   });

@@ -261,7 +261,7 @@ service cloud.firestore {
         && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 60
         && data.actorAvatar is string && data.actorAvatar.size() <= 250000
-        && data.type in ['like', 'comment', 'message', 'follow', 'system', 'mention']
+        && data.type in ['like', 'comment', 'message', 'follow', 'system', 'mention', 'call']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 240
         && data.targetPostId is string && data.targetPostId.size() <= 128
@@ -317,17 +317,23 @@ service cloud.firestore {
           'isAudioOnly', 'status', 'memberIds', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'chatId', 'title', 'callerId', 'callerName', 'callerAvatar',
-          'isAudioOnly', 'status', 'memberIds', 'createdAt', 'updatedAt'
+          'id', 'roomId', 'chatId', 'title', 'callerId', 'callerName', 'callerAvatar',
+          'calleeId', 'isAudioOnly', 'status', 'startedAt', 'answeredAt', 'endedAt',
+          'memberIds', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
+        && (!('roomId' in data) || isValidId(data.roomId))
         && isValidId(data.chatId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && isValidId(data.callerId)
         && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60
         && data.callerAvatar is string && data.callerAvatar.size() <= 250000
+        && (!('calleeId' in data) || (data.calleeId is string && data.calleeId.size() <= 128))
         && data.isAudioOnly is bool
-        && data.status in ['ringing', 'active', 'ended']
+        && data.status in ['ringing', 'active', 'answered', 'declined', 'cancelled', 'no_answer', 'ended']
+        && (!('startedAt' in data) || (data.startedAt is int && data.startedAt >= 0))
+        && (!('answeredAt' in data) || data.answeredAt == null || (data.answeredAt is int && data.answeredAt >= 0))
+        && (!('endedAt' in data) || data.endedAt == null || (data.endedAt is int && data.endedAt >= 0))
         && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 10
         && isValidId(data.memberIds[0])
         && data.createdAt is timestamp
@@ -1116,7 +1122,7 @@ service cloud.firestore {
         allow create: if isVerifiedUser()
           && (
             (isOwner(userId) && incoming().actorId == request.auth.uid)
-            || (incoming().type in ['like', 'comment', 'follow', 'mention'] && incoming().actorId == request.auth.uid)
+            || (incoming().type in ['like', 'comment', 'follow', 'mention', 'call'] && incoming().actorId == request.auth.uid)
             || isAdmin()
           )
           && isValidId(userId)
@@ -1135,6 +1141,20 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
         allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(notificationId);
+      }
+
+      match /pushTokens/{tokenId} {
+        allow get, list: if isVerifiedUser() && (isOwner(userId) || isAdmin());
+        allow create, update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && incoming().keys().hasAll(['token', 'platform', 'updatedAt'])
+          && incoming().keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && incoming().token is string && incoming().token.size() >= 10 && incoming().token.size() <= 1024
+          && incoming().platform in ['android', 'ios', 'web']
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(tokenId);
       }
 
       match /following/{targetUid} {
@@ -1652,14 +1672,14 @@ service cloud.firestore {
         && isValidId(callId)
         && isValidCallRoom(incoming())
         && (request.auth.uid in existing().memberIds || isAdmin())
-        && existing().status != 'ended'
+        && !(existing().status in ['ended', 'declined', 'cancelled', 'no_answer'])
         && incoming().id == existing().id
         && incoming().chatId == existing().chatId
         && incoming().callerId == existing().callerId
         && incoming().memberIds == existing().memberIds
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredAt', 'endedAt', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(callId);
 
       match /peers/{peerUid} {

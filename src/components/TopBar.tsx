@@ -61,8 +61,8 @@ export function TopBar({
       : 'Search posts or creators...';
 
   return (
-    <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shrink-0">
-      <div className="max-w-7xl mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-3 sm:gap-4">
+    <header className="sticky top-0 z-30 looma-safe-top bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 md:px-6 flex items-center justify-between gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => {

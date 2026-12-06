@@ -40,6 +40,15 @@ import {
   type ParsedGooglePlaceAddress,
   type StorefrontMapSummary,
 } from '../utils/marketplaceMapsLogic';
+import {
+  formatGeolocationPermissionError,
+} from '../utils/mediaPermissions';
+import {
+  isNativePlatformRuntime,
+  openPermissionSettings,
+  requestPermission,
+  type PermissionResult,
+} from '../utils/permissions';
 import { VerifiedBadge } from './VerifiedBadge';
 
 const MAPS_ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
@@ -677,23 +686,38 @@ function MarketplaceMapExplorerInner({
     [markerNodes, selectedStoreId]
   );
 
-  const handleUseMyLocation = () => {
+  const [locationPermStatus, setLocationPermStatus] =
+    useState<PermissionResult>('granted');
+
+  const handleUseMyLocation = async () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGeoMessage('Browser geolocation is unavailable.');
+      setGeoMessage('Location services are unavailable on this device.');
       return;
     }
     setLocatingMe(true);
     setGeoMessage(null);
+
+    const permStatus = await requestPermission('location');
+    setLocationPermStatus(permStatus);
+    if (permStatus !== 'granted') {
+      setGeoMessage(formatGeolocationPermissionError({ code: 1 }, permStatus));
+      setLocatingMe(false);
+      return;
+    }
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setUserCoord({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setLocatingMe(false);
       },
-      () => {
-        setGeoMessage('Location permission denied or unavailable.');
+      (err) => {
+        if (err.code === 1) {
+          setLocationPermStatus('denied');
+        }
+        setGeoMessage(formatGeolocationPermissionError(err));
         setLocatingMe(false);
       },
-      { enableHighAccuracy: false, timeout: 8000 }
+      { enableHighAccuracy: false, timeout: 10000 }
     );
   };
 
@@ -786,8 +810,28 @@ function MarketplaceMapExplorerInner({
       </div>
 
       {geoMessage && (
-        <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200/70 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
-          {geoMessage}
+        <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200/70 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+          <span>{geoMessage}</span>
+          {(locationPermStatus === 'denied' || locationPermStatus === 'blocked') && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleUseMyLocation()}
+                className="px-2.5 py-1 rounded-lg bg-amber-600/15 hover:bg-amber-600/25 font-semibold text-amber-900 dark:text-amber-200 cursor-pointer"
+              >
+                Try again
+              </button>
+              {(locationPermStatus === 'blocked' || isNativePlatformRuntime()) && (
+                <button
+                  type="button"
+                  onClick={() => void openPermissionSettings()}
+                  className="px-2.5 py-1 rounded-lg bg-amber-900/15 hover:bg-amber-900/25 font-semibold text-amber-900 dark:text-amber-100 cursor-pointer"
+                >
+                  Open Settings
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

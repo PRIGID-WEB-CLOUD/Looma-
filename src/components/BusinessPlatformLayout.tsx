@@ -40,6 +40,7 @@ interface BusinessPlatformLayoutProps {
   onToggleTheme: () => void;
   onCreateBusiness: () => void;
   onLogout: () => void;
+  isConversationOpen?: boolean;
   rightRail?: ReactNode;
   children: ReactNode;
 }
@@ -62,6 +63,7 @@ export function BusinessPlatformLayout({
   onToggleTheme,
   onCreateBusiness,
   onLogout,
+  isConversationOpen = false,
   rightRail,
   children,
 }: BusinessPlatformLayoutProps) {
@@ -82,27 +84,29 @@ export function BusinessPlatformLayout({
       className={
         isViewportLockedFullScreen
           ? 'h-[100dvh] overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors looma-stage-enter'
-          : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10 transition-colors looma-stage-enter'
+          : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter'
       }
     >
-      <TopBar
-        activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
-        onSelectTab={onSelectTab}
-        unreadNotifications={unreadBusinessNotifications}
-        unreadMessages={unreadBusinessChats}
-        onLogoClick={onLogoClick}
-        rightSlot={
-          <BusinessSwitcherMenu
-            profile={profile}
-            align="right"
-            onCreateBusiness={onCreateBusiness}
-          />
-        }
-        searchQuery={searchQuery}
-        onSearchChange={onSearchChange}
-        onSearchFocus={onSearchFocus}
-        onSearchSubmit={onSearchSubmit}
-      />
+      {!(isMessagesFullScreen && isConversationOpen) && (
+        <TopBar
+          activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
+          onSelectTab={onSelectTab}
+          unreadNotifications={unreadBusinessNotifications}
+          unreadMessages={unreadBusinessChats}
+          onLogoClick={onLogoClick}
+          rightSlot={
+            <BusinessSwitcherMenu
+              profile={profile}
+              align="right"
+              onCreateBusiness={onCreateBusiness}
+            />
+          }
+          searchQuery={searchQuery}
+          onSearchChange={onSearchChange}
+          onSearchFocus={onSearchFocus}
+          onSearchSubmit={onSearchSubmit}
+        />
+      )}
 
       {maintenanceMode && (
         <div className="max-w-7xl w-full mx-auto px-4 md:px-6 pt-3.5 shrink-0">
@@ -293,7 +297,11 @@ export function BusinessPlatformLayout({
         <div
           className={
             isViewportLockedFullScreen
-              ? 'w-full flex-1 min-h-0 flex flex-col pb-14 md:pb-0'
+              ? `w-full flex-1 min-h-0 flex flex-col ${
+                  isMessagesFullScreen && isConversationOpen
+                    ? 'pb-0'
+                    : 'pb-[calc(3.5rem+var(--looma-safe-bottom,0px))] md:pb-0'
+                }`
               : isMarketplaceFullScreen || isFullWidthStage
                 ? 'w-full flex-1 min-w-0'
                 : 'flex-1 min-w-0 max-w-2xl mx-auto lg:mx-0'
@@ -305,14 +313,16 @@ export function BusinessPlatformLayout({
         {!hideWorkspaceRail && rightRail}
       </main>
 
-      <MobileBottomNav
-        activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
-        onSelectTab={onSelectTab}
-        unreadNotifications={unreadBusinessNotifications}
-        unreadMessages={unreadBusinessChats}
-        activeAvatarUrl={businessProfile.logoUrl}
-        activeDisplayName={businessProfile.displayName}
-      />
+      {!(isMessagesFullScreen && isConversationOpen) && (
+        <MobileBottomNav
+          activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
+          onSelectTab={onSelectTab}
+          unreadNotifications={unreadBusinessNotifications}
+          unreadMessages={unreadBusinessChats}
+          activeAvatarUrl={businessProfile.logoUrl}
+          activeDisplayName={businessProfile.displayName}
+        />
+      )}
     </div>
   );
 }

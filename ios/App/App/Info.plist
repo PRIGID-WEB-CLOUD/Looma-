@@ -66,5 +66,17 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Looma needs microphone access for voice calls, video calls, and recording voice messages.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Looma needs camera access for video calls, stories, and capturing photos or videos.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Looma uses your location to discover nearby marketplace storefronts and local listings.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Looma uses your location to discover nearby marketplace storefronts and local listings.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Looma needs photo library access so you can share photos and videos in posts, stories, and messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Looma needs permission to save photos and media to your library.</string>
 </dict>
 </plist>

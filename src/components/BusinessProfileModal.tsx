@@ -244,7 +244,7 @@ export function BusinessProfileModal({
       data-testid="business-profile-modal"
       className="fixed inset-0 z-50 h-[100dvh] w-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden looma-stage-enter"
     >
-      <header className="h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
+      <header className="looma-safe-header-bar min-h-[4rem] px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-950">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -286,7 +286,7 @@ export function BusinessProfileModal({
         onSubmit={handleSubmit}
         className="flex flex-col flex-1 min-h-0 overflow-y-auto"
       >
-        <div className="max-w-4xl mx-auto w-full p-4 sm:p-6 lg:p-8 space-y-6">
+        <div className="looma-safe-footer-bar max-w-4xl mx-auto w-full p-4 sm:p-6 lg:p-8 space-y-6">
           {error && (
             <div
               role="alert"
