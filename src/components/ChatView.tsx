@@ -1811,6 +1811,7 @@ export function ChatView({
             <div
               data-testid="active-thread-header"
               className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 shadow-sm"
+              style={{ paddingTop: 'calc(0.875rem + env(safe-area-inset-top, 0px))' }}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -2315,6 +2316,7 @@ export function ChatView({
             <div
               data-testid="active-thread-header"
               className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 shadow-sm"
+              style={{ paddingTop: 'calc(0.875rem + env(safe-area-inset-top, 0px))' }}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
@@ -2538,6 +2540,8 @@ export function ChatView({
                       startedAt: callEntry.startedAt,
                       answeredAt: callEntry.answeredAt,
                       endedAt: callEntry.endedAt,
+                      callerName: callEntry.callerName,
+                      calleeName: activeThread?.title || activeBizPerspective?.counterpartyName,
                     });
 
                     if (callDisplay.kind === 'ended_line') {

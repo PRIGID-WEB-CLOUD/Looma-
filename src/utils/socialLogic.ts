@@ -2283,8 +2283,23 @@ export function formatEndedCallDurationLine(params: {
   startedAt: number;
   answeredAt?: number | null;
   endedAt?: number | null;
+  status?: CallStatus;
 }): string {
   const prefix = params.isAudioOnly ? 'Voice call' : 'Video call';
+  if (
+    params.status === 'no_answer' ||
+    params.status === 'cancelled' ||
+    params.status === 'declined' ||
+    (!params.answeredAt && params.status === 'ended')
+  ) {
+    const term =
+      params.status === 'cancelled'
+        ? 'Cancelled'
+        : params.status === 'declined'
+          ? 'Declined'
+          : 'No answer';
+    return `${prefix} · ${term}`;
+  }
   const startBase =
     typeof params.answeredAt === 'number' && params.answeredAt > 0
       ? params.answeredAt
@@ -2326,12 +2341,21 @@ export function resolveCallMessageDisplay(params: {
   startedAt: number;
   answeredAt?: number | null;
   endedAt?: number | null;
+  callerName?: string;
+  calleeName?: string;
 }): ResolvedCallChatDisplay {
-  const isCaller = Boolean(params.viewerId && params.callerId && params.viewerId === params.callerId);
+  const isCaller = Boolean(
+    params.viewerId && params.callerId && params.viewerId === params.callerId
+  );
   const alignment: 'right' | 'left' = isCaller ? 'right' : 'left';
-  const bubbleTone: 'sent_blue' | 'received_gray' = isCaller ? 'sent_blue' : 'received_gray';
-  const kindWord = params.isAudioOnly ? 'voice' : 'video';
-  const capitalKind = params.isAudioOnly ? 'Voice call' : 'Video call';
+  const bubbleTone: 'sent_blue' | 'received_gray' = isCaller
+    ? 'sent_blue'
+    : 'received_gray';
+  const kindWord = params.isAudioOnly ? 'Voice call' : 'Video call';
+
+  const otherPersonName = isCaller
+    ? params.calleeName || params.title
+    : params.callerName || params.title;
 
   if (
     params.isLive &&
@@ -2349,75 +2373,33 @@ export function resolveCallMessageDisplay(params: {
       roomId: params.roomId,
       isAudioOnly: params.isAudioOnly,
       status: params.status,
-      label: capitalKind,
-      roomTitle: params.title,
+      label: kindWord,
+      roomTitle: otherPersonName,
       buttonLabel: 'Join Call',
       showMissedIcon: false,
     };
   }
 
-  if (params.status === 'ended') {
-    return {
-      kind: 'ended_line',
-      alignment: 'center',
-      bubbleTone: 'centered_gray',
-      isCaller,
-      callerId: params.callerId,
-      calleeId: params.calleeId || '',
-      roomId: params.roomId,
-      isAudioOnly: params.isAudioOnly,
-      status: 'ended',
-      label: formatEndedCallDurationLine({
-        isAudioOnly: params.isAudioOnly,
-        startedAt: params.startedAt,
-        answeredAt: params.answeredAt,
-        endedAt: params.endedAt,
-      }),
-      roomTitle: params.title,
-      buttonLabel: null,
-      showMissedIcon: false,
-    };
-  }
-
-  // Unanswered terminal states: 'no_answer' | 'cancelled' | 'declined'
-  if (isCaller) {
-    const statusLabel =
-      params.status === 'cancelled'
-        ? 'Cancelled'
-        : params.status === 'declined'
-          ? 'Declined'
-          : 'No answer';
-    return {
-      kind: 'unanswered_card',
-      alignment: 'right',
-      bubbleTone: 'sent_blue',
-      isCaller: true,
-      callerId: params.callerId,
-      calleeId: params.calleeId || '',
-      roomId: params.roomId,
-      isAudioOnly: params.isAudioOnly,
-      status: params.status,
-      label: `Outgoing ${kindWord} call · ${statusLabel}`,
-      roomTitle: params.title,
-      buttonLabel: 'Call again',
-      showMissedIcon: false,
-    };
-  }
-
   return {
-    kind: 'unanswered_card',
-    alignment: 'left',
-    bubbleTone: 'received_gray',
-    isCaller: false,
+    kind: 'ended_line',
+    alignment: 'center',
+    bubbleTone: 'centered_gray',
+    isCaller,
     callerId: params.callerId,
     calleeId: params.calleeId || '',
     roomId: params.roomId,
     isAudioOnly: params.isAudioOnly,
     status: params.status,
-    label: `Missed ${kindWord} call`,
-    roomTitle: params.title,
-    buttonLabel: 'Call back',
-    showMissedIcon: true,
+    label: formatEndedCallDurationLine({
+      isAudioOnly: params.isAudioOnly,
+      startedAt: params.startedAt,
+      answeredAt: params.answeredAt,
+      endedAt: params.endedAt,
+      status: params.status,
+    }),
+    roomTitle: otherPersonName,
+    buttonLabel: null,
+    showMissedIcon: false,
   };
 }
 
@@ -2528,11 +2510,13 @@ export function buildConsolidatedCallEntries(params: {
       lastEntry.parsed.endedAt ??
       (missedEntry ? missedEntry.msg.createdAtMs : null);
 
+    const isRingingTimeout = !answeredAt && nowMs - startedAt > 45_000;
     const isCurrentlyActiveLocal =
       params.activeCallId === roomId &&
       (params.activeCallStatus === 'ringing' ||
         params.activeCallStatus === 'answered' ||
-        params.activeCallStatus === 'active');
+        params.activeCallStatus === 'active') &&
+      !isRingingTimeout;
 
     const isFreshRemoteLive =
       Boolean(
@@ -2540,13 +2524,17 @@ export function buildConsolidatedCallEntries(params: {
           (liveRecord.status === 'ringing' ||
             liveRecord.status === 'answered' ||
             liveRecord.status === 'active') &&
-          nowMs - startedAt < 2 * 60 * 60 * 1000
+          nowMs - startedAt < 2 * 60 * 60 * 1000 &&
+          !isRingingTimeout
       );
 
-    const isLive = isCurrentlyActiveLocal || isFreshRemoteLive;
+    let isLive = isCurrentlyActiveLocal || isFreshRemoteLive;
 
     let status: CallStatus = 'ended';
-    if (isLive) {
+    if (isRingingTimeout) {
+      isLive = false;
+      status = 'no_answer';
+    } else if (isLive) {
       status =
         liveRecord?.status ||
         params.activeCallStatus ||
@@ -2597,6 +2585,18 @@ export function buildConsolidatedCallEntries(params: {
       answeredAt,
       endedAt,
     };
+  }
+
+  // Ensure at most ONE truly live call per chat: keep only the latest live entry live, turn older ones into ended
+  const allCallEntries = Object.values(callEntriesByMessageId);
+  const liveCallEntries = allCallEntries.filter((e) => e.isLive);
+  if (liveCallEntries.length > 1) {
+    liveCallEntries.sort((a, b) => b.startedAt - a.startedAt);
+    for (let i = 1; i < liveCallEntries.length; i++) {
+      liveCallEntries[i].isLive = false;
+      liveCallEntries[i].status = 'ended';
+      liveCallEntries[i].endedAt = liveCallEntries[i].endedAt || nowMs;
+    }
   }
 
   const visibleMessages = params.messages.filter((m) => !hiddenMessageIds.has(m.id));
