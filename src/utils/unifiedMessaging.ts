@@ -10,13 +10,24 @@ import type {
   BusinessChatStatus,
   BusinessChatThread,
 } from '../types/businessChat';
-import type { ChatThread, UserProfile } from '../types/social';
+import type {
+  CallRecord,
+  ChatMessage,
+  ChatReadReceipt,
+  ChatThread,
+  UserProfile,
+} from '../types/social';
 import {
   formatLastMessageSnippet,
   getThreadOnlineStatus,
   normalizeAssetUrl,
   sanitizeHandle,
 } from './socialLogic';
+import {
+  computePersonalThreadUnreadCount,
+  formatConversationListPreview,
+  isUnresolvedDirectThread,
+} from './screensRefactorLogic';
 
 export interface ActiveIdentityFilter {
   mode: PlatformMode;
@@ -81,7 +92,11 @@ export interface UnifiedConversationEntry {
   canReply: boolean;
   isReadOnlyViewer: boolean;
   isUnread: boolean;
+  unreadCount: number;
   snippet: string;
+  previewTone: 'normal' | 'muted' | 'danger';
+  hasRealMessage: boolean;
+  isPinned: boolean;
   linkedProductTitle?: string;
   businessStatus?: BusinessChatStatus;
   isGroup: boolean;
@@ -557,6 +572,13 @@ export function buildUnifiedConversationList(params: {
   knownUsers: UserProfile[];
   onlineUserIds: string[];
   activeIdentityFilter?: ActiveIdentityFilter;
+  pinnedChatIds?: string[];
+  hiddenChatIds?: string[];
+  readReceiptsByChat?: Record<string, ChatReadReceipt[]>;
+  localReadAtByChat?: Record<string, number>;
+  messagesByChat?: Record<string, ChatMessage[]>;
+  callRecordsById?: Record<string, CallRecord>;
+  nowMs?: number;
 }): UnifiedConversationEntry[] {
   const {
     currentUid,
@@ -567,18 +589,40 @@ export function buildUnifiedConversationList(params: {
     knownUsers,
     onlineUserIds,
     activeIdentityFilter,
+    pinnedChatIds = [],
+    hiddenChatIds = [],
+    readReceiptsByChat,
+    localReadAtByChat,
+    messagesByChat,
+    callRecordsById,
+    nowMs = Date.now(),
   } = params;
+
+  const pinnedSet = new Set(pinnedChatIds);
+  const hiddenSet = new Set(hiddenChatIds);
+  const hasPersonalReadTracking = Boolean(
+    readReceiptsByChat || localReadAtByChat || messagesByChat
+  );
 
   const entries: UnifiedConversationEntry[] = [];
   const includePersonalThreads = !activeIdentityFilter || activeIdentityFilter.mode === 'normal';
 
   if (includePersonalThreads) {
     for (const thread of personalThreads) {
+      const entryKey = `personal:${thread.id}`;
+      if (hiddenSet.has(thread.id) || hiddenSet.has(entryKey)) continue;
+
       const status = getThreadOnlineStatus(thread, currentUid, onlineUserIds);
       const partner = !thread.isGroup && thread.partnerUid
         ? knownUsers.find((u) => u.uid === thread.partnerUid)
         : undefined;
       const displayName = partner?.displayName?.trim() || thread.title;
+
+      // Hide direct message rows whose other participant could not be resolved (e.g. "Direct Message" / "DM")
+      if (isUnresolvedDirectThread(displayName, thread.isGroup)) {
+        continue;
+      }
+
       const displayHandle = partner?.handle?.trim()
         ? sanitizeHandle(partner.handle)
         : thread.partnerHandle;
@@ -587,8 +631,29 @@ export function buildUnifiedConversationList(params: {
       );
       const displayVerified = Boolean(!thread.isGroup && partner?.isVerified);
 
+      const preview = formatConversationListPreview({
+        lastMessageText: thread.lastMessageText,
+        lastMessageSenderId: thread.lastMessageSenderId,
+        currentUid,
+        isGroup: thread.isGroup,
+        memberCount: thread.memberIds.length,
+        callRecordsById,
+        messages: messagesByChat?.[thread.id],
+        nowMs,
+      });
+
+      const unreadCount = hasPersonalReadTracking
+        ? computePersonalThreadUnreadCount({
+            thread,
+            currentUid,
+            readReceipts: readReceiptsByChat?.[thread.id],
+            messages: messagesByChat?.[thread.id],
+            localLastReadAtMs: localReadAtByChat?.[thread.id],
+          })
+        : 0;
+
       entries.push({
-        key: `personal:${thread.id}`,
+        key: entryKey,
         kind: 'personal',
         viewerRole: thread.isGroup ? 'group' : 'personal_dm',
         threadId: thread.id,
@@ -603,8 +668,12 @@ export function buildUnifiedConversationList(params: {
         replyIdentityLabel: 'Personal',
         canReply: true,
         isReadOnlyViewer: false,
-        isUnread: false,
-        snippet: formatLastMessageSnippet(thread.lastMessageText),
+        isUnread: unreadCount > 0,
+        unreadCount,
+        snippet: preview.text,
+        previewTone: preview.tone,
+        hasRealMessage: preview.hasRealMessage,
+        isPinned: pinnedSet.has(thread.id) || pinnedSet.has(entryKey),
         isGroup: thread.isGroup,
         memberCount: thread.memberIds.length,
         isOnline: Boolean(status.isOnline),
@@ -614,6 +683,9 @@ export function buildUnifiedConversationList(params: {
   }
 
   for (const bThread of businessThreads) {
+    const entryKey = `business:${bThread.id}`;
+    if (hiddenSet.has(bThread.id) || hiddenSet.has(entryKey)) continue;
+
     const perspective = resolveBusinessThreadPerspective(bThread, {
       currentUid,
       memberships,
@@ -628,13 +700,25 @@ export function buildUnifiedConversationList(params: {
       continue;
     }
 
+    if (isUnresolvedDirectThread(perspective.counterpartyName, false)) {
+      continue;
+    }
+
     const isPersonalCounterpartyOnline =
       perspective.counterpartyType === 'personal' &&
       Boolean(perspective.counterpartyUid) &&
       onlineUserIds.includes(perspective.counterpartyUid!);
 
+    const bPreview = formatConversationListPreview({
+      lastMessageText: bThread.lastMessageText,
+      lastMessageSenderId: bThread.lastMessageSenderId,
+      currentUid,
+      isGroup: false,
+      nowMs,
+    });
+
     entries.push({
-      key: `business:${bThread.id}`,
+      key: entryKey,
       kind: 'business',
       viewerRole: perspective.viewerRole,
       threadId: bThread.id,
@@ -654,7 +738,11 @@ export function buildUnifiedConversationList(params: {
       canReply: perspective.canReply,
       isReadOnlyViewer: perspective.isReadOnlyViewer,
       isUnread: perspective.isUnread,
-      snippet: formatLastMessageSnippet(bThread.lastMessageText),
+      unreadCount: perspective.isUnread ? 1 : 0,
+      snippet: bPreview.text || formatLastMessageSnippet(bThread.lastMessageText),
+      previewTone: bPreview.tone,
+      hasRealMessage: bPreview.hasRealMessage,
+      isPinned: pinnedSet.has(bThread.id) || pinnedSet.has(entryKey),
       linkedProductTitle: bThread.linkedProductTitle,
       businessStatus: bThread.status,
       isGroup: false,
@@ -663,7 +751,12 @@ export function buildUnifiedConversationList(params: {
     });
   }
 
-  entries.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  entries.sort((a, b) => {
+    if (a.isPinned !== b.isPinned) {
+      return a.isPinned ? -1 : 1;
+    }
+    return b.updatedAtMs - a.updatedAtMs;
+  });
   return entries;
 }
 

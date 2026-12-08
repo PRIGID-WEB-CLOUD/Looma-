@@ -1267,7 +1267,7 @@
         "paymentLast4": { "type": "string", "maxLength": 10 },
         "paymentBrand": { "type": "string", "maxLength": 40 },
         "providerTransactionId": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"] },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"] },
         "shippingName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "shippingPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
         "shippingAddress": { "type": "string", "minLength": 3, "maxLength": 240 },

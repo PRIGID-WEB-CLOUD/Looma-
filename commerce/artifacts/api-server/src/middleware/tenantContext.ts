@@ -118,6 +118,7 @@ export async function tenantResolver(req: TenantRequest, res: Response, next: Ne
     checkPath.startsWith("/api/auth/looma") ||
     checkPath.startsWith("/api/admin/stores") ||
     checkPath.startsWith("/api/payments/webhooks") ||
+    checkPath.startsWith("/api/payments/webhook/") ||
     checkPath.startsWith("/api/webhooks/") ||
     checkPath === "/api/shipping/dhl/webhook" ||
     checkPath === "/api/channels/meta/callback" ||

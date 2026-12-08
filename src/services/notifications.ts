@@ -29,6 +29,28 @@ export function getPushPermissionState(): PushPermissionState {
   return window.Notification.permission;
 }
 
+export async function syncNativePushPermissionState(): Promise<PushPermissionState> {
+  if (typeof window === 'undefined') {
+    return 'unsupported';
+  }
+  if (!isNativePlatformRuntime()) {
+    return getPushPermissionState();
+  }
+  try {
+    const status = await PushNotifications.checkPermissions();
+    const state: PushPermissionState =
+      status.receive === 'granted'
+        ? 'granted'
+        : status.receive === 'denied'
+          ? 'denied'
+          : 'default';
+    cachedNativeNotificationState = state;
+    return state;
+  } catch {
+    return cachedNativeNotificationState || 'default';
+  }
+}
+
 export async function requestPushPermission(): Promise<PushPermissionState> {
   if (typeof window === 'undefined') {
     return 'unsupported';
@@ -39,13 +61,6 @@ export async function requestPushPermission(): Promise<PushPermissionState> {
     const state: PushPermissionState =
       res === 'granted' ? 'granted' : res === 'denied' || res === 'blocked' ? 'denied' : 'default';
     cachedNativeNotificationState = state;
-    if ('Notification' in window && typeof window.Notification.requestPermission === 'function') {
-      try {
-        await window.Notification.requestPermission();
-      } catch {
-        // Ignore WebView Notification shim error once OS permission is resolved
-      }
-    }
     return state;
   }
 

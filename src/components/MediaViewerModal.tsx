@@ -868,7 +868,7 @@ export function MediaViewerModal({
           mediaError ? (
             <div className="rounded-2xl bg-slate-900 border border-white/10 p-8 text-center space-y-3 max-w-sm">
               <p className="text-sm font-medium text-slate-200">
-                Video could not be played in this browser
+                Video could not be played on this device
               </p>
               <div className="flex items-center justify-center gap-2">
                 <button

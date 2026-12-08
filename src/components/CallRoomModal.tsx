@@ -413,7 +413,7 @@ export function CallRoomModal({
         setCfSessionId(newSessionId);
 
         if (typeof RTCPeerConnection === 'undefined') {
-          throw new Error('WebRTC RTCPeerConnection is not supported in this browser.');
+          throw new Error('Live calling is not supported on this device.');
         }
 
         const iceValidation = validateIceServersConfig(data.iceServers);
@@ -850,7 +850,7 @@ export function CallRoomModal({
           !(navigator.mediaDevices as { getDisplayMedia?: unknown } | undefined)
             ?.getDisplayMedia
         ) {
-          throw new Error('Screen sharing is not supported in this browser.');
+          throw new Error('Screen sharing is not supported on this device.');
         }
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,

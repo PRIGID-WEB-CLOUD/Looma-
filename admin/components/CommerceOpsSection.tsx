@@ -10,7 +10,6 @@ import {
   Search,
   Server,
   ShoppingBag,
-  Sparkles,
   Store,
   Trash2,
   Upload,
@@ -29,6 +28,7 @@ import type {
   UpstreamAdminStats,
 } from '../../src/types/marketplace';
 import {
+  fetchAdminPostgresOrders,
   fetchCommerceProxyStatus,
   fetchUpstreamAdminStats,
 } from '../../src/services/commerce';
@@ -53,7 +53,6 @@ interface CommerceOpsSectionProps {
     file: File,
     folder: 'posts' | 'stories'
   ) => Promise<{ ok: boolean; url?: string; kind?: string; error?: string }>;
-  onSeedShowroom: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   onSaveStore: (input: {
     id?: string;
     slug: string;
@@ -71,6 +70,7 @@ interface CommerceOpsSectionProps {
     featured: boolean;
     isCreate: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteStore: (storeId: string) => Promise<{ ok: boolean; error?: string }>;
   onSaveProduct: (input: {
     id?: string;
     storeId: string;
@@ -95,6 +95,10 @@ interface CommerceOpsSectionProps {
     orderId: string,
     updates: { status: OrderStatus; paymentStatus: PaymentStatus }
   ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  onCleanupDatabase: (options?: {
+    clearAllOrders?: boolean;
+  }) => Promise<{ ok: boolean; summary?: string; error?: string }>;
 }
 
 type CommerceTab = 'overview' | 'stores' | 'products' | 'orders';
@@ -124,20 +128,23 @@ export function CommerceOpsSection({
   marketplaceEnabled,
   onToggleMarketplaceFlag,
   onUploadMedia,
-  onSeedShowroom,
   onSaveStore,
+  onDeleteStore,
   onSaveProduct,
   onDeleteProduct,
   onUpdateOrder,
+  onDeleteOrder,
+  onCleanupDatabase,
 }: CommerceOpsSectionProps) {
   const [tab, setTab] = useState<CommerceTab>('overview');
   const [proxyStatus, setProxyStatus] = useState<CommerceProxyStatus | null>(null);
   const [upstreamStats, setUpstreamStats] = useState<UpstreamAdminStats | null>(null);
+  const [upstreamOrders, setUpstreamOrders] = useState<MarketplaceOrder[]>([]);
   const [upstreamError, setUpstreamError] = useState<string | null>(null);
   const [loadingProxy, setLoadingProxy] = useState(false);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [seeding, setSeeding] = useState(false);
+  const [cleaningDb, setCleaningDb] = useState(false);
 
   // Filters
   const [productSearch, setProductSearch] = useState('');
@@ -145,6 +152,8 @@ export function CommerceOpsSection({
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | OrderStatus>('ALL');
   const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
+  const [confirmDeleteStoreId, setConfirmDeleteStoreId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
   // Store modal state
@@ -197,15 +206,20 @@ export function CommerceOpsSection({
       const status = await fetchCommerceProxyStatus();
       setProxyStatus(status);
       if (status.upstreamConfigured) {
-        const statsRes = await fetchUpstreamAdminStats();
+        const [statsRes, pgData] = await Promise.all([
+          fetchUpstreamAdminStats(),
+          fetchAdminPostgresOrders().catch(() => null),
+        ]);
         if (statsRes.ok && statsRes.data) {
           setUpstreamStats(statsRes.data);
         } else {
           setUpstreamStats(null);
           setUpstreamError(statsRes.error || 'Unable to query upstream admin stats.');
         }
+        setUpstreamOrders(pgData?.orders || []);
       } else {
         setUpstreamStats(null);
+        setUpstreamOrders([]);
       }
     } finally {
       setLoadingProxy(false);
@@ -216,13 +230,24 @@ export function CommerceOpsSection({
     void refreshCommerceProxy();
   }, [refreshCommerceProxy]);
 
+  const combinedOrders = useMemo(() => {
+    const byId = new Map<string, MarketplaceOrder>();
+    for (const o of orders) {
+      byId.set(o.id, o);
+    }
+    for (const o of upstreamOrders) {
+      byId.set(o.id, o);
+    }
+    return Array.from(byId.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }, [orders, upstreamOrders]);
+
   const metrics = useMemo(() => {
     const publishedStores = stores.filter((s) => s.publishStatus === 'PUBLISHED').length;
     const activeProducts = products.filter((p) => p.status === 'ACTIVE').length;
     const lowStockProducts = products.filter((p) => p.stock < 5);
-    const activeOrders = orders.filter((o) => o.status !== 'CANCELLED');
+    const activeOrders = combinedOrders.filter((o) => o.status !== 'CANCELLED');
     const grossCents = activeOrders.reduce((sum, o) => sum + (o.totalCents || 0), 0);
-    const pendingOrders = orders.filter(
+    const pendingOrders = combinedOrders.filter(
       (o) => o.status === 'PENDING' || o.status === 'CONFIRMED'
     ).length;
     return {
@@ -231,11 +256,11 @@ export function CommerceOpsSection({
       activeProducts,
       totalProducts: products.length,
       lowStockProducts,
-      totalOrders: orders.length,
+      totalOrders: combinedOrders.length,
       pendingOrders,
       grossCents,
     };
-  }, [orders, products, stores]);
+  }, [combinedOrders, products, stores]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -252,7 +277,7 @@ export function CommerceOpsSection({
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    return orders.filter((o) => {
+    return combinedOrders.filter((o) => {
       if (orderStatusFilter !== 'ALL' && o.status !== orderStatusFilter) return false;
       if (!q) return true;
       return (
@@ -262,7 +287,7 @@ export function CommerceOpsSection({
         o.storeName.toLowerCase().includes(q)
       );
     });
-  }, [orderSearch, orderStatusFilter, orders]);
+  }, [orderSearch, orderStatusFilter, combinedOrders]);
 
   const openCreateStore = () => {
     setEditingStore(null);
@@ -482,21 +507,26 @@ export function CommerceOpsSection({
     }
   };
 
-  const handleSeed = async () => {
-    setSeeding(true);
+  const handleCleanupDb = async (clearAllOrders = false) => {
+    setCleaningDb(true);
     setFeedback(null);
     try {
-      const res = await onSeedShowroom();
+      const res = await onCleanupDatabase({ clearAllOrders });
       if (res.ok) {
+        if (clearAllOrders) {
+          setUpstreamOrders([]);
+        } else {
+          void refreshCommerceProxy();
+        }
         setFeedback({
           type: 'ok',
-          text: `Starter showroom seeded with Luxe Atelier and ${res.count ?? 3} curated products.`,
+          text: res.summary || 'Commerce database cleaned successfully.',
         });
       } else {
-        setFeedback({ type: 'err', text: res.error || 'Unable to seed starter showroom.' });
+        setFeedback({ type: 'err', text: res.error || 'Unable to clean up commerce database.' });
       }
     } finally {
-      setSeeding(false);
+      setCleaningDb(false);
     }
   };
 
@@ -510,7 +540,7 @@ export function CommerceOpsSection({
             <span>Marketplace &amp; Commerce</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage multi-tenant storefronts, studio catalog SKUs, buyer orders, and the reverse-proxy bridge to your Ecommerce Dashboard.
+            Manage developer-created storefronts, studio catalog SKUs, buyer orders, and the reverse-proxy bridge to your Ecommerce Dashboard.
           </p>
         </div>
 
@@ -551,17 +581,15 @@ export function CommerceOpsSection({
             </a>
           )}
 
-          {(stores.length === 0 || products.length === 0) && (
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={() => void handleSeed()}
-              className="min-h-[38px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{seeding ? 'Seeding...' : 'Seed Starter Showroom'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={cleaningDb}
+            onClick={() => void handleCleanupDb(false)}
+            className="min-h-[38px] px-3.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{cleaningDb ? 'Cleaning...' : 'Clear Stuck Orders & Non-Dev Stores'}</span>
+          </button>
         </div>
       </div>
 
@@ -600,7 +628,7 @@ export function CommerceOpsSection({
             { id: 'overview', label: 'Overview & Proxy' },
             { id: 'stores', label: `Storefronts (${stores.length})` },
             { id: 'products', label: `Catalog (${products.length})` },
-            { id: 'orders', label: `Orders (${orders.length})` },
+            { id: 'orders', label: `Orders (${combinedOrders.length})` },
           ] as Array<{ id: CommerceTab; label: string }>
         ).map((item) => (
           <button
@@ -876,7 +904,7 @@ export function CommerceOpsSection({
                 No storefronts configured yet
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Seed the starter showroom to launch Luxe Atelier with curated photography, or create a custom storefront from scratch.
+                Only manually created storefronts from a developer administrator appear here.
               </p>
             </div>
           ) : (
@@ -946,14 +974,52 @@ export function CommerceOpsSection({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openEditStore(store)}
-                      className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditStore(store)}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+
+                      {confirmDeleteStoreId === store.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onDeleteStore(store.id);
+                              setConfirmDeleteStoreId(null);
+                              setFeedback(
+                                res.ok
+                                  ? { type: 'ok', text: `Deleted storefront "${store.name}".` }
+                                  : { type: 'err', text: res.error || 'Failed to delete storefront.' }
+                              );
+                            }}
+                            className="min-h-[30px] px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteStoreId(null)}
+                            className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteStoreId(store.id)}
+                          className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               ))}
@@ -1249,6 +1315,53 @@ export function CommerceOpsSection({
                           </option>
                         ))}
                       </select>
+
+                      {confirmDeleteOrderId === order.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === order.id}
+                            onClick={async () => {
+                              setUpdatingOrderId(order.id);
+                              const res = await onDeleteOrder(order.id);
+                              setUpdatingOrderId(null);
+                              setConfirmDeleteOrderId(null);
+                              if (res.ok) {
+                                setUpstreamOrders((prev) => prev.filter((o) => o.id !== order.id));
+                                setFeedback({
+                                  type: 'ok',
+                                  text: `Deleted order ${order.id}.`,
+                                });
+                              } else {
+                                setFeedback({
+                                  type: 'err',
+                                  text: res.error || 'Failed to delete order.',
+                                });
+                              }
+                            }}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOrderId(null)}
+                            className="min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteOrderId(order.id)}
+                          aria-label={`Delete order ${order.id}`}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

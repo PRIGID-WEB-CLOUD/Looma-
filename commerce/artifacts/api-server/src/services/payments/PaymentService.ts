@@ -371,12 +371,31 @@ export class PaymentService {
       });
     }
 
+    // Always deactivate older connections for the same provider and activate the newly OAuth2-connected row
+    await db.update(paymentProviderConnectionsTable)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(and(
+        eq(paymentProviderConnectionsTable.storeId, storeId),
+        eq(paymentProviderConnectionsTable.provider, providerName)
+      ));
+
+    await db.update(paymentProviderConnectionsTable)
+      .set({ isActive: true, updatedAt: new Date() })
+      .where(and(
+        eq(paymentProviderConnectionsTable.id, connId),
+        eq(paymentProviderConnectionsTable.storeId, storeId)
+      ));
+
     const [store] = await db.select().from(storesTable).where(eq(storesTable.id, storeId)).limit(1);
-    if (!store?.activePaymentProvider || store.activePaymentProvider === "none") {
-      await db.update(storesTable).set({ activePaymentProvider: providerName, updatedAt: new Date() })
+    const activeProvidersList = (store?.activePaymentProvider || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => Boolean(s) && s !== "none");
+    if (!activeProvidersList.includes(providerName)) {
+      activeProvidersList.push(providerName);
+      await db.update(storesTable)
+        .set({ activePaymentProvider: activeProvidersList.join(","), updatedAt: new Date() })
         .where(eq(storesTable.id, storeId));
-      await db.update(paymentProviderConnectionsTable).set({ isActive: true, updatedAt: new Date() })
-        .where(and(eq(paymentProviderConnectionsTable.id, connId), eq(paymentProviderConnectionsTable.storeId, storeId)));
     }
 
     await this.logAudit({

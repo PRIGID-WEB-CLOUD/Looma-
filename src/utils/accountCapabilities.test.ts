@@ -120,10 +120,11 @@ test('business OWNER has EVERY personal ability PLUS EVERY business-only ability
   }
 
   for (const key of BUSINESS_CAPABILITY_KEYS) {
+    const expected = key === 'provisionCommerceStore' ? false : true;
     assert.equal(
       caps.business[key],
-      true,
-      `Expected business OWNER to have business capability "${key}"`
+      expected,
+      `Expected business OWNER capability "${key}" to be ${expected}`
     );
   }
 });
@@ -160,7 +161,7 @@ test('business ADMIN, EDITOR, and VIEWER ALWAYS retain ALL personal abilities wh
   assert.equal(adminCaps.business.editBusinessProfile, true);
   assert.equal(adminCaps.business.manageBusinessTeam, true);
   assert.equal(adminCaps.business.deleteBusinessChatThread, true);
-  assert.equal(adminCaps.business.provisionCommerceStore, true);
+  assert.equal(adminCaps.business.provisionCommerceStore, false);
   assert.equal(adminCaps.business.deleteBusinessProfile, false);
 
   // EDITOR can publish, reply, moderate inbox messages, manage catalog & fulfill orders, but cannot edit profile/team/delete threads

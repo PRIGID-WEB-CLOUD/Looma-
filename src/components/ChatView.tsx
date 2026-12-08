@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Bell,
   BellOff,
   Building2,
   Check,
@@ -18,6 +19,8 @@ import {
   Pause,
   Phone,
   PhoneOff,
+  Pin,
+  PinOff,
   Play,
   Plus,
   RotateCcw,
@@ -116,6 +119,8 @@ import type { ReportCategory } from '../../admin/adminLogic';
 import { Avatar } from './Avatar';
 import { ChatInfoModal } from './ChatInfoModal';
 import { GifPickerModal } from './GifPickerModal';
+import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
+import { SwipeableRow } from './SwipeableRow';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface ChatViewProps {
@@ -128,6 +133,9 @@ interface ChatViewProps {
   threads: ChatThread[];
   messagesByChat: Record<string, ChatMessage[]>;
   mutedChatIds: string[];
+  pinnedChatIds?: string[];
+  hiddenChatIds?: string[];
+  localReadAtByChat?: Record<string, number>;
   pushEnabled: boolean;
   onlineUserIds: string[];
   communityUsers: UserProfile[];
@@ -143,6 +151,7 @@ interface ChatViewProps {
   onDeleteMessage?: (thread: ChatThread, message: ChatMessage) => Promise<void>;
   onSetTyping?: (thread: ChatThread, isTyping: boolean) => void | Promise<void>;
   onMarkThreadRead?: (thread: ChatThread, lastMessage: ChatMessage) => void | Promise<void>;
+  onMarkChatLocallyRead?: (chatId: string, readAtMs?: number) => void;
   onStartDirectThread: (creator: UserProfile) => Promise<ChatThread>;
   onCreateGroupThread: (
     title: string,
@@ -156,6 +165,8 @@ interface ChatViewProps {
   onRenameGroup: (chatId: string, nextTitle: string) => Promise<void>;
   onPromoteAdmin?: (chatId: string, targetUid: string) => Promise<void>;
   onToggleMuteChat: (chatId: string) => void;
+  onTogglePinChat?: (chatId: string) => void;
+  onDeleteChatThread?: (chatId: string) => void;
   onEnablePush: () => Promise<unknown>;
   onOpenPublicProfile: (uid: string) => void;
   onStartCall: (thread: ChatThread, isAudioOnly: boolean) => void;
@@ -171,6 +182,7 @@ interface ChatViewProps {
   onConversationOpenChange?: (open: boolean) => void;
   onOpenBusinessProfile?: (slug: string) => void;
   onOpenProduct?: (productId: string) => void;
+  onRefresh?: () => Promise<void> | void;
 }
 
 function VoiceNoteBubble({
@@ -495,6 +507,9 @@ export function ChatView({
   threads,
   messagesByChat,
   mutedChatIds,
+  pinnedChatIds = [],
+  hiddenChatIds = [],
+  localReadAtByChat = {},
   pushEnabled,
   onlineUserIds,
   communityUsers,
@@ -510,6 +525,7 @@ export function ChatView({
   onDeleteMessage,
   onSetTyping,
   onMarkThreadRead,
+  onMarkChatLocallyRead,
   onStartDirectThread,
   onCreateGroupThread,
   onAddParticipants,
@@ -517,6 +533,8 @@ export function ChatView({
   onRenameGroup,
   onPromoteAdmin,
   onToggleMuteChat,
+  onTogglePinChat,
+  onDeleteChatThread,
   onEnablePush,
   onOpenPublicProfile,
   onStartCall,
@@ -528,12 +546,20 @@ export function ChatView({
   onConversationOpenChange,
   onOpenBusinessProfile,
   onOpenProduct,
+  onRefresh,
 }: ChatViewProps) {
   const [bizThreads, setBizThreads] = useState<BusinessChatThread[]>([]);
   const [bizMessages, setBizMessages] = useState<BusinessChatMessage[]>([]);
   const [bizDraft, setBizDraft] = useState('');
   const [sendingBizMessage, setSendingBizMessage] = useState(false);
   const [bizError, setBizError] = useState<string | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [pendingDeleteConversation, setPendingDeleteConversation] = useState<{
+    kind: 'personal' | 'business';
+    threadId: string;
+    displayName: string;
+  } | null>(null);
+  const [deletingConversation, setDeletingConversation] = useState(false);
   const [pendingBizDelete, setPendingBizDelete] = useState<
     | { kind: 'message'; message: BusinessChatMessage }
     | { kind: 'thread'; thread: BusinessChatThread }
@@ -560,6 +586,13 @@ export function ChatView({
   const [mobileShowThread, setMobileShowThread] = useState(
     Boolean(initialThreadId || initialBusinessChatId)
   );
+  const conversationListRef = useRef<HTMLDivElement | null>(null);
+  const conversationListPullState = usePullToRefresh({
+    mode: 'container',
+    containerRef: conversationListRef,
+    onRefresh,
+    disabled: mobileShowThread,
+  });
   const [personalOverflowOpen, setPersonalOverflowOpen] = useState(false);
   const [messageActionMenu, setMessageActionMenu] = useState<{
     isOpen: boolean;
@@ -568,6 +601,24 @@ export function ChatView({
     onDelete?: () => void;
   } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!plusMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-messages-plus-menu="true"]')) return;
+      setPlusMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlusMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [plusMenuOpen]);
 
   useEffect(() => {
     const isConvOpen = Boolean(mobileShowThread && selectedTarget);
@@ -797,15 +848,27 @@ export function ChatView({
         knownUsers,
         onlineUserIds,
         activeIdentityFilter,
+        pinnedChatIds,
+        hiddenChatIds,
+        readReceiptsByChat,
+        localReadAtByChat,
+        messagesByChat,
+        callRecordsById,
       }),
     [
       activeIdentityFilter,
       bizThreads,
+      callRecordsById,
+      hiddenChatIds,
       knownBusinesses,
       knownUsers,
+      localReadAtByChat,
       memberships,
+      messagesByChat,
       onlineUserIds,
+      pinnedChatIds,
       profile.uid,
+      readReceiptsByChat,
       threads,
     ]
   );
@@ -1562,238 +1625,277 @@ export function ChatView({
     >
       {/* Unified Conversation List */}
       <div
-        className={`md:col-span-4 lg:col-span-3 min-h-0 h-full border-r border-slate-200 dark:border-slate-800 flex-col overflow-hidden ${
+        className={`md:col-span-4 lg:col-span-3 min-h-0 h-full border-r border-slate-200 dark:border-slate-800 flex-col overflow-hidden bg-white dark:bg-slate-900 ${
           mobileShowThread ? 'hidden md:flex' : 'flex'
         }`}
       >
         <div
           data-testid="messenger-header"
-          className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3"
+          className="looma-safe-top md:pt-0 border-b border-slate-200/80 dark:border-slate-800 shrink-0"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Avatar
-                src={
-                  activeBusinessProfile
-                    ? activeBusinessProfile.logoUrl
-                    : profile.avatarUrl
-                }
-                name={
-                  activeBusinessProfile
-                    ? activeBusinessProfile.displayName
-                    : profile.displayName
-                }
-                shape={activeBusinessProfile ? 'business' : 'circle'}
-                size="sm"
-              />
-              <div className="min-w-0">
-                <h1 className="font-display text-base font-bold truncate leading-tight">
-                  Messages
-                </h1>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">
-                  {activeBusinessProfile
-                    ? `@${activeBusinessProfile.slug}`
-                    : `@${profile.handle}`}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => openFullUserDirectory('direct')}
-                aria-label="New message"
-                className="min-h-[38px] px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>New</span>
-              </button>
-              {canUseGroupChatInMode(resolvedMode) && (
+          <div className="px-4 pt-3 pb-3 space-y-3">
+            {/* Single Header Row: "Messages" title + single "+" button menu */}
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+                Messages
+              </h1>
+
+              <div className="relative shrink-0" data-messages-plus-menu="true">
                 <button
                   type="button"
-                  onClick={() => openFullUserDirectory('group')}
-                  aria-label="New group chat"
-                  className="min-h-[38px] px-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-blue-600 dark:text-blue-400 text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-100 dark:hover:bg-blue-900/60 cursor-pointer"
+                  onClick={() => setPlusMenuOpen((prev) => !prev)}
+                  aria-label="New conversation options"
+                  aria-expanded={plusMenuOpen}
+                  data-testid="messages-plus-button"
+                  className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Group</span>
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </button>
+
+                {plusMenuOpen && (
+                  <div
+                    role="menu"
+                    data-testid="messages-plus-menu"
+                    className="absolute right-0 top-11 z-30 w-44 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        openFullUserDirectory('direct');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <MessageSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                      <span>New message</span>
+                    </button>
+                    {canUseGroupChatInMode(resolvedMode) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPlusMenuOpen(false);
+                          openFullUserDirectory('group');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                        <span>New group</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Single Search Field */}
+            <div className="relative">
+              <Search
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={threadSearch}
+                onChange={(e) => setThreadSearch(e.target.value)}
+                placeholder="Search conversations"
+                aria-label="Search conversations"
+                data-testid="messages-search-input"
+                className="w-full h-10 pl-9 pr-8 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white dark:focus:bg-slate-950 transition-colors"
+              />
+              {threadSearch && (
+                <button
+                  type="button"
+                  onClick={() => setThreadSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
           </div>
-
-          {/* Unified Conversation Search */}
-          <div className="relative">
-            <Search
-              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={threadSearch}
-              onChange={(e) => setThreadSearch(e.target.value)}
-              placeholder={
-                isBusinessMode ? 'Search Page inbox...' : 'Search conversations...'
-              }
-              aria-label={
-                isBusinessMode ? 'Search Page inbox' : 'Search conversations'
-              }
-              className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-
-          {!isBusinessMode && onlineCreators.length > 0 && (
-            <div className="pt-0.5">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Active now ({onlineCreators.length})
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openFullUserDirectory('direct')}
-                  className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  Directory
-                </button>
-              </div>
-              <div className="flex items-center gap-3 overflow-x-auto pb-0.5">
-                {onlineCreators.map((person) => {
-                  const firstName =
-                    person.displayName.split(' ')[0] || person.displayName;
-                  return (
-                    <button
-                      key={person.uid}
-                      type="button"
-                      onClick={() => handlePickCreator(person)}
-                      aria-label={`Chat with ${person.displayName} (Online)`}
-                      className="flex flex-col items-center gap-1 shrink-0 w-12 cursor-pointer group"
-                    >
-                      <Avatar
-                        src={person.avatarUrl}
-                        name={person.displayName}
-                        size="sm"
-                        online={true}
-                      />
-                      <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-full group-hover:text-blue-600 dark:group-hover:text-blue-400">
-                        {firstName}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
 
         <div
+          ref={conversationListRef}
           data-testid="unified-conversation-list"
-          className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-slate-800/70"
         >
+          <PullToRefreshIndicator
+            state={conversationListPullState}
+            className="!border-0"
+          />
           {filteredUnifiedEntries.length === 0 ? (
-            <div className="p-6 text-center space-y-3">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+            <div
+              data-testid="messages-empty-state"
+              className="px-6 py-16 text-center space-y-3"
+            >
+              <MessageSquare
+                className="w-8 h-8 text-slate-400 mx-auto"
+                aria-hidden="true"
+              />
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
                 {threadSearch.trim()
-                  ? 'No conversations match that search.'
-                  : isBusinessMode
-                    ? 'No Page conversations yet.'
-                    : 'No conversations yet.'}
+                  ? 'No conversations match that search'
+                  : 'No conversations yet'}
               </p>
-              <button
-                type="button"
-                onClick={() => openFullUserDirectory('direct')}
-                className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {isBusinessMode
-                    ? 'Browse Business Directory'
-                    : 'Browse People & Businesses'}
-                </span>
-              </button>
+              {!threadSearch.trim() && (
+                <button
+                  type="button"
+                  onClick={() => openFullUserDirectory('direct')}
+                  data-testid="start-conversation-button"
+                  className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>Start a conversation</span>
+                </button>
+              )}
             </div>
           ) : (
             filteredUnifiedEntries.map((entry) => {
               const active = selectedEntry?.key === entry.key;
-              const muted =
-                entry.kind === 'personal' && mutedChatIds.includes(entry.threadId);
+              const muted = mutedChatIds.includes(entry.threadId);
+              const pinned = entry.isPinned;
+
               return (
-                <button
+                <SwipeableRow
                   key={entry.key}
-                  type="button"
-                  data-testid={`conversation-row-${entry.threadId}`}
-                  onClick={() => {
-                    setSelectedTarget({ kind: entry.kind, id: entry.threadId });
-                    setMobileShowThread(true);
-                  }}
-                  className={`w-full min-h-[72px] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                  }`}
+                  actions={[
+                    {
+                      id: 'mute',
+                      label: muted ? 'Unmute' : 'Mute',
+                      tone: 'neutral',
+                      icon: muted ? (
+                        <Bell className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <BellOff className="w-4 h-4" aria-hidden="true" />
+                      ),
+                      onClick: () => onToggleMuteChat(entry.threadId),
+                    },
+                    {
+                      id: 'pin',
+                      label: pinned ? 'Unpin' : 'Pin',
+                      tone: 'primary',
+                      icon: pinned ? (
+                        <PinOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Pin className="w-4 h-4" aria-hidden="true" />
+                      ),
+                      onClick: () => onTogglePinChat?.(entry.threadId),
+                    },
+                    {
+                      id: 'delete',
+                      label: 'Delete',
+                      tone: 'danger',
+                      icon: <Trash2 className="w-4 h-4" aria-hidden="true" />,
+                      onClick: () =>
+                        setPendingDeleteConversation({
+                          kind: entry.kind,
+                          threadId: entry.threadId,
+                          displayName: entry.displayName,
+                        }),
+                    },
+                  ]}
                 >
-                  <div className="relative shrink-0">
-                    <Avatar
-                      src={entry.displayAvatar}
-                      name={entry.displayName}
-                      shape={
-                        entry.counterpartyType === 'business' ? 'business' : 'circle'
+                  <button
+                    type="button"
+                    data-testid={`conversation-row-${entry.threadId}`}
+                    onClick={() => {
+                      setSelectedTarget({ kind: entry.kind, id: entry.threadId });
+                      setMobileShowThread(true);
+                      if (entry.kind === 'personal') {
+                        onMarkChatLocallyRead?.(entry.threadId, entry.updatedAtMs);
                       }
-                      size="md"
-                      online={entry.isOnline}
-                    />
-                    {entry.isGroup && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center border border-white dark:border-slate-900"
-                      >
-                        <Users className="w-2.5 h-2.5" />
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold truncate flex items-center gap-1.5 min-w-0">
-                        <span className="truncate">{entry.displayName}</span>
-                        {entry.displayVerified && <VerifiedBadge size={13} />}
-                        {entry.isUnread && (
-                          <span
-                            className="w-2 h-2 rounded-full bg-blue-600 shrink-0"
-                            aria-label="Unread message"
-                          />
-                        )}
-                        {muted && (
-                          <BellOff
-                            className="w-3 h-3 text-slate-400 shrink-0"
-                            aria-label="Muted"
-                          />
-                        )}
-                      </p>
-                      <span className="text-[11px] text-slate-400 shrink-0 tabular-nums">
-                        {formatRelativeTime(entry.updatedAtMs)}
-                      </span>
-                    </div>
-                    {(entry.displayHandle ||
-                      entry.actingAsBusiness ||
-                      entry.linkedProductTitle) && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {entry.displayHandle ? `@${entry.displayHandle}` : ''}
-                        {entry.actingAsBusiness
-                          ? `${entry.displayHandle ? ' · ' : ''}via @${entry.actingAsBusiness.slug}`
-                          : ''}
-                        {entry.linkedProductTitle
-                          ? ` · ${entry.linkedProductTitle}`
-                          : ''}
-                      </p>
-                    )}
-                    <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                      {entry.isGroup && entry.memberCount ? (
-                        <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 mr-1.5">
-                          {entry.memberCount} members ·
+                    }}
+                    className={`w-full min-h-[70px] px-4 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                      active ? 'md:bg-slate-100/80 md:dark:bg-slate-800/60' : ''
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <Avatar
+                        src={entry.displayAvatar}
+                        name={entry.displayName}
+                        shape={
+                          entry.counterpartyType === 'business' ? 'business' : 'circle'
+                        }
+                        size="md"
+                        online={entry.isOnline}
+                      />
+                      {entry.isGroup && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center border border-white dark:border-slate-900"
+                        >
+                          <Users className="w-2.5 h-2.5" />
                         </span>
-                      ) : null}
-                      {entry.snippet}
-                    </p>
-                  </div>
-                </button>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      {/* Row 1: Name + Verified + Pin/Mute indicator | Time */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span
+                            className={`text-sm truncate ${
+                              entry.isUnread
+                                ? 'font-bold text-slate-900 dark:text-white'
+                                : 'font-semibold text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {entry.displayName}
+                          </span>
+                          {entry.displayVerified && <VerifiedBadge size={13} />}
+                          {pinned && (
+                            <Pin
+                              className="w-3 h-3 text-slate-400 shrink-0 ml-0.5"
+                              aria-label="Pinned"
+                            />
+                          )}
+                          {muted && (
+                            <BellOff
+                              className="w-3 h-3 text-slate-400 shrink-0 ml-0.5"
+                              aria-label="Muted"
+                            />
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] shrink-0 tabular-nums ${
+                            entry.isUnread
+                              ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {formatRelativeTime(entry.updatedAtMs)}
+                        </span>
+                      </div>
+
+                      {/* Row 2: ONE preview line | Blue unread count badge */}
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <p
+                          className={`text-xs truncate ${
+                            entry.previewTone === 'danger'
+                              ? 'text-rose-600 dark:text-rose-400 font-medium'
+                              : entry.isUnread
+                                ? 'font-semibold text-slate-900 dark:text-white'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {entry.snippet}
+                        </p>
+                        {entry.unreadCount > 0 && (
+                          <span
+                            data-testid="unread-count-badge"
+                            aria-label={`${entry.unreadCount} unread`}
+                            className="min-w-[20px] h-5 px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums"
+                          >
+                            {entry.unreadCount > 99 ? '99+' : entry.unreadCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                </SwipeableRow>
               );
             })
           )}
@@ -3638,6 +3740,73 @@ export function ChatView({
             >
               Cancel
             </button>
+          </div>
+        </div>
+      )}
+      {pendingDeleteConversation && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-conversation-title"
+          data-testid="delete-conversation-dialog"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !deletingConversation && setPendingDeleteConversation(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-5 space-y-4"
+          >
+            <div className="space-y-1">
+              <h2
+                id="delete-conversation-title"
+                className="text-base font-bold text-slate-900 dark:text-white"
+              >
+                Delete conversation?
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Remove your conversation with{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {pendingDeleteConversation.displayName}
+                </strong>{' '}
+                from your Messages list?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingConversation}
+                onClick={() => setPendingDeleteConversation(null)}
+                className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingConversation}
+                data-testid="confirm-delete-conversation"
+                onClick={async () => {
+                  if (deletingConversation) return;
+                  setDeletingConversation(true);
+                  try {
+                    const target = pendingDeleteConversation;
+                    onDeleteChatThread?.(target.threadId);
+                    if (
+                      selectedTarget?.id === target.threadId &&
+                      selectedTarget?.kind === target.kind
+                    ) {
+                      setSelectedTarget(null);
+                      setMobileShowThread(false);
+                    }
+                    setPendingDeleteConversation(null);
+                  } finally {
+                    setDeletingConversation(false);
+                  }
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {deletingConversation ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

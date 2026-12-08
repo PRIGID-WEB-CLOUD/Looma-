@@ -1,4 +1,4 @@
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, LogIn, RefreshCw } from 'lucide-react';
 import { LoomaLogoMark } from '../../components/LoomaLogo';
 import type { SafeInitializationError } from '../initialization';
 
@@ -7,28 +7,29 @@ interface InitializationErrorProps {
   isTimeout?: boolean;
   retryCount?: number;
   onRetry: () => void;
+  onSignInAgain?: () => void;
 }
 
 export function InitializationError({
   error,
   isTimeout = false,
   onRetry,
+  onSignInAgain,
 }: InitializationErrorProps) {
-  const title =
-    error?.title ||
-    (isTimeout ? 'Connection Timed Out' : 'Unable to Open Looma');
-  const message =
-    error?.message ||
-    (isTimeout
-      ? 'Connecting took longer than expected. Check your connection and try again.'
-      : 'Something interrupted startup. Please try again.');
+  const isTimeoutError = isTimeout || error?.code === 'TIMEOUT';
+  const title = isTimeoutError
+    ? "Can't connect right now"
+    : error?.title || "Can't connect right now";
+  const message = isTimeoutError
+    ? 'Check your internet connection and try again.'
+    : error?.message || 'Check your internet connection and try again.';
 
   return (
     <div
       role="alert"
       aria-live="assertive"
       data-testid="initialization-error"
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center p-6 transition-colors looma-stage-enter"
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center px-6 pt-[calc(1.5rem+var(--looma-safe-top,0px))] pb-[calc(1.5rem+var(--looma-safe-bottom,0px))] transition-colors looma-stage-enter"
     >
       <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-7 shadow-sm space-y-6 text-center">
         <div className="flex flex-col items-center gap-4">
@@ -62,6 +63,17 @@ export function InitializationError({
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
             <span>Try Again</span>
           </button>
+
+          {onSignInAgain && (
+            <button
+              type="button"
+              onClick={onSignInAgain}
+              className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" aria-hidden="true" />
+              <span>Sign in again</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

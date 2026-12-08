@@ -124,7 +124,7 @@ export const INITIALIZATION_STATE_MESSAGES: Record<InitializationState, string> 
   [InitializationState.INITIALIZATION_COMPLETE]: 'Ready',
   [InitializationState.OFFLINE_INITIALIZATION]: 'Ready in offline mode',
   [InitializationState.INITIALIZATION_FAILED]: 'Unable to initialize Looma',
-  [InitializationState.INITIALIZATION_TIMEOUT]: 'Initialization timed out',
+  [InitializationState.INITIALIZATION_TIMEOUT]: "Can't connect right now",
 };
 
 export const INITIALIZATION_STATE_PROGRESS: Record<InitializationState, number> = {

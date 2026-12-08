@@ -7,6 +7,7 @@ import {
   authorizeActiveProfileHeader,
   isPersonalOnlyTab,
   isTabAllowedInMode,
+  PROFILE_SWITCH_DURATION_MS,
   resolveActiveProfileIdentity,
   resolveSafeNotificationTarget,
   sanitizeActiveTabForMode,
@@ -581,4 +582,9 @@ test('Global API profile header hook wraps getter-only configurable fetch and ne
 
   setActiveProfileHeaderContext(null);
 });
+
+test('Profile switching transition duration is configured to 40 seconds', () => {
+  assert.equal(PROFILE_SWITCH_DURATION_MS, 40_000);
+});
+
 

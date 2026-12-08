@@ -116,9 +116,8 @@ export function normalizeInitializationError(
   ) {
     return {
       code: 'TIMEOUT',
-      title: 'Startup Timed Out',
-      message:
-        'Connecting to Looma services took longer than expected. Check your connection and retry.',
+      title: "Can't connect right now",
+      message: 'Check your internet connection and try again.',
       step: fallbackStep,
       recoverable: true,
       timestampMs: now,

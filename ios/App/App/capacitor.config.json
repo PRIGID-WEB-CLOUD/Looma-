@@ -3,5 +3,28 @@
 	"appName": "Looma",
 	"webDir": "dist",
 	"bundledWebRuntime": false,
-	"packageClassList": []
+	"server": {
+		"url": "https://looma.prigidcollection.workers.dev",
+		"androidScheme": "https"
+	},
+	"plugins": {
+		"SystemBars": {
+			"insetsHandling": "css",
+			"initialViewportFitValueHint": "cover",
+			"style": "DEFAULT",
+			"hidden": false
+		},
+		"StatusBar": {
+			"overlaysWebView": false,
+			"style": "DEFAULT"
+		}
+	},
+	"packageClassList": [
+		"CAPCameraPlugin",
+		"GeolocationPlugin",
+		"CAPNetworkPlugin",
+		"PreferencesPlugin",
+		"PushNotificationsPlugin",
+		"VoiceRecorder"
+	]
 }

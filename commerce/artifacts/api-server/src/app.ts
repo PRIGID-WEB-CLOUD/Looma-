@@ -62,10 +62,16 @@ app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
 
-    // 1. Allow Dev and Hardcoded Origins
-    const isAllowedStatic = 
+    // 1. Allow Dev, Capacitor Native WebView, and Hardcoded Origins
+    const isAllowedStatic =
+      origin === "https://localhost" ||
+      origin === "http://localhost" ||
+      origin === "capacitor://localhost" ||
+      origin.startsWith("https://localhost:") ||
+      origin.startsWith("capacitor://localhost:") ||
       origin.startsWith("http://localhost:") ||
       origin.startsWith("http://127.0.0.1:") ||
+      origin.startsWith("https://127.0.0.1:") ||
       origin.endsWith(".run.app") ||
       origin.endsWith(".replit.dev") ||
       origin.endsWith(".aistudio.app") ||

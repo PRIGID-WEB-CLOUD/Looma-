@@ -26,6 +26,7 @@ import {
   getMarketplaceBagStorageKey,
   getProductBagQuantity,
   getSuggestedStorefronts,
+  interpretUpstreamBuyerDeleteResponse,
   isPaidOnlineOrderRequiringRefund,
   mergeMarketplaceOrders,
   mergeMarketplaceProducts,
@@ -1047,5 +1048,64 @@ test('Seller Studio default mother categories stay 1-to-1 synced with Marketplac
   );
 });
 
+test('interpretUpstreamBuyerDeleteResponse classifies 404/Order not found cleanly while preserving 403/409/500 errors', () => {
+  assert.deepEqual(interpretUpstreamBuyerDeleteResponse(200, { success: true }), {
+    ok: true,
+  });
 
+  // Structured 404 with ORDER_NOT_FOUND
+  const structured404 = interpretUpstreamBuyerDeleteResponse(404, {
+    error: 'Order not found.',
+    code: 'ORDER_NOT_FOUND',
+  });
+  assert.equal(structured404.ok, false);
+  assert.equal(structured404.notFound, true);
+  assert.equal(structured404.code, 'ORDER_NOT_FOUND');
 
+  // Legacy 404 with "Order not found." and no code still sets notFound=true so Firestore/local order deletion proceeds
+  const legacy404 = interpretUpstreamBuyerDeleteResponse(404, {
+    error: 'Order not found.',
+  });
+  assert.equal(legacy404.ok, false);
+  assert.equal(legacy404.notFound, true);
+
+  // Unstructured 404 sets both notFound and routeUnavailable
+  const empty404 = interpretUpstreamBuyerDeleteResponse(404, {});
+  assert.equal(empty404.ok, false);
+  assert.equal(empty404.notFound, true);
+  assert.equal(empty404.routeUnavailable, true);
+
+  // 405/501 sets routeUnavailable
+  assert.equal(interpretUpstreamBuyerDeleteResponse(405, {}).routeUnavailable, true);
+  assert.equal(interpretUpstreamBuyerDeleteResponse(501, {}).routeUnavailable, true);
+
+  // 403 & 409 stay blocking with sanitized error messages
+  const forbidden = interpretUpstreamBuyerDeleteResponse(403, {
+    error: 'You can only delete your own orders.',
+    code: 'ORDER_FORBIDDEN',
+  });
+  assert.equal(forbidden.notFound, false);
+  assert.equal(forbidden.routeUnavailable, false);
+  assert.equal(forbidden.error, 'You can only delete your own orders.');
+
+  const notDeletable = interpretUpstreamBuyerDeleteResponse(409, {
+    error: 'Only cancelled, refunded, or delivered orders can be deleted.',
+    code: 'ORDER_NOT_DELETABLE',
+  });
+  assert.equal(notDeletable.notFound, false);
+  assert.equal(notDeletable.routeUnavailable, false);
+
+  // 500 with raw SQL or JSON Firestore errInfo is sanitized
+  const rawSql500 = interpretUpstreamBuyerDeleteResponse(500, {
+    error: 'Failed query: delete from "orders"',
+  });
+  assert.equal(rawSql500.notFound, false);
+  assert.equal(rawSql500.error, "Couldn't delete this order");
+
+  assert.equal(
+    sanitizeBuyerOrderErrorMessage(
+      '{"error":"Missing or insufficient permissions.","operationType":"delete","path":"marketplaceOrders/ord_1"}'
+    ),
+    "Couldn't delete this order"
+  );
+});

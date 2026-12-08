@@ -18,14 +18,14 @@ export function createCancelledError(step?: InitializationStepId): AppInitializa
 }
 
 export function createTimeoutError(
-  label: string,
-  timeoutMs: number,
+  _label: string,
+  _timeoutMs: number,
   step?: InitializationStepId
 ): AppInitializationError {
   return new AppInitializationError({
     code: 'TIMEOUT',
-    title: 'Initialization Timed Out',
-    message: `${label} did not respond within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds.`,
+    title: "Can't connect right now",
+    message: 'Check your internet connection and try again.',
     step,
     recoverable: true,
   });

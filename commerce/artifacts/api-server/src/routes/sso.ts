@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   appSettingsTable,
@@ -8,6 +8,7 @@ import {
   commerceSsoCodesTable,
   commerceSyncOutboxTable,
   db,
+  ordersTable,
   sessionsTable,
   storesTable,
   teamMembersTable,
@@ -17,6 +18,13 @@ import { buildTenantUrl, sanitizeTenantSlug } from "@workspace/tenant-routing";
 import { ADMIN_IDLE_TTL_MS, SESSION_COOKIE } from "../middleware/requireAdmin";
 import { processPendingOutbox, reconcileStoreOutbox } from "../services/firestoreSyncWorker";
 import { enqueueStoreOutboxSnapshot } from "../services/inventoryService";
+import {
+  DEVELOPER_ADMIN_UIDS,
+  deleteOrdersSafely,
+  isDeveloperEmail,
+  isDeveloperStoreRecord,
+  purgeNonDeveloperStoresAndStuckOrders,
+} from "../lib/orderCleanup";
 import { isRateLimited } from "./auth";
 import { buildAuxCookieOptions, buildSessionCookieOptions } from "../lib/cookieConfig";
 import { buildDefaultMotherCategoryRows } from "../lib/marketplaceCategories";
@@ -213,6 +221,13 @@ router.post("/internal/stores/provision", async (req: Request, res: Response) =>
     bannerUrl,
     category,
   } = parsed.data;
+
+  if (!isDeveloperEmail(ownerEmail) && !DEVELOPER_ADMIN_UIDS.has(ownerFirebaseUid)) {
+    return res.status(403).json({
+      code: "DEVELOPER_STORE_ONLY",
+      error: "Store creation is restricted to developer administrators.",
+    });
+  }
 
   try {
     const [existingByBp] = await db
@@ -827,6 +842,102 @@ router.post("/internal/sync/process", async (req: Request, res: Response) => {
     return res.json({ ok: true, ...result });
   } catch (err: any) {
     return res.status(err?.statusCode || 500).json({ error: err?.message || "Failed to process pending sync outbox." });
+  }
+});
+
+router.get("/internal/admin/orders", async (req: Request, res: Response) => {
+  if (!verifyInternalSecret(req, res)) return;
+  try {
+    const [stores, orders, ownerUsers] = await Promise.all([
+      db.select().from(storesTable),
+      db.select().from(ordersTable).orderBy(desc(ordersTable.createdAt)).limit(250),
+      db.select().from(usersTable),
+    ]);
+
+    const storeMap = new Map<string, typeof stores[number]>();
+    for (const s of stores) storeMap.set(s.id, s);
+
+    const ownerEmailByStore = new Map<string, string>();
+    for (const u of ownerUsers) {
+      if (u.storeId && u.email && (u.role === "BUSINESS_OWNER" || !ownerEmailByStore.has(u.storeId))) {
+        ownerEmailByStore.set(u.storeId, u.email.trim().toLowerCase());
+      }
+    }
+
+    return res.json({
+      ok: true,
+      stores: stores.map((s: any) => ({
+        id: s.id,
+        slug: s.slug,
+        name: s.name,
+        ownerFirebaseUid: s.ownerFirebaseUid || null,
+        businessProfileId: s.businessProfileId || null,
+        publishStatus: s.publishStatus,
+        isDeveloperStore: isDeveloperStoreRecord(s, ownerEmailByStore.get(s.id) || null),
+      })),
+      orders: orders.map((o: any) => {
+        const st = storeMap.get(o.storeId);
+        return {
+          id: o.id,
+          storeId: o.storeId,
+          storeName: st?.name || o.storeId,
+          storeSlug: st?.slug || "",
+          storeBusinessProfileId: st?.businessProfileId || "",
+          storeOwnerUid: st?.ownerFirebaseUid || "",
+          buyerUid: o.buyerFirebaseUid || "",
+          buyerName: o.customerName || "Customer",
+          buyerEmail: o.customerEmail || "",
+          status: o.status,
+          paymentStatus: o.paymentStatus,
+          paymentMethod: o.paymentMethod || "card",
+          paymentProvider: o.paymentProvider || null,
+          paymentReference: o.paymentReference || null,
+          totalCents: Math.round(Number(o.total || 0) * 100),
+          currency: st?.currency || "USD",
+          deletedByBuyerAt: o.deletedByBuyerAt ? new Date(o.deletedByBuyerAt).toISOString() : null,
+          createdAt: o.createdAt ? new Date(o.createdAt).toISOString() : null,
+          items: Array.isArray(o.items) ? o.items : [],
+          shippingAddress: o.shippingAddress || null,
+          note: o.note || "",
+        };
+      }),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to list admin orders." });
+  }
+});
+
+router.delete("/internal/admin/orders/:id", async (req: Request, res: Response) => {
+  if (!verifyInternalSecret(req, res)) return;
+  const orderId = String(req.params.id || "").trim();
+  if (!orderId) {
+    return res.status(400).json({ error: "Order ID is required." });
+  }
+  try {
+    const deleted = await deleteOrdersSafely({ orderIds: [orderId] });
+    if (deleted.length === 0) {
+      return res.status(404).json({ error: "Order not found." });
+    }
+    return res.json({ ok: true, deletedOrderId: orderId });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to delete Postgres order." });
+  }
+});
+
+router.post("/internal/admin/cleanup", async (req: Request, res: Response) => {
+  if (!verifyInternalSecret(req, res)) return;
+  const clearAllOrders = Boolean(req.body?.clearAllOrders);
+  const clearAllStuckAndTestOrders = req.body?.clearAllStuckAndTestOrders !== false;
+  const purgeNonDeveloperStores = req.body?.purgeNonDeveloperStores !== false;
+  try {
+    const result = await purgeNonDeveloperStoresAndStuckOrders({
+      clearAllOrders,
+      clearAllStuckAndTestOrders,
+      purgeNonDeveloperStores,
+    });
+    return res.json({ ok: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to execute commerce cleanup." });
   }
 });
 

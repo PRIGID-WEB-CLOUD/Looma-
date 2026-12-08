@@ -834,7 +834,7 @@ export const financialLedgerEntriesTable = pgTable("financial_ledger_entries", {
   id:                    text("id").primaryKey(),
   storeId:               text("store_id").notNull().references(() => storesTable.id, { onDelete: "restrict" }),
   businessProfileId:     text("business_profile_id"),
-  orderId:               text("order_id").references(() => ordersTable.id, { onDelete: "restrict" }),
+  orderId:               text("order_id").references(() => ordersTable.id, { onDelete: "set null" }),
   transactionId:         text("transaction_id").references(() => paymentTransactionsTable.id, { onDelete: "restrict" }),
   provider:              text("provider").notNull(),
   providerReference:     text("provider_reference").notNull(),

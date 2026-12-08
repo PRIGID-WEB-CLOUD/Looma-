@@ -141,7 +141,7 @@ export function MobileAuthBridgeView() {
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Tap below to authenticate with {providerLabel} in your browser and return directly to the Looma app.
+              Tap below to continue signing in with {providerLabel} and return directly to the Looma app.
             </p>
 
             {error && (

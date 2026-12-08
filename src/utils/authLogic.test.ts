@@ -234,6 +234,20 @@ test('resolveAllowedCorsOrigin strictly permits trusted origins and rejects unkn
   );
   assert.equal(
     resolveAllowedCorsOrigin(
+      'https://localhost',
+      'https://looma.prigidcollection.workers.dev/api/auth/session'
+    ),
+    'https://localhost'
+  );
+  assert.equal(
+    resolveAllowedCorsOrigin(
+      'capacitor://localhost',
+      'https://looma.prigidcollection.workers.dev/api/auth/session'
+    ),
+    'capacitor://localhost'
+  );
+  assert.equal(
+    resolveAllowedCorsOrigin(
       'https://custom.looma.studio',
       'https://looma.prigidcollection.workers.dev/api/storage/status',
       'https://custom.looma.studio, https://preview.looma.studio'

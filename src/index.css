@@ -19,6 +19,10 @@
     --looma-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   }
 
+  html, body {
+    overscroll-behavior-y: contain;
+  }
+
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;

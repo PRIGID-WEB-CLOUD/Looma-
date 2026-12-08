@@ -3,6 +3,7 @@ import type { TabId } from '../types/social';
 
 export const ACTIVE_PROFILE_ID_HEADER = 'X-Active-Profile-Id';
 export const ACTIVE_PROFILE_TYPE_HEADER = 'X-Active-Profile-Type';
+export const PROFILE_SWITCH_DURATION_MS = 40_000;
 
 export type ActiveProfileType = 'personal' | 'business';
 

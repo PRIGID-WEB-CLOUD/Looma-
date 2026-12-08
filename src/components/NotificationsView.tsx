@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CheckCheck, Megaphone, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Megaphone, MoreVertical, Trash2 } from 'lucide-react';
 import type { UserProfile } from '../types/social';
 import type { BusinessNotification, BusinessProfile } from '../types/business';
 import {
   formatRelativeTime,
   type ActivityNotificationItem,
 } from '../utils/socialLogic';
+import {
+  formatActivityNotificationDisplay,
+  groupNotificationsByTime,
+} from '../utils/screensRefactorLogic';
 import type { PushPermissionState } from '../services/notifications';
 import { Avatar } from './Avatar';
+import { SwipeableRow } from './SwipeableRow';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface NotificationsViewProps {
@@ -27,6 +32,8 @@ interface NotificationsViewProps {
   onMarkAllRead: () => void;
   onDeleteNotification: (id: string) => Promise<void> | void;
   onClearAllNotifications?: () => Promise<void> | void;
+  onOpenNotification?: (notif: ActivityNotificationItem) => void;
+  onOpenBusinessNotification?: (notif: BusinessNotification) => void;
 }
 
 export function NotificationsView({
@@ -37,7 +44,6 @@ export function NotificationsView({
   onMarkBusinessNotificationRead,
   onMarkAllBusinessNotificationsRead,
   onDeleteBusinessNotification,
-  onDeleteSelectedBusinessNotifications,
   onClearAllBusinessNotifications,
   verifiedAuthorIds = [],
   pushPermission,
@@ -46,23 +52,32 @@ export function NotificationsView({
   onMarkAllRead,
   onDeleteNotification,
   onClearAllNotifications,
+  onOpenNotification,
+  onOpenBusinessNotification,
 }: NotificationsViewProps) {
   const activeScope = activeBusinessProfile ? 'business' : 'personal';
-  const [selectedBizIds, setSelectedBizIds] = useState<string[]>([]);
-  const [bizDeleteBusy, setBizDeleteBusy] = useState(false);
-
-  // Prune selections when switching Business Profiles or after deletions
-  useEffect(() => {
-    setSelectedBizIds([]);
-  }, [activeBusinessProfile?.id]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   useEffect(() => {
-    const validIds = new Set(businessNotifications.map((item) => item.id));
-    setSelectedBizIds((prev) => {
-      const next = prev.filter((id) => validIds.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [businessNotifications]);
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-activity-menu-root="true"]')) return;
+      setMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const verifiedSet = useMemo(() => {
     const ids = new Set(verifiedAuthorIds);
@@ -70,359 +85,402 @@ export function NotificationsView({
     return ids;
   }, [verifiedAuthorIds, profile.isVerified, profile.uid]);
 
-  const allBizSelected =
-    businessNotifications.length > 0 &&
-    selectedBizIds.length === businessNotifications.length;
+  const personalGroups = useMemo(
+    () => groupNotificationsByTime(notifications),
+    [notifications]
+  );
 
-  const toggleBizSelection = (id: string) => {
-    setSelectedBizIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+  const businessGroups = useMemo(
+    () => groupNotificationsByTime(businessNotifications),
+    [businessNotifications]
+  );
 
-  const toggleSelectAllBiz = () => {
-    if (allBizSelected) {
-      setSelectedBizIds([]);
-    } else {
-      setSelectedBizIds(businessNotifications.map((item) => item.id));
-    }
-  };
+  const hasAnyItems =
+    activeScope === 'business'
+      ? businessNotifications.length > 0
+      : notifications.length > 0;
 
-  const handleDeleteSingleBusiness = async (id: string) => {
-    if (bizDeleteBusy || !onDeleteBusinessNotification) return;
-    setBizDeleteBusy(true);
+  const hasUnread =
+    activeScope === 'business'
+      ? businessNotifications.some((n) => !n.read)
+      : notifications.some((n) => !n.read);
+
+  const canClearAll =
+    activeScope === 'business'
+      ? Boolean(onClearAllBusinessNotifications || onDeleteBusinessNotification)
+      : Boolean(onClearAllNotifications);
+
+  const showTurnOnNotificationsBanner =
+    pushPermission !== 'granted' && pushPermission !== 'unsupported';
+
+  const handleEnableNotifications = async () => {
+    if (enablingPush) return;
+    setEnablingPush(true);
     try {
-      await onDeleteBusinessNotification(id);
-      setSelectedBizIds((prev) => prev.filter((item) => item !== id));
+      await onEnablePush();
     } finally {
-      setBizDeleteBusy(false);
+      setEnablingPush(false);
     }
   };
 
-  const handleDeleteSelectedBusiness = async () => {
-    if (bizDeleteBusy || selectedBizIds.length === 0) return;
-    setBizDeleteBusy(true);
+  const handleConfirmClearAll = async () => {
+    if (clearBusy) return;
+    setClearBusy(true);
     try {
-      if (onDeleteSelectedBusinessNotifications) {
-        await onDeleteSelectedBusinessNotifications(selectedBizIds);
-      } else if (onDeleteBusinessNotification) {
-        for (const id of selectedBizIds) {
-          await onDeleteBusinessNotification(id);
+      if (activeScope === 'business') {
+        if (onClearAllBusinessNotifications) {
+          await onClearAllBusinessNotifications();
+        } else if (onDeleteBusinessNotification) {
+          for (const item of businessNotifications) {
+            await onDeleteBusinessNotification(item.id);
+          }
         }
+      } else if (onClearAllNotifications) {
+        await onClearAllNotifications();
       }
-      setSelectedBizIds([]);
+      setConfirmClearOpen(false);
     } finally {
-      setBizDeleteBusy(false);
-    }
-  };
-
-  const handleClearAllBusiness = async () => {
-    if (bizDeleteBusy || businessNotifications.length === 0) return;
-    setBizDeleteBusy(true);
-    try {
-      if (onClearAllBusinessNotifications) {
-        await onClearAllBusinessNotifications();
-      } else if (onDeleteBusinessNotification) {
-        for (const item of businessNotifications) {
-          await onDeleteBusinessNotification(item.id);
-        }
-      }
-      setSelectedBizIds([]);
-    } finally {
-      setBizDeleteBusy(false);
+      setClearBusy(false);
     }
   };
 
   return (
     <section
-      aria-label={
-        activeScope === 'business' && activeBusinessProfile
-          ? `${activeBusinessProfile.displayName} Page Notifications`
-          : 'Activity and Push Notifications'
-      }
+      aria-label="Activity"
       data-testid={
         activeScope === 'business'
           ? 'business-notifications-view'
           : 'personal-notifications-view'
       }
-      className="space-y-4"
+      className="space-y-3"
     >
-      {/* Header & Controls */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <div className="flex items-start gap-3">
-          {activeBusinessProfile ? (
-            <Avatar
-              src={activeBusinessProfile.logoUrl}
-              name={activeBusinessProfile.displayName}
-              shape="business"
-              size="md"
-            />
-          ) : (
-            <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-              <Bell className="w-5 h-5" aria-hidden="true" />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <h1 className="font-display text-lg font-bold leading-snug">
-              {activeBusinessProfile
-                ? `${activeBusinessProfile.displayName} · Notifications`
-                : 'Activity & Push Alerts'}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {activeBusinessProfile
-                ? `Isolated Page alerts for @${activeBusinessProfile.slug} · Browser push: ${pushPermission}`
-                : `Browser push status: ${pushPermission} · Live personal alerts enabled`}
-            </p>
-          </div>
-        </div>
+      {/* Simple Title Row: "Activity", small "Mark all read" text button, and ⋮ menu */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+          Activity
+        </h1>
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {pushPermission !== 'granted' && pushPermission !== 'unsupported' && (
+        <div className="flex items-center gap-1">
+          {hasAnyItems && (
             <button
               type="button"
-              onClick={onEnablePush}
-              className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              disabled={!hasUnread}
+              onClick={() => {
+                if (activeScope === 'business') {
+                  void onMarkAllBusinessNotificationsRead?.();
+                } else {
+                  onMarkAllRead();
+                }
+              }}
+              data-testid="activity-mark-all-read"
+              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             >
-              Enable Browser Push
+              Mark all read
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              if (activeScope === 'business') {
-                void onMarkAllBusinessNotificationsRead?.();
-              } else {
-                onMarkAllRead();
-              }
-            }}
-            className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Mark all read</span>
-          </button>
 
-          {activeScope === 'business' && businessNotifications.length > 0 && (
-            <>
+          {hasAnyItems && canClearAll && (
+            <div className="relative" data-activity-menu-root="true">
               <button
                 type="button"
-                onClick={toggleSelectAllBiz}
-                data-testid="biz-notif-select-all"
-                className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-label="Activity options"
+                aria-expanded={menuOpen}
+                data-testid="activity-overflow-menu-button"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                {allBizSelected ? 'Deselect all' : 'Select all'}
+                <MoreVertical className="w-4 h-4" aria-hidden="true" />
               </button>
 
-              {selectedBizIds.length > 0 && (
-                <button
-                  type="button"
-                  disabled={bizDeleteBusy}
-                  onClick={() => void handleDeleteSelectedBusiness()}
-                  data-testid="biz-notif-delete-selected"
-                  className="min-h-[38px] px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 tabular-nums"
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-10 z-30 w-40 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1"
                 >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Delete selected ({selectedBizIds.length})</span>
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmClearOpen(true);
+                    }}
+                    data-testid="activity-clear-all-option"
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Clear all</span>
+                  </button>
+                </div>
               )}
-
-              {(onClearAllBusinessNotifications || onDeleteBusinessNotification) && (
-                <button
-                  type="button"
-                  disabled={bizDeleteBusy}
-                  onClick={() => void handleClearAllBusiness()}
-                  data-testid="biz-notif-clear-all"
-                  className="min-h-[38px] px-3.5 rounded-xl border border-red-200 dark:border-red-900/60 text-xs font-medium text-red-600 dark:text-red-400 flex items-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-50"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Clear all</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {activeScope === 'personal' && notifications.length > 0 && onClearAllNotifications && (
-            <button
-              type="button"
-              onClick={() => onClearAllNotifications()}
-              data-testid="personal-notif-clear-all"
-              className="min-h-[38px] px-3.5 rounded-xl border border-red-200 dark:border-red-900/60 text-xs font-medium text-red-600 dark:text-red-400 flex items-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear all</span>
-            </button>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Notification Stream */}
-      {activeScope === 'business' && activeBusinessProfile ? (
+      {/* Small "Turn on notifications" banner — shown ONLY when notifications are off */}
+      {showTurnOnNotificationsBanner && (
         <div
-          data-testid="business-notifications-list"
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden"
+          data-testid="turn-on-notifications-banner"
+          className="rounded-xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-900/60 px-3.5 py-2.5 flex items-center justify-between gap-3"
         >
-          {businessNotifications.length === 0 ? (
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BellRing
+              className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0"
+              aria-hidden="true"
+            />
+            <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+              Notifications are off
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={enablingPush}
+            onClick={() => void handleEnableNotifications()}
+            data-testid="turn-on-notifications-button"
+            className="min-h-[32px] px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            {enablingPush ? 'Turning on...' : 'Turn on notifications'}
+          </button>
+        </div>
+      )}
+
+      {/* Notification Stream Grouped by Today and Earlier */}
+      {activeScope === 'business' && activeBusinessProfile ? (
+        <div data-testid="business-notifications-list" className="space-y-4">
+          {businessGroups.length === 0 ? (
             <div
               data-testid="business-notifications-empty"
-              className="p-10 text-center text-sm text-slate-500 dark:text-slate-400"
+              className="py-16 text-center space-y-2"
             >
-              No notifications yet for {activeBusinessProfile.displayName}. New followers, orders, and Page interactions appear here.
+              <Bell className="w-7 h-7 text-slate-400 mx-auto" aria-hidden="true" />
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                No notifications yet
+              </p>
             </div>
           ) : (
-            businessNotifications.map((notif) => {
-              const checked = selectedBizIds.includes(notif.id);
-              return (
-                <div
-                  key={notif.id}
-                  data-testid={`business-notification-item-${notif.id}`}
-                  className={`p-4 flex items-start gap-3 transition-colors ${
-                    notif.read
-                      ? 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                      : 'bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-50 dark:hover:bg-blue-950/30'
-                  }`}
-                >
-                  <label className="min-h-[36px] min-w-[28px] flex items-center justify-center cursor-pointer shrink-0 pt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleBizSelection(notif.id)}
-                      aria-label={`Select notification: ${notif.title}`}
-                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-600 cursor-pointer"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => void onMarkBusinessNotificationRead?.(notif.id)}
-                    className="flex-1 min-w-0 flex items-start gap-3.5 text-left cursor-pointer"
-                  >
-                    <Avatar src={notif.actorAvatar} name={notif.actorName} size="md" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {notif.title}
-                        </p>
-                        <span className="text-xs text-slate-400 shrink-0 tabular-nums">
-                          {formatRelativeTime(notif.createdAtMs)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        {notif.body}
-                      </p>
-                    </div>
-                    {!notif.read && (
-                      <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
-                        Unread
-                      </span>
-                    )}
-                  </button>
-
-                  {onDeleteBusinessNotification && (
-                    <button
-                      type="button"
-                      disabled={bizDeleteBusy}
-                      onClick={() => void handleDeleteSingleBusiness(notif.id)}
-                      aria-label={`Delete notification: ${notif.title}`}
-                      data-testid={`biz-notif-delete-${notif.id}`}
-                      className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  )}
+            businessGroups.map((group) => (
+              <div key={group.id} className="space-y-1.5">
+                <h2 className="px-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {group.label}
+                </h2>
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+                  {group.items.map((notif) => {
+                    const formatted = formatActivityNotificationDisplay({
+                      actorName: notif.actorName,
+                      type: notif.type,
+                      title: notif.title,
+                      body: notif.body,
+                    });
+                    return (
+                      <SwipeableRow
+                        key={notif.id}
+                        actions={
+                          onDeleteBusinessNotification
+                            ? [
+                                {
+                                  id: 'delete',
+                                  label: 'Delete',
+                                  tone: 'danger',
+                                  icon: <Trash2 className="w-4 h-4" aria-hidden="true" />,
+                                  onClick: () =>
+                                    void onDeleteBusinessNotification(notif.id),
+                                },
+                              ]
+                            : []
+                        }
+                      >
+                        <button
+                          type="button"
+                          data-testid={`business-notification-item-${notif.id}`}
+                          onClick={() => {
+                            void onMarkBusinessNotificationRead?.(notif.id);
+                            onOpenBusinessNotification?.(notif);
+                          }}
+                          className="w-full px-3.5 py-3 flex items-start gap-3 text-left bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        >
+                          <div className="shrink-0 pt-0.5">
+                            <Avatar
+                              src={notif.actorAvatar}
+                              name={formatted.actorName}
+                              size="md"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm text-slate-800 dark:text-slate-200 leading-snug">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                {formatted.actorName}
+                              </span>{' '}
+                              <span>{formatted.actionText}</span>
+                              <span className="text-xs text-slate-400 ml-1.5 tabular-nums whitespace-nowrap">
+                                {formatRelativeTime(notif.createdAtMs)}
+                              </span>
+                            </p>
+                            {formatted.bodyText && (
+                              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                                {formatted.bodyText}
+                              </p>
+                            )}
+                          </div>
+                          {!notif.read && (
+                            <span
+                              aria-label="Unread"
+                              data-testid="unread-blue-dot"
+                              className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-2"
+                            />
+                          )}
+                        </button>
+                      </SwipeableRow>
+                    );
+                  })}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
         </div>
       ) : (
-        <div
-          data-testid="personal-notifications-list"
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden"
-        >
-          {notifications.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              No notifications yet. Activity from @{profile.handle} will show up here in real time.
+        <div data-testid="personal-notifications-list" className="space-y-4">
+          {personalGroups.length === 0 ? (
+            <div
+              data-testid="personal-notifications-empty"
+              className="py-16 text-center space-y-2"
+            >
+              <Bell className="w-7 h-7 text-slate-400 mx-auto" aria-hidden="true" />
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                No notifications yet
+              </p>
             </div>
           ) : (
-            notifications.map((notif) => {
-              const severityBadgeClass =
-                notif.announcementSeverity === 'maintenance'
-                  ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300'
-                  : notif.announcementSeverity === 'warning'
-                    ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
-                    : 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300';
+            personalGroups.map((group) => (
+              <div key={group.id} className="space-y-1.5">
+                <h2 className="px-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {group.label}
+                </h2>
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+                  {group.items.map((notif) => {
+                    const formatted = formatActivityNotificationDisplay(notif);
+                    return (
+                      <SwipeableRow
+                        key={notif.id}
+                        actions={[
+                          {
+                            id: 'delete',
+                            label: 'Delete',
+                            tone: 'danger',
+                            icon: <Trash2 className="w-4 h-4" aria-hidden="true" />,
+                            onClick: () => void onDeleteNotification(notif.id),
+                          },
+                        ]}
+                      >
+                        <button
+                          type="button"
+                          data-testid={`notification-item-${notif.id}`}
+                          onClick={() => {
+                            if (!notif.read) {
+                              onMarkRead(notif.id);
+                            }
+                            onOpenNotification?.(notif);
+                          }}
+                          className="w-full px-3.5 py-3 flex items-start gap-3 text-left bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        >
+                          <div className="shrink-0 pt-0.5">
+                            {notif.isAnnouncement ? (
+                              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                                <Megaphone className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                            ) : (
+                              <Avatar
+                                src={notif.actorAvatar}
+                                name={formatted.actorName}
+                                size="md"
+                              />
+                            )}
+                          </div>
 
-              return (
-                <div
-                  key={notif.id}
-                  data-testid={`notification-item-${notif.id}`}
-                  className={`p-4 flex items-start gap-3 transition-colors ${
-                    notif.read
-                      ? 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                      : 'bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-50 dark:hover:bg-blue-950/30'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onMarkRead(notif.id)}
-                    className="flex-1 min-w-0 flex items-start gap-3.5 text-left cursor-pointer"
-                  >
-                    {notif.isAnnouncement ? (
-                      <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                        <Megaphone className="w-4 h-4" aria-hidden="true" />
-                      </div>
-                    ) : (
-                      <Avatar
-                        src={notif.actorAvatar}
-                        name={notif.actorName}
-                        size="md"
-                      />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0 max-w-full flex-wrap">
-                          {notif.isAnnouncement && (
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm text-slate-800 dark:text-slate-200 leading-snug">
+                              <span className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1 align-baseline">
+                                <span>{formatted.actorName}</span>
+                                {!notif.isAnnouncement &&
+                                  notif.actorId &&
+                                  verifiedSet.has(notif.actorId) && (
+                                    <VerifiedBadge size={13} />
+                                  )}
+                              </span>{' '}
+                              <span>{formatted.actionText}</span>
+                              <span className="text-xs text-slate-400 ml-1.5 tabular-nums whitespace-nowrap">
+                                {formatRelativeTime(notif.createdAtMs)}
+                              </span>
+                            </p>
+                            {formatted.bodyText && (
+                              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                                {formatted.bodyText}
+                              </p>
+                            )}
+                          </div>
+
+                          {!notif.read && (
                             <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${severityBadgeClass}`}
-                            >
-                              Announcement
-                            </span>
+                              aria-label="Unread"
+                              data-testid="unread-blue-dot"
+                              className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-2"
+                            />
                           )}
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
-                            <span className="truncate">{notif.title}</span>
-                            {!notif.isAnnouncement &&
-                              notif.actorId &&
-                              verifiedSet.has(notif.actorId) && (
-                                <VerifiedBadge size={13} />
-                              )}
-                          </p>
-                        </div>
-                        <span className="text-xs text-slate-400 shrink-0 tabular-nums">
-                          {formatRelativeTime(notif.createdAtMs)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        {notif.body}
-                      </p>
-                    </div>
-                    {!notif.read && (
-                      <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
-                        Unread
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onDeleteNotification(notif.id)}
-                    aria-label={`Delete activity: ${notif.title}`}
-                    className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                        </button>
+                      </SwipeableRow>
+                    );
+                  })}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
+        </div>
+      )}
+
+      {/* Clear All Confirmation Modal */}
+      {confirmClearOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="clear-activity-title"
+          data-testid="clear-all-notifications-dialog"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !clearBusy && setConfirmClearOpen(false)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2
+                id="clear-activity-title"
+                className="text-base font-bold text-slate-900 dark:text-white"
+              >
+                Clear all notifications?
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                All activity notifications will be removed from your list.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={clearBusy}
+                onClick={() => setConfirmClearOpen(false)}
+                className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={clearBusy}
+                onClick={() => void handleConfirmClearAll()}
+                data-testid="confirm-clear-all-notifications"
+                className="min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {clearBusy ? 'Clearing...' : 'Clear all'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

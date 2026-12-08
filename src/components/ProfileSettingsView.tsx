@@ -278,9 +278,9 @@ export function ProfileSettingsView({
 
   const permissionLabel =
     pushPermission === 'granted'
-      ? 'Browser notifications allowed'
+      ? 'Notifications allowed'
       : pushPermission === 'denied'
-        ? 'Blocked in browser settings'
+        ? 'Blocked in device settings'
         : pushPermission === 'unsupported'
           ? 'In-app banners active'
           : 'Not yet authorized';
@@ -618,7 +618,7 @@ export function ProfileSettingsView({
                 className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Bell className="w-4 h-4" aria-hidden="true" />
-                <span>Allow Browser Push</span>
+                <span>Turn on notifications</span>
               </button>
             )}
           </div>
@@ -626,7 +626,7 @@ export function ProfileSettingsView({
           <div className="divide-y divide-slate-100 dark:divide-slate-800 pt-1">
             <SwitchRow
               id="switch-push-enabled"
-              label="In-app & browser push alerts"
+              label="In-app & push alerts"
               description="Show real-time toast banners when new events arrive."
               checked={pushEnabled}
               onToggle={() => {

@@ -541,6 +541,45 @@ test("Commerce SSO lifecycle: issue-code, exchange, cookie + X-Seller-Token auth
       }
     }
     assert.equal(gotRateLimited, true);
+
+    // 11. /internal/stores/provision rejects non-developer emails with 403 DEVELOPER_STORE_ONLY and allows developer admin
+    const blockedProvision = await fetch(`${baseUrl}/api/internal/stores/provision`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Looma-Internal-Secret": "test_internal_sso_secret_value_123",
+      },
+      body: JSON.stringify({
+        businessProfileId: "bp-non-dev",
+        ownerFirebaseUid: "random-user-uid",
+        ownerEmail: "merchant@example.com",
+        ownerName: "Merchant User",
+        slug: "random-merchant",
+        name: "Random Merchant",
+      }),
+    });
+    assert.equal(blockedProvision.status, 403);
+    assert.equal(((await blockedProvision.json()) as { code?: string }).code, "DEVELOPER_STORE_ONLY");
+
+    const devProvision = await fetch(`${baseUrl}/api/internal/stores/provision`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Looma-Internal-Secret": "test_internal_sso_secret_value_123",
+      },
+      body: JSON.stringify({
+        businessProfileId: "bp-dev-manual",
+        ownerFirebaseUid: "dev-uid-custom",
+        ownerEmail: "prigidwebcloud@gmail.com",
+        ownerName: "Prigid Developer",
+        slug: "dev-manual-store",
+        name: "Developer Manual Store",
+      }),
+    });
+    assert.equal(devProvision.status, 201);
+    const devProvisionJson = (await devProvision.json()) as { storeId?: string; storeSlug?: string };
+    assert.ok(devProvisionJson.storeId?.startsWith("store-"));
+    assert.equal(devProvisionJson.storeSlug, "dev-manual-store");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true });

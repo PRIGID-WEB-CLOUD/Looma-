@@ -16,7 +16,6 @@ import type { BusinessMessagingSettings, QuickReplyItem } from '../../types/busi
 import type { ThemeMode, VerificationRequest, VerificationRequestStatus } from '../../types/social';
 import {
   launchCommerceDashboardSso,
-  provisionCommerceStoreForBusiness,
   saveBusinessMessagingSettings,
   subscribeBusinessMessagingSettings,
   subscribeBusinessVerificationRequests,
@@ -193,13 +192,13 @@ export function BusinessSettingsView({
 
   const handlePortalLaunch = async () => {
     if (!isAdminOrOwner || portalBusy) return;
+    if (!businessProfile.commerceStoreId) {
+      setError('Storefronts are manually created by a developer administrator.');
+      return;
+    }
     setError(null);
     setPortalBusy(true);
     try {
-      if (!businessProfile.commerceStoreId) {
-        const res = await provisionCommerceStoreForBusiness(businessProfile.id);
-        onStoreProvisioned?.(res.storeId, res.storeSlug);
-      }
       await launchCommerceDashboardSso(businessProfile.id);
     } catch (err) {
       console.warn('[BusinessSettingsView] Failed to open portal via SSO, redirecting directly to /seller/:', err);
@@ -281,32 +280,22 @@ export function BusinessSettingsView({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {businessProfile.commerceStoreId
                 ? `Connected Storefront: ${businessProfile.commerceStoreSlug || businessProfile.slug}`
-                : 'Storefront is ready to provision exclusively for this Business Profile.'}
+                : 'Storefronts are manually created and connected by a developer administrator.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={portalBusy}
-            onClick={() => void handlePortalLaunch()}
-            title={
-              portalBusy
-                ? 'Authorizing...'
-                : businessProfile.commerceStoreId
-                  ? 'Launch Seller Portal'
-                  : 'Activate & Launch Store'
-            }
-            aria-label={
-              portalBusy
-                ? 'Authorizing...'
-                : businessProfile.commerceStoreId
-                  ? 'Launch Seller Portal'
-                  : 'Activate & Launch Store'
-            }
-            className="min-h-[40px] w-[40px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-60 shrink-0"
-          >
-            <Store className="w-4 h-4" aria-hidden="true" />
-          </button>
+          {businessProfile.commerceStoreId && (
+            <button
+              type="button"
+              disabled={portalBusy}
+              onClick={() => void handlePortalLaunch()}
+              title={portalBusy ? 'Authorizing...' : 'Launch Seller Portal'}
+              aria-label={portalBusy ? 'Authorizing...' : 'Launch Seller Portal'}
+              className="min-h-[40px] w-[40px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              <Store className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
 

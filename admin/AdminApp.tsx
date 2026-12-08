@@ -33,10 +33,13 @@ import {
 import { uploadMediaToCloudflareR2 } from '../src/services/storage';
 import { emitBusinessNotification } from '../src/services/businessProfiles';
 import {
+  deleteAdminPostgresOrder,
+  deleteMarketplaceOrderAdmin,
   deleteMarketplaceProductRecord,
+  deleteMarketplaceStoreRecord,
+  runAdminCommerceCleanup,
   saveMarketplaceProductRecord,
   saveMarketplaceStoreRecord,
-  seedStarterMarketplaceShowroom,
   subscribeAllMarketplaceOrdersAdmin,
   subscribeAllMarketplaceProductsAdmin,
   subscribeAllMarketplaceStoresAdmin,
@@ -2665,31 +2668,111 @@ function AdminAppInner(_props: AdminAppProps) {
     }
   };
 
-  const handleSeedMarketplaceShowroom = async (): Promise<{
-    ok: boolean;
-    count?: number;
-    error?: string;
-  }> => {
+  const handleDeleteMarketplaceStore = async (
+    storeId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (!firebaseUser || !adminAuth.isAdmin) {
       return { ok: false, error: 'Administrator authentication is required.' };
     }
     try {
-      const res = await seedStarterMarketplaceShowroom({
-        uid: firebaseUser.uid,
-        handle: sanitizeAdminHandle(currentProfile.handle),
-        displayName: currentProfile.displayName,
-      });
+      await deleteMarketplaceStoreRecord(storeId);
       await recordAudit(
-        'commerce.seed',
+        'commerce.store.delete',
         'marketplaceStore',
-        res.storeId,
-        `Seeded Luxe Atelier starter showroom with ${res.productCount} products.`
+        storeId,
+        `Deleted marketplace storefront ${storeId}.`
       );
-      return { ok: true, count: res.productCount };
+      return { ok: true };
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to seed starter showroom.',
+        error: err instanceof Error ? err.message : 'Unable to delete storefront.',
+      };
+    }
+  };
+
+  const handleDeleteMarketplaceOrder = async (
+    orderId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!firebaseUser || !adminAuth.isAdmin) {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    try {
+      await Promise.all([
+        deleteAdminPostgresOrder(orderId).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('not configured') && !msg.includes('Upstream')) {
+            throw err;
+          }
+        }),
+        deleteMarketplaceOrderAdmin(orderId).catch(() => {}),
+      ]);
+      await recordAudit(
+        'commerce.order.delete',
+        'marketplaceOrder',
+        orderId,
+        `Deleted marketplace order ${orderId}.`
+      );
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to delete order.',
+      };
+    }
+  };
+
+  const handleCleanupCommerceDatabase = async (options?: {
+    clearAllOrders?: boolean;
+  }): Promise<{ ok: boolean; summary?: string; error?: string }> => {
+    if (!firebaseUser || !adminAuth.isAdmin) {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    try {
+      const pgRes = await runAdminCommerceCleanup({
+        clearAllOrders: Boolean(options?.clearAllOrders),
+        clearAllStuckAndTestOrders: true,
+        purgeNonDeveloperStores: true,
+      });
+      const seededOrPurgedStores = new Set<string>([
+        'store-001',
+        'store-002',
+        'store-003',
+        'store-004',
+        'store-005',
+        'store-50e1d6d8e7e0',
+        'store_luxe_atelier',
+        ...pgRes.deletedStoreIds,
+      ]);
+      for (const s of marketplaceStores) {
+        if (seededOrPurgedStores.has(s.id) || s.ownerHandle === 'test_probe_uid') {
+          await deleteMarketplaceStoreRecord(s.id).catch(() => {});
+        }
+      }
+      for (const p of marketplaceProducts) {
+        if (seededOrPurgedStores.has(p.storeId)) {
+          await deleteMarketplaceProductRecord(p.id).catch(() => {});
+        }
+      }
+      const deletedOrderSet = new Set(pgRes.deletedOrderIds);
+      for (const o of marketplaceOrders) {
+        if (
+          options?.clearAllOrders ||
+          deletedOrderSet.has(o.id) ||
+          seededOrPurgedStores.has(o.storeId) ||
+          o.status === 'CANCELLED' ||
+          o.status === 'REFUNDED'
+        ) {
+          await deleteMarketplaceOrderAdmin(o.id).catch(() => {});
+        }
+      }
+      const summary = `Cleaned ${pgRes.deletedStoreIds.length} non-developer stores and ${pgRes.deletedOrderIds.length} orders.`;
+      await recordAudit('commerce.cleanup', 'marketplace', 'cleanup', summary);
+      return { ok: true, summary };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to clean up commerce data.',
       };
     }
   };
@@ -3068,11 +3151,13 @@ function AdminAppInner(_props: AdminAppProps) {
       marketplaceStores={marketplaceStores}
       marketplaceProducts={marketplaceProducts}
       marketplaceOrders={marketplaceOrders}
-      onSeedMarketplaceShowroom={handleSeedMarketplaceShowroom}
       onSaveMarketplaceStore={handleSaveMarketplaceStore}
+      onDeleteMarketplaceStore={handleDeleteMarketplaceStore}
       onSaveMarketplaceProduct={handleSaveMarketplaceProduct}
       onDeleteMarketplaceProduct={handleDeleteMarketplaceProduct}
       onUpdateMarketplaceOrder={handleUpdateMarketplaceOrder}
+      onDeleteMarketplaceOrder={handleDeleteMarketplaceOrder}
+      onCleanupCommerceDatabase={handleCleanupCommerceDatabase}
     />
   );
 }

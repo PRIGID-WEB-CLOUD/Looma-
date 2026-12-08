@@ -273,7 +273,6 @@ interface AdminViewProps {
   marketplaceStores?: MarketplaceStore[];
   marketplaceProducts?: MarketplaceProduct[];
   marketplaceOrders?: MarketplaceOrder[];
-  onSeedMarketplaceShowroom?: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   onSaveMarketplaceStore?: (input: {
     id?: string;
     slug: string;
@@ -311,10 +310,15 @@ interface AdminViewProps {
     isCreate: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
   onDeleteMarketplaceProduct?: (productId: string) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteMarketplaceStore?: (storeId: string) => Promise<{ ok: boolean; error?: string }>;
   onUpdateMarketplaceOrder?: (
     orderId: string,
     updates: { status: OrderStatus; paymentStatus: PaymentStatus }
   ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteMarketplaceOrder?: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  onCleanupCommerceDatabase?: (options?: {
+    clearAllOrders?: boolean;
+  }) => Promise<{ ok: boolean; summary?: string; error?: string }>;
 }
 
 const SECTION_NAV: Array<{
@@ -422,11 +426,13 @@ export function AdminView({
   marketplaceStores = [],
   marketplaceProducts = [],
   marketplaceOrders = [],
-  onSeedMarketplaceShowroom,
   onSaveMarketplaceStore,
+  onDeleteMarketplaceStore,
   onSaveMarketplaceProduct,
   onDeleteMarketplaceProduct,
   onUpdateMarketplaceOrder,
+  onDeleteMarketplaceOrder,
+  onCleanupCommerceDatabase,
 }: AdminViewProps) {
   const [section, setSection] = useState<AdminSectionId>(() => {
     if (typeof window === 'undefined') return 'overview';
@@ -1161,13 +1167,13 @@ export function AdminView({
               marketplaceEnabled={featureFlags.marketplaceEnabled}
               onToggleMarketplaceFlag={() => onToggleFeatureFlag('marketplaceEnabled')}
               onUploadMedia={onUploadMedia}
-              onSeedShowroom={
-                onSeedMarketplaceShowroom ||
-                (async () => ({ ok: false, error: 'Seeding unavailable.' }))
-              }
               onSaveStore={
                 onSaveMarketplaceStore ||
                 (async () => ({ ok: false, error: 'Store management unavailable.' }))
+              }
+              onDeleteStore={
+                onDeleteMarketplaceStore ||
+                (async () => ({ ok: false, error: 'Store deletion unavailable.' }))
               }
               onSaveProduct={
                 onSaveMarketplaceProduct ||
@@ -1180,6 +1186,14 @@ export function AdminView({
               onUpdateOrder={
                 onUpdateMarketplaceOrder ||
                 (async () => ({ ok: false, error: 'Order update unavailable.' }))
+              }
+              onDeleteOrder={
+                onDeleteMarketplaceOrder ||
+                (async () => ({ ok: false, error: 'Order deletion unavailable.' }))
+              }
+              onCleanupDatabase={
+                onCleanupCommerceDatabase ||
+                (async () => ({ ok: false, error: 'Database cleanup unavailable.' }))
               }
             />
           )}

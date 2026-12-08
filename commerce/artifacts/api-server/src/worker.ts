@@ -51,6 +51,8 @@ const PORT = 5001;
 let isListening = false;
 let buyerSoftDeleteSchemaReady = false;
 let buyerSoftDeleteSchemaPromise: Promise<void> | null = null;
+let orderCleanupMigrationReady = false;
+let orderCleanupMigrationPromise: Promise<void> | null = null;
 
 async function ensureBuyerOrderSoftDeleteSchema(connectionString?: string): Promise<void> {
   if (!connectionString || buyerSoftDeleteSchemaReady) return;
@@ -78,6 +80,80 @@ async function ensureBuyerOrderSoftDeleteSchema(connectionString?: string): Prom
     })();
   }
   await buyerSoftDeleteSchemaPromise;
+}
+
+async function ensureOrderCleanupAndDeveloperStores(connectionString?: string): Promise<void> {
+  if (!connectionString || orderCleanupMigrationReady) return;
+  if (!orderCleanupMigrationPromise) {
+    orderCleanupMigrationPromise = (async () => {
+      try {
+        await pool.query(
+          `CREATE TABLE IF NOT EXISTS "commerce_migrations" ("id" text PRIMARY KEY, "applied_at" timestamp NOT NULL DEFAULT NOW());`
+        );
+        await pool.query(`
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'financial_ledger_entries_order_id_fkey'
+                AND connamespace = current_schema()::regnamespace
+                AND confdeltype <> 'n'
+            ) THEN
+              ALTER TABLE "financial_ledger_entries" DROP CONSTRAINT "financial_ledger_entries_order_id_fkey";
+              ALTER TABLE "financial_ledger_entries"
+                ADD CONSTRAINT "financial_ledger_entries_order_id_fkey"
+                FOREIGN KEY ("order_id") REFERENCES "orders" ("id") ON DELETE SET NULL;
+            END IF;
+          END $$;
+        `);
+        await pool.query(`
+          CREATE OR REPLACE FUNCTION prevent_financial_ledger_mutation()
+          RETURNS TRIGGER AS $$
+          BEGIN
+            IF current_setting('looma.allow_order_cleanup', true) = 'on' THEN
+              IF TG_OP = 'DELETE' THEN
+                RETURN OLD;
+              END IF;
+              RETURN NEW;
+            END IF;
+            RAISE EXCEPTION 'financial_ledger_entries is immutable; insert a REVERSAL or ADJUSTMENT entry instead.';
+          END;
+          $$ LANGUAGE plpgsql;
+        `);
+
+        const migrationId = "0003_order_cleanup_and_developer_stores_v1";
+        const applied = await pool.query(
+          `SELECT 1 FROM "commerce_migrations" WHERE "id" = $1 LIMIT 1`,
+          [migrationId]
+        );
+        if (!applied?.rows?.length) {
+          const { purgeNonDeveloperStoresAndStuckOrders } = await import("./lib/orderCleanup");
+          const result = await purgeNonDeveloperStoresAndStuckOrders({
+            purgeNonDeveloperStores: true,
+            clearAllStuckAndTestOrders: true,
+          });
+          await pool.query(
+            `INSERT INTO "commerce_migrations" ("id") VALUES ($1) ON CONFLICT ("id") DO NOTHING`,
+            [migrationId]
+          );
+          logger.info(
+            {
+              migrationId,
+              deletedStores: result.deletedStoreIds.length,
+              deletedOrders: result.deletedOrderIds.length,
+            },
+            "Applied one-time commerce store & order cleanup migration"
+          );
+        }
+        orderCleanupMigrationReady = true;
+      } catch (err) {
+        logger.error({ err }, "Failed to verify/apply 0003_order_cleanup_and_developer_stores");
+      } finally {
+        orderCleanupMigrationPromise = null;
+      }
+    })();
+  }
+  await orderCleanupMigrationPromise;
 }
 
 function ensureAppListening() {
@@ -137,6 +213,7 @@ export default {
           connectionString,
           async () => {
             await ensureBuyerOrderSoftDeleteSchema(connectionString);
+            await ensureOrderCleanupAndDeveloperStores(connectionString);
             if (connectionString) {
               await ensureCategoryHierarchySchema();
             }
@@ -164,6 +241,7 @@ export default {
           connectionString,
           async () => {
             await ensureBuyerOrderSoftDeleteSchema(connectionString);
+            await ensureOrderCleanupAndDeveloperStores(connectionString);
             if (connectionString) {
               await ensureCategoryHierarchySchema();
             }

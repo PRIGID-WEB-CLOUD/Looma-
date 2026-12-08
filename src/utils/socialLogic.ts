@@ -920,9 +920,10 @@ export function canUseAutostart(search: string, hostname: string): boolean {
 export function isAuthorizedSession(
   hasFirebaseUser: boolean,
   emailVerified: boolean,
-  isLocalAutostart: boolean
+  isLocalAutostart: boolean,
+  hasCachedVerifiedSession: boolean = false
 ): boolean {
-  if (isLocalAutostart) return true;
+  if (isLocalAutostart || hasCachedVerifiedSession) return true;
   return hasFirebaseUser && emailVerified;
 }
 

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  CornerDownRight,
+  ChevronDown,
   Heart,
   MessageCircle,
+  MoreHorizontal,
   Pencil,
   Send,
   Trash2,
@@ -15,8 +16,13 @@ import {
   buildNestedCommentTree,
   type CommentSortOrder,
 } from '../utils/identityResolver';
+import {
+  getCommentThreadReplyDisplay,
+  isViewerOwnComment,
+} from '../utils/screensRefactorLogic';
 import { formatRelativeTime, normalizeAssetUrl } from '../utils/socialLogic';
 import { Avatar } from './Avatar';
+import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -27,6 +33,8 @@ interface CommentThreadViewProps {
   platformMode: PlatformMode;
   activeBusinessProfile: BusinessProfile | null;
   canCommentAsBusiness?: boolean;
+  hasMultipleProfiles?: boolean;
+  highlightCommentText?: string | null;
   onBack: () => void;
   onSubscribeComments: (postId: string) => () => void;
   onAddComment: (
@@ -47,6 +55,7 @@ interface CommentThreadViewProps {
   onOpenAuthor?: (post: Post) => void;
   onSelectHashtag?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
+  onRefresh?: () => Promise<void> | void;
 }
 
 export function CommentThreadView({
@@ -56,6 +65,8 @@ export function CommentThreadView({
   platformMode,
   activeBusinessProfile,
   canCommentAsBusiness = Boolean(platformMode === 'business' && activeBusinessProfile),
+  hasMultipleProfiles = false,
+  highlightCommentText = null,
   onBack,
   onSubscribeComments,
   onAddComment,
@@ -65,6 +76,7 @@ export function CommentThreadView({
   onOpenAuthor,
   onSelectHashtag,
   onMentionClick,
+  onRefresh,
 }: CommentThreadViewProps) {
   const [sortOrder, setSortOrder] = useState<CommentSortOrder>('top');
   const [replyTo, setReplyTo] = useState<PostComment | null>(null);
@@ -75,58 +87,79 @@ export function CommentThreadView({
   const [editDraft, setEditDraft] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState<PostComment | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  const [showFullPostModal, setShowFullPostModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pullState = usePullToRefresh({
+    mode: 'container',
+    containerRef: scrollContainerRef,
+    onRefresh,
+  });
 
   useEffect(() => {
     if (!post?.id) return;
     return onSubscribeComments(post.id);
   }, [onSubscribeComments, post?.id]);
 
+  // Close comment action menu when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-comment-menu-root="true"]')) return;
+      setOpenMenuId(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuId]);
+
   const threadNodes = useMemo(
     () => buildNestedCommentTree(comments, sortOrder),
     [comments, sortOrder]
   );
 
+  const highlightedCommentId = useMemo(() => {
+    const target = (highlightCommentText || '').trim().toLowerCase();
+    if (!target) return null;
+    const exact = comments.find((c) => c.text.trim().toLowerCase() === target);
+    if (exact) return exact.id;
+    const partial = comments.find(
+      (c) =>
+        c.text.trim().toLowerCase().includes(target) ||
+        target.includes(c.text.trim().toLowerCase())
+    );
+    return partial?.id || null;
+  }, [comments, highlightCommentText]);
+
+  // Automatically expand reply thread if the highlighted comment is a reply
+  useEffect(() => {
+    if (!highlightedCommentId) return;
+    const parentNode = threadNodes.find((n) =>
+      n.replies.some((r) => r.id === highlightedCommentId)
+    );
+    if (parentNode && !expandedThreads[parentNode.comment.id]) {
+      setExpandedThreads((prev) => ({ ...prev, [parentNode.comment.id]: true }));
+    }
+  }, [expandedThreads, highlightedCommentId, threadNodes]);
+
   const actingBusiness =
     canCommentAsBusiness && platformMode === 'business' && activeBusinessProfile
       ? activeBusinessProfile
       : null;
-
-  const canModifyComment = (cmt: PostComment): boolean => {
-    if (cmt.authorId === currentProfile.uid || cmt.actorUid === currentProfile.uid) {
-      return true;
-    }
-    if (
-      actingBusiness &&
-      cmt.authorType === 'business' &&
-      cmt.businessProfileId === actingBusiness.id
-    ) {
-      return true;
-    }
-    if (
-      post &&
-      (post.authorId === currentProfile.uid ||
-        (actingBusiness && post.businessProfileId === actingBusiness.id))
-    ) {
-      return true;
-    }
-    return false;
-  };
-
-  const canEditComment = (cmt: PostComment): boolean => {
-    if (cmt.authorId === currentProfile.uid || cmt.actorUid === currentProfile.uid) {
-      return true;
-    }
-    if (
-      actingBusiness &&
-      cmt.authorType === 'business' &&
-      cmt.businessProfileId === actingBusiness.id
-    ) {
-      return true;
-    }
-    return false;
-  };
 
   const handleSubmitComment = async (e: FormEvent) => {
     e.preventDefault();
@@ -134,10 +167,14 @@ export function CommentThreadView({
     setError(null);
     setSubmitting(true);
     try {
+      const targetParentId = replyTo?.parentCommentId || replyTo?.id;
       await onAddComment(post, draftText.trim(), {
-        parentCommentId: replyTo?.id,
+        parentCommentId: targetParentId,
         asBusinessProfile: actingBusiness,
       });
+      if (targetParentId) {
+        setExpandedThreads((prev) => ({ ...prev, [targetParentId]: true }));
+      }
       setDraftText('');
       setReplyTo(null);
     } catch (err) {
@@ -162,36 +199,86 @@ export function CommentThreadView({
     }
   };
 
-  const handleConfirmDelete = async (commentId: string) => {
-    if (!post) return;
+  const handleConfirmDelete = async () => {
+    if (!post || !confirmDeleteComment || deleting) return;
     setError(null);
+    setDeleting(true);
     try {
-      await onDeleteComment(post, commentId);
-      setConfirmDeleteId(null);
+      await onDeleteComment(post, confirmDeleteComment.id);
+      setConfirmDeleteComment(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete comment.');
+    } finally {
+      setDeleting(false);
     }
   };
 
+  const renderHeader = (count: number) => (
+    <header
+      data-testid="comments-screen-header"
+      className="looma-safe-top shrink-0 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 z-20"
+    >
+      <div className="max-w-2xl mx-auto h-14 px-2 sm:px-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Go back"
+            data-testid="comments-back-button"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
+          <h1 className="text-base font-bold text-slate-900 dark:text-white truncate tabular-nums">
+            Comments ({count})
+          </h1>
+        </div>
+
+        <div className="relative shrink-0">
+          <label htmlFor="comments-sort-select" className="sr-only">
+            Sort comments
+          </label>
+          <select
+            id="comments-sort-select"
+            data-testid="comments-sort-select"
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as CommentSortOrder)}
+            className="appearance-none min-h-[34px] pl-3 pr-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+          >
+            <option value="top">Top</option>
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+          </select>
+          <ChevronDown
+            className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2"
+            aria-hidden="true"
+          />
+        </div>
+      </div>
+    </header>
+  );
+
   if (!post) {
     return (
-      <section aria-label="Post Comments" className="w-full max-w-3xl mx-auto flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto">
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back</span>
-        </button>
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
-          <MessageCircle className="w-8 h-8 text-slate-400 mx-auto" aria-hidden="true" />
-          <p className="text-sm font-bold text-slate-900 dark:text-white">
-            Conversation Not Available
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            This post could not be located or is still loading.
-          </p>
+      <section
+        aria-label="Post Comments"
+        data-testid="comment-thread-page"
+        className="w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-950"
+      >
+        {renderHeader(0)}
+        <div className="flex-1 flex items-center justify-center px-6">
+          <div className="text-center space-y-2 max-w-xs">
+            <MessageCircle
+              className="w-8 h-8 text-slate-400 mx-auto"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">
+              Post unavailable
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              This post could not be found or is still loading.
+            </p>
+          </div>
         </div>
       </section>
     );
@@ -200,149 +287,171 @@ export function CommentThreadView({
   const renderCommentRow = (cmt: PostComment, isReply = false) => {
     const isEditing = editingId === cmt.id;
     const likesCount = Number(cmt.likesCount || 0);
+    const isOwn = isViewerOwnComment(cmt, currentProfile.uid, actingBusiness?.id);
+    const isHighlighted = highlightedCommentId === cmt.id;
+
     return (
       <div
         key={cmt.id}
-        className={`flex items-start gap-3 ${isReply ? 'pl-8 sm:pl-11 pt-2' : 'pt-4 first:pt-0'}`}
+        data-testid={isReply ? 'comment-reply-row' : 'comment-row'}
+        className={`flex items-start gap-2.5 sm:gap-3 ${
+          isReply ? 'pt-3' : 'py-3.5'
+        } ${
+          isHighlighted
+            ? 'bg-blue-50/70 dark:bg-blue-950/30 -mx-4 px-4 rounded-xl transition-colors'
+            : ''
+        }`}
       >
-        {isReply && (
-          <CornerDownRight
-            className="w-3.5 h-3.5 text-slate-400 mt-2 shrink-0"
-            aria-hidden="true"
+        <div className="shrink-0 pt-0.5">
+          <Avatar
+            src={cmt.authorAvatar}
+            name={cmt.authorName}
+            size={isReply ? 'xs' : 'sm'}
+            shape={cmt.authorType === 'business' ? 'business' : 'circle'}
           />
-        )}
-        <Avatar src={cmt.authorAvatar} name={cmt.authorName} size="sm" />
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0 text-xs">
-                <span className="font-bold text-slate-900 dark:text-white truncate">
+        </div>
+
+        <div className="min-w-0 flex-1">
+          {/* Line 1: Display name (full width) + verified badge + own ⋯ menu */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-sm font-semibold text-slate-900 dark:text-white leading-snug break-words">
                   {cmt.authorName}
                 </span>
                 {cmt.authorVerified && <VerifiedBadge size={13} />}
-                <span className="text-slate-500 dark:text-slate-400 truncate">
-                  @{cmt.authorHandle}
-                </span>
-                <span className="text-slate-400 tabular-nums">
-                  · {formatRelativeTime(cmt.createdAtMs)}
-                </span>
-                {cmt.edited && (
-                  <span className="text-[11px] text-slate-400">(edited)</span>
-                )}
               </div>
+              {/* Line 2: @handle · date (with edited appended here) */}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 tabular-nums">
+                @{cmt.authorHandle} · {formatRelativeTime(cmt.createdAtMs)}
+                {cmt.edited ? ' · edited' : ''}
+              </p>
             </div>
 
-            {isEditing ? (
-              <div className="mt-2 space-y-2">
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  aria-label="Edit comment text"
-                  className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-none"
-                />
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(null);
-                      setEditDraft('');
-                    }}
-                    className="min-h-[32px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+            {isOwn && !isEditing && (
+              <div className="relative shrink-0" data-comment-menu-root="true">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenuId((prev) => (prev === cmt.id ? null : cmt.id))
+                  }
+                  aria-label="Comment options"
+                  aria-expanded={openMenuId === cmt.id}
+                  data-testid="comment-options-button"
+                  className="w-8 h-8 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                </button>
+
+                {openMenuId === cmt.id && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-8 z-30 w-36 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingEdit}
-                    onClick={() => void handleSaveEdit(cmt.id)}
-                    className="min-h-[32px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                  >
-                    {savingEdit ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 mt-1 leading-relaxed break-words">
-                <RichText
-                  text={cmt.text}
-                  onHashtagClick={onSelectHashtag}
-                  onMentionClick={onMentionClick}
-                />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuId(null);
+                        setEditingId(cmt.id);
+                        setEditDraft(cmt.text);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuId(null);
+                        setConfirmDeleteComment(cmt);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 px-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <button
-              type="button"
-              onClick={() => void onToggleCommentLike(post.id, cmt.id)}
-              className={`inline-flex items-center gap-1 cursor-pointer tabular-nums ${
-                cmt.likedByCurrentUser
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              <Heart
-                className={`w-3.5 h-3.5 ${cmt.likedByCurrentUser ? 'fill-current' : ''}`}
-                aria-hidden="true"
+          {/* Comment body or inline editor */}
+          {isEditing ? (
+            <div className="mt-2 space-y-2">
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                aria-label="Edit comment text"
+                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 resize-none focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
-              <span>{likesCount > 0 ? likesCount : 'Like'}</span>
-            </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null);
+                    setEditDraft('');
+                  }}
+                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingEdit || !editDraft.trim()}
+                  onClick={() => void handleSaveEdit(cmt.id)}
+                  className="min-h-[34px] px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {savingEdit ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-sm text-slate-800 dark:text-slate-200 mt-1.5 leading-relaxed break-words">
+              <RichText
+                text={cmt.text}
+                onHashtagClick={onSelectHashtag}
+                onMentionClick={onMentionClick}
+              />
+            </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setReplyTo(cmt)}
-              className="hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
-            >
-              Reply
-            </button>
+          {/* Actions: ONLY Like (with count) and Reply */}
+          {!isEditing && (
+            <div className="flex items-center gap-5 mt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <button
+                type="button"
+                onClick={() => void onToggleCommentLike(post.id, cmt.id)}
+                className={`inline-flex items-center gap-1.5 py-0.5 cursor-pointer tabular-nums transition-colors ${
+                  cmt.likedByCurrentUser
+                    ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                    : 'hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Heart
+                  className={`w-3.5 h-3.5 ${cmt.likedByCurrentUser ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Like{likesCount > 0 ? ` · ${likesCount}` : ''}</span>
+              </button>
 
-            {canEditComment(cmt) && !isEditing && (
               <button
                 type="button"
                 onClick={() => {
-                  setEditingId(cmt.id);
-                  setEditDraft(cmt.text);
+                  setReplyTo(cmt);
+                  inputRef.current?.focus();
                 }}
-                className="inline-flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                className="py-0.5 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
               >
-                <Pencil className="w-3 h-3" aria-hidden="true" />
-                <span>Edit</span>
+                Reply
               </button>
-            )}
-
-            {canModifyComment(cmt) && (
-              confirmDeleteId === cmt.id ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleConfirmDelete(cmt.id)}
-                    className="text-rose-600 dark:text-rose-400 font-bold hover:underline cursor-pointer"
-                  >
-                    Confirm Delete
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="text-slate-500 hover:underline cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(cmt.id)}
-                  className="inline-flex items-center gap-1 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" aria-hidden="true" />
-                  <span>Delete</span>
-                </button>
-              )
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -350,180 +459,343 @@ export function CommentThreadView({
 
   return (
     <section
-      aria-label="Full-Screen Comment Thread"
+      aria-label="Comments"
       data-testid="comment-thread-page"
-      className="w-full max-w-3xl mx-auto flex-1 min-h-0 flex flex-col gap-3 sm:gap-4 overflow-hidden"
+      className="w-full flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-950 overflow-hidden"
     >
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back</span>
-        </button>
+      {renderHeader(comments.length)}
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          {(
-            [
-              { id: 'top', label: 'Top' },
-              { id: 'newest', label: 'Newest' },
-              { id: 'oldest', label: 'Oldest' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSortOrder(item.id)}
-              className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                sortOrder === item.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Pinned Original Post Summary */}
-      <div className="shrink-0 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 flex items-start gap-3.5 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => onOpenAuthor?.(post)}
-          className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer"
-        >
-          <Avatar src={post.authorAvatar} name={post.authorName} size="md" />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-bold text-slate-900 dark:text-white">
-                {post.authorName}
-              </span>
-              {post.authorVerified && <VerifiedBadge size={14} />}
-              <span className="text-slate-500 dark:text-slate-400">
-                @{post.authorHandle} · {formatRelativeTime(post.createdAtMs)}
-              </span>
-            </div>
-            {post.caption && (
-              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 mt-1 line-clamp-2 sm:line-clamp-3 leading-relaxed">
-                {post.caption}
+      {/* Normal scrolling area: compact post preview + comments list (no extra card border) */}
+      <div
+        ref={scrollContainerRef}
+        data-testid="comment-thread-scroll-container"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+      >
+        <PullToRefreshIndicator state={pullState} />
+        <div className="max-w-2xl mx-auto w-full">
+          {/* Compact Post Preview (tap to open full post) */}
+          <button
+            type="button"
+            onClick={() => setShowFullPostModal(true)}
+            data-testid="compact-post-preview"
+            className="w-full text-left px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:bg-slate-100/80 dark:hover:bg-slate-900 transition-colors flex items-center gap-3 cursor-pointer"
+          >
+            <Avatar
+              src={post.authorAvatar}
+              name={post.authorName}
+              size="sm"
+              shape={post.authorType === 'business' ? 'business' : 'circle'}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="font-semibold text-slate-900 dark:text-white truncate">
+                  {post.authorName}
+                </span>
+                {post.authorVerified && <VerifiedBadge size={13} />}
+                <span className="text-slate-400 shrink-0 tabular-nums">
+                  · {formatRelativeTime(post.createdAtMs)}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2 leading-snug">
+                {post.caption || (post.imageUrl ? 'Photo post' : 'View full post')}
               </p>
+            </div>
+            {post.imageUrl && (
+              <img
+                src={normalizeAssetUrl(post.imageUrl)}
+                alt="Post preview"
+                className="w-12 h-12 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-800"
+              />
+            )}
+          </button>
+
+          {error && (
+            <div
+              role="alert"
+              className="mx-4 mt-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300"
+            >
+              {error}
+            </div>
+          )}
+
+          {/* Comments List */}
+          <div className="px-4 pb-6">
+            {threadNodes.length === 0 ? (
+              <div className="py-14 text-center space-y-1.5">
+                <MessageCircle
+                  className="w-7 h-7 text-slate-400 mx-auto"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  No comments yet
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Be the first to share a thought.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {threadNodes.map((node) => {
+                  const isExpanded = Boolean(expandedThreads[node.comment.id]);
+                  const replyDisplay = getCommentThreadReplyDisplay(
+                    node.replies,
+                    isExpanded
+                  );
+
+                  return (
+                    <div key={node.comment.id} className="pb-1">
+                      {renderCommentRow(node.comment, false)}
+
+                      {node.replies.length > 0 && (
+                        <div className="pl-[24px] pb-2">
+                          {replyDisplay.visibleReplies.map((reply) =>
+                            renderCommentRow(reply, true)
+                          )}
+
+                          {replyDisplay.toggleLabel && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedThreads((prev) => ({
+                                  ...prev,
+                                  [node.comment.id]: !isExpanded,
+                                }))
+                              }
+                              data-testid="toggle-replies-button"
+                              className="mt-2 inline-flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 py-1 cursor-pointer"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="w-5 h-px bg-slate-300 dark:bg-slate-700"
+                              />
+                              <span>{replyDisplay.toggleLabel}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
-        </button>
-
-        {post.imageUrl && (
-          <img
-            src={normalizeAssetUrl(post.imageUrl)}
-            alt="Post attachment thumbnail"
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-800"
-          />
-        )}
-      </div>
-
-      {/* Threaded Comments List */}
-      <div
-        data-testid="comment-thread-scroll-container"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-5"
-      >
-        {threadNodes.length === 0 ? (
-          <div className="py-10 text-center space-y-2">
-            <MessageCircle className="w-7 h-7 text-slate-400 mx-auto" aria-hidden="true" />
-            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-              No comments yet
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Start the discussion below.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 space-y-4">
-            {threadNodes.map((node) => (
-              <div key={node.comment.id} className="pt-4 first:pt-0 space-y-2">
-                {renderCommentRow(node.comment, false)}
-                {node.replies.map((reply) => renderCommentRow(reply, true))}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="shrink-0 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300"
-        >
-          {error}
         </div>
-      )}
+      </div>
 
-      {/* Composer */}
+      {/* Pinned Bottom Comment Input (respects safe-area-inset-bottom) */}
       <form
         onSubmit={handleSubmitComment}
         data-testid="comment-composer-card"
-        className="shrink-0 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5 sm:space-y-3"
+        className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 sm:px-4 pt-2.5"
+        style={{ paddingBottom: 'calc(0.625rem + var(--looma-safe-bottom, 0px))' }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>
-            Commenting as{' '}
-            <strong className="text-slate-900 dark:text-white">
-              {actingBusiness
-                ? `${actingBusiness.displayName} (@${actingBusiness.slug})`
-                : `${currentProfile.displayName} (@${currentProfile.handle})`}
-            </strong>
-          </span>
-          <span className="tabular-nums">{comments.length} comments</span>
-        </div>
-
-        {replyTo && (
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-700 dark:text-blue-300">
-            <span className="truncate">
-              Replying to <strong>@{replyTo.authorHandle}</strong>: {replyTo.text}
-            </span>
-            <button
-              type="button"
-              onClick={() => setReplyTo(null)}
-              aria-label="Cancel reply"
-              className="shrink-0 p-1 hover:text-blue-900 dark:hover:text-white cursor-pointer"
+        <div className="max-w-2xl mx-auto w-full space-y-2">
+          {hasMultipleProfiles && (
+            <p
+              data-testid="commenting-as-label"
+              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
             >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+              Commenting as{' '}
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                {actingBusiness
+                  ? actingBusiness.displayName
+                  : currentProfile.displayName}
+              </span>
+            </p>
+          )}
 
-        <div className="flex items-end gap-2.5">
-          <Avatar
-            src={actingBusiness ? actingBusiness.logoUrl : currentProfile.avatarUrl}
-            name={actingBusiness ? actingBusiness.displayName : currentProfile.displayName}
-            size="sm"
-          />
-          <textarea
-            rows={2}
-            maxLength={500}
-            value={draftText}
-            onChange={(e) => setDraftText(e.target.value)}
-            placeholder={
-              replyTo
-                ? `Write a reply to @${replyTo.authorHandle}...`
-                : 'Add to the conversation...'
-            }
-            aria-label="Write a comment"
-            className="flex-1 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-slate-100 resize-none focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
-          <button
-            type="submit"
-            disabled={submitting || !draftText.trim()}
-            aria-label="Post comment"
-            className="min-h-[44px] px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-          >
-            <Send className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{submitting ? 'Posting...' : 'Post'}</span>
-          </button>
+          {replyTo && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-300">
+              <span className="truncate">
+                Replying to <strong>@{replyTo.authorHandle}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                aria-label="Cancel reply"
+                className="shrink-0 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5">
+            <Avatar
+              src={actingBusiness ? actingBusiness.logoUrl : currentProfile.avatarUrl}
+              name={actingBusiness ? actingBusiness.displayName : currentProfile.displayName}
+              size="sm"
+              shape={actingBusiness ? 'business' : 'circle'}
+            />
+            <div className="flex-1 min-w-0 flex items-center rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-3.5 pr-1.5 py-1 focus-within:ring-2 focus-within:ring-blue-600 focus-within:border-transparent">
+              <input
+                ref={inputRef}
+                type="text"
+                maxLength={500}
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                placeholder={
+                  replyTo
+                    ? `Reply to @${replyTo.authorHandle}...`
+                    : 'Add a comment...'
+                }
+                aria-label="Write a comment"
+                className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none py-1.5"
+              />
+              <button
+                type="submit"
+                disabled={submitting || !draftText.trim()}
+                aria-label="Post comment"
+                className="w-8 h-8 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-opacity"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </div>
       </form>
+
+      {/* Full Post Modal when tapping compact post preview */}
+      {showFullPostModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full post"
+          data-testid="full-post-modal"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowFullPostModal(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85dvh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFullPostModal(false);
+                  onOpenAuthor?.(post);
+                }}
+                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+              >
+                <Avatar
+                  src={post.authorAvatar}
+                  name={post.authorName}
+                  size="sm"
+                  shape={post.authorType === 'business' ? 'business' : 'circle'}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {post.authorName}
+                    </span>
+                    {post.authorVerified && <VerifiedBadge size={14} />}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    @{post.authorHandle} · {formatRelativeTime(post.createdAtMs)}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowFullPostModal(false)}
+                aria-label="Close full post"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+              {post.caption && (
+                <div className="text-sm text-slate-900 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">
+                  <RichText
+                    text={post.caption}
+                    onHashtagClick={(tag) => {
+                      setShowFullPostModal(false);
+                      onSelectHashtag?.(tag);
+                    }}
+                    onMentionClick={(handle) => {
+                      setShowFullPostModal(false);
+                      onMentionClick?.(handle);
+                    }}
+                  />
+                </div>
+              )}
+
+              {post.imageUrl && (
+                <img
+                  src={normalizeAssetUrl(post.imageUrl)}
+                  alt={post.caption || 'Post image'}
+                  className="w-full max-h-[55dvh] rounded-xl object-contain bg-slate-100 dark:bg-slate-950"
+                />
+              )}
+
+              {post.videoUrl && (
+                <video
+                  src={normalizeAssetUrl(post.videoUrl)}
+                  controls
+                  playsInline
+                  className="w-full max-h-[55dvh] rounded-xl bg-black"
+                />
+              )}
+
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                <span>{post.likesCount} likes</span>
+                <span>{comments.length} comments</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Comment Confirmation Dialog */}
+      {confirmDeleteComment && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-comment-title"
+          data-testid="delete-comment-dialog"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !deleting && setConfirmDeleteComment(null)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2
+                id="delete-comment-title"
+                className="text-base font-bold text-slate-900 dark:text-white"
+              >
+                Delete comment?
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                This comment will be permanently removed.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteComment(null)}
+                className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {deleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Globe, MapPin, Sparkles, Store, X } from 'lucide-react';
+import { Check, Globe, MapPin, Sparkles, X } from 'lucide-react';
 import type { BusinessProfile } from '../types/business';
 import type { UserProfile } from '../types/social';
 import {
@@ -8,7 +8,6 @@ import {
   checkBusinessSlugAvailable,
   createBusinessProfile,
   normalizeBusinessSlug,
-  provisionCommerceStoreForBusiness,
   updateBusinessProfile,
   validateBusinessProfileInput,
 } from '../services/businessProfiles';
@@ -46,7 +45,6 @@ export function BusinessProfileModal({
   const [currency, setCurrency] = useState('USD');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
-  const [enableCommerceNow, setEnableCommerceNow] = useState(true);
 
   const [slugStatus, setSlugStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [suggestedHandles, setSuggestedHandles] = useState<string[]>([]);
@@ -69,7 +67,6 @@ export function BusinessProfileModal({
       setCurrency(initialProfile.currency || 'USD');
       setLogoUrl(initialProfile.logoUrl || '');
       setBannerUrl(initialProfile.bannerUrl || '');
-      setEnableCommerceNow(false);
     } else {
       setDisplayName('');
       setSlug('');
@@ -81,7 +78,6 @@ export function BusinessProfileModal({
       setCurrency('USD');
       setLogoUrl('');
       setBannerUrl('');
-      setEnableCommerceNow(true);
     }
     setSlugStatus('idle');
     setSuggestedHandles([]);
@@ -213,21 +209,7 @@ export function BusinessProfileModal({
         bannerUrl,
       });
 
-      let finalProfile = created;
-      if (enableCommerceNow) {
-        try {
-          const provisioned = await provisionCommerceStoreForBusiness(created.id);
-          finalProfile = {
-            ...created,
-            commerceStoreId: provisioned.storeId,
-            commerceStoreSlug: provisioned.storeSlug,
-          };
-        } catch (provErr) {
-          console.warn('Business profile created, deferred commerce store provisioning:', provErr);
-        }
-      }
-
-      onSaved(finalProfile);
+      onSaved(created);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save Business Profile.');
@@ -541,26 +523,6 @@ export function BusinessProfileModal({
               </div>
             </div>
           </div>
-
-          {mode === 'create' && (
-            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={enableCommerceNow}
-                onChange={(e) => setEnableCommerceNow(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-              />
-              <div className="min-w-0 text-xs">
-                <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Store className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                  <span>Provision Merchant Commerce Store</span>
-                </p>
-                <p className="text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                  Automatically initialize this business&apos;s isolated catalog, inventory, and orders workspace in the Seller Portal.
-                </p>
-              </div>
-            </label>
-          )}
 
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
             <button

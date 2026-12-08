@@ -734,7 +734,7 @@ export function OnboardingFlow({
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {pushPermission === 'granted'
-                        ? 'Browser push alerts enabled'
+                        ? 'Push alerts enabled'
                         : 'Get instant alerts for direct messages, likes, and replies.'}
                     </p>
                   </div>
@@ -745,8 +745,8 @@ export function OnboardingFlow({
                   className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {pushPermission === 'granted'
-                    ? 'Browser Push Enabled'
-                    : 'Allow Browser Push'}
+                    ? 'Notifications Enabled'
+                    : 'Turn on notifications'}
                 </button>
               </div>
 

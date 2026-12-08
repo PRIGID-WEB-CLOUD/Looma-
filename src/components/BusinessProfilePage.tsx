@@ -45,7 +45,6 @@ import {
   createBusinessInvite,
   getBusinessProfileBySlug,
   launchCommerceDashboardSso,
-  provisionCommerceStoreForBusiness,
   removeBusinessMember,
   revokeBusinessInvite,
   subscribeBusinessInvitesForBusiness,
@@ -580,16 +579,14 @@ export function BusinessProfilePage({
 
   const handleLaunchCommerce = async () => {
     if (!businessProfile || portalBusy) return;
+    if (!businessProfile.commerceStoreId) {
+      setActionError('Storefronts are manually created by a developer administrator.');
+      return;
+    }
     setActionError(null);
     setActionStatus(null);
     setPortalBusy(true);
     try {
-      if (!businessProfile.commerceStoreId) {
-        const res = await provisionCommerceStoreForBusiness(businessProfile.id);
-        setBusinessProfile((prev) =>
-          prev ? { ...prev, commerceStoreId: res.storeId, commerceStoreSlug: res.storeSlug } : prev
-        );
-      }
       await launchCommerceDashboardSso(businessProfile.id);
     } catch (err) {
       setActionError(
@@ -864,29 +861,19 @@ export function BusinessProfilePage({
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Edit Profile</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={portalBusy}
-                    onClick={() => void handleLaunchCommerce()}
-                    data-testid="launch-commerce-portal-btn"
-                    title={
-                      portalBusy
-                        ? 'Authorizing...'
-                        : businessProfile.commerceStoreId
-                          ? 'Open Seller Portal'
-                          : 'Activate Merchant Store'
-                    }
-                    aria-label={
-                      portalBusy
-                        ? 'Authorizing...'
-                        : businessProfile.commerceStoreId
-                          ? 'Open Seller Portal'
-                          : 'Activate Merchant Store'
-                    }
-                    className="min-h-[40px] w-[40px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-60 shrink-0"
-                  >
-                    <Store className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                  {businessProfile.commerceStoreId && (
+                    <button
+                      type="button"
+                      disabled={portalBusy}
+                      onClick={() => void handleLaunchCommerce()}
+                      data-testid="launch-commerce-portal-btn"
+                      title={portalBusy ? 'Authorizing...' : 'Open Seller Portal'}
+                      aria-label={portalBusy ? 'Authorizing...' : 'Open Seller Portal'}
+                      className="min-h-[40px] w-[40px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-60 shrink-0"
+                    >
+                      <Store className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
 
                   {/* Verification Badge Request Button / Status Pill */}
                   {businessProfile.verified ? (

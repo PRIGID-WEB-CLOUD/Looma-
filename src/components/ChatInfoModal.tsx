@@ -660,7 +660,7 @@ export function ChatInfoModal({
                     className="w-full min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Bell className="w-4 h-4" aria-hidden="true" />
-                    <span>Enable Browser Push Notifications</span>
+                    <span>Turn on notifications</span>
                   </button>
                 )}
 

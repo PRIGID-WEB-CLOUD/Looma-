@@ -985,7 +985,7 @@ export function canBuyerDeleteOrder(
 }
 
 const RAW_DB_ERROR_PATTERN =
-  /failed query:|delete\s+from\b|insert\s+into\b|select\s+.+\s+from\b|update\s+["`\w]+\s+set\b|params:|buyer_firebase_uid|foreign key constraint|violates\s+[\w\s]+constraint|sqlstate|postgres|drizzle/i;
+  /failed query:|delete\s+from\b|insert\s+into\b|select\s+.+\s+from\b|update\s+["`\w]+\s+set\b|params:|buyer_firebase_uid|foreign key constraint|violates\s+[\w\s]+constraint|sqlstate|postgres|drizzle|\{\s*"error"\s*:|"operationType"\s*:/i;
 
 export function sanitizeBuyerOrderErrorMessage(
   rawMessage: unknown,
@@ -996,6 +996,43 @@ export function sanitizeBuyerOrderErrorMessage(
   if (!trimmed) return fallback;
   if (RAW_DB_ERROR_PATTERN.test(trimmed)) return fallback;
   return trimmed;
+}
+
+export interface UpstreamBuyerDeleteInterpretation {
+  ok: boolean;
+  notFound?: boolean;
+  routeUnavailable?: boolean;
+  error?: string;
+  code?: string;
+}
+
+export function interpretUpstreamBuyerDeleteResponse(
+  status: number,
+  payload?: { error?: unknown; code?: unknown; [key: string]: unknown } | null
+): UpstreamBuyerDeleteInterpretation {
+  if (status >= 200 && status < 300) {
+    return { ok: true };
+  }
+  const rawError = typeof payload?.error === 'string' ? payload.error : undefined;
+  const rawCode = typeof payload?.code === 'string' && payload.code.trim()
+    ? payload.code.trim()
+    : undefined;
+  const hasStructuredApiError = Boolean(rawError || rawCode);
+  const notFound =
+    status === 404 ||
+    rawCode === 'ORDER_NOT_FOUND' ||
+    Boolean(rawError && /order\s+not\s+found/i.test(rawError));
+  const routeUnavailable =
+    status === 405 ||
+    status === 501 ||
+    (status === 404 && !hasStructuredApiError);
+  return {
+    ok: false,
+    notFound,
+    routeUnavailable,
+    error: sanitizeBuyerOrderErrorMessage(rawError, "Couldn't delete this order"),
+    code: rawCode,
+  };
 }
 
 export function applyBuyerOrderCancelled(

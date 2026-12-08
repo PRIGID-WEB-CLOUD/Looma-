@@ -18,6 +18,7 @@ import { prefetchTab } from '../utils/routePrefetch';
 import { Avatar } from './Avatar';
 import { BusinessSwitcherMenu } from './BusinessSwitcherMenu';
 import { MobileBottomNav } from './MobileBottomNav';
+import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TopBar } from './TopBar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -33,13 +34,13 @@ interface BusinessPlatformLayoutProps {
   searchQuery: string;
   maintenanceMode: boolean;
   onSelectTab: (tab: TabId) => void;
-  onLogoClick: () => void;
   onSearchChange: (query: string) => void;
   onSearchFocus?: () => void;
   onSearchSubmit: (query: string) => void;
   onToggleTheme: () => void;
   onCreateBusiness: () => void;
   onLogout: () => void;
+  onRefresh?: () => Promise<void> | void;
   isConversationOpen?: boolean;
   rightRail?: ReactNode;
   children: ReactNode;
@@ -56,13 +57,13 @@ export function BusinessPlatformLayout({
   searchQuery,
   maintenanceMode,
   onSelectTab,
-  onLogoClick,
   onSearchChange,
   onSearchFocus,
   onSearchSubmit,
   onToggleTheme,
   onCreateBusiness,
   onLogout,
+  onRefresh,
   isConversationOpen = false,
   rightRail,
   children,
@@ -71,6 +72,11 @@ export function BusinessPlatformLayout({
   const isCommentsFullScreen = activeTab === 'post-comments';
   const isViewportLockedFullScreen =
     isMessagesFullScreen || isCommentsFullScreen;
+  const pullState = usePullToRefresh({
+    mode: 'window',
+    onRefresh,
+    disabled: isViewportLockedFullScreen,
+  });
   const isMarketplaceFullScreen =
     activeTab === 'marketplace' || activeTab === 'product-detail';
   const isFullWidthStage = activeTab === 'search';
@@ -87,13 +93,12 @@ export function BusinessPlatformLayout({
           : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter'
       }
     >
-      {!(isMessagesFullScreen && isConversationOpen) && (
+      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
         <TopBar
           activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
           onSelectTab={onSelectTab}
           unreadNotifications={unreadBusinessNotifications}
           unreadMessages={unreadBusinessChats}
-          onLogoClick={onLogoClick}
           rightSlot={
             <BusinessSwitcherMenu
               profile={profile}
@@ -105,7 +110,13 @@ export function BusinessPlatformLayout({
           onSearchChange={onSearchChange}
           onSearchFocus={onSearchFocus}
           onSearchSubmit={onSearchSubmit}
+          hideSearch={isMessagesFullScreen}
+          containerClassName={isMessagesFullScreen ? 'hidden md:block' : ''}
         />
+      )}
+
+      {!isViewportLockedFullScreen && (
+        <PullToRefreshIndicator state={pullState} />
       )}
 
       {maintenanceMode && (
@@ -298,7 +309,7 @@ export function BusinessPlatformLayout({
           className={
             isViewportLockedFullScreen
               ? `w-full flex-1 min-h-0 flex flex-col ${
-                  isMessagesFullScreen && isConversationOpen
+                  isCommentsFullScreen || (isMessagesFullScreen && isConversationOpen)
                     ? 'pb-0'
                     : 'pb-[calc(3.5rem+var(--looma-safe-bottom,0px))] md:pb-0'
                 }`
@@ -313,7 +324,7 @@ export function BusinessPlatformLayout({
         {!hideWorkspaceRail && rightRail}
       </main>
 
-      {!(isMessagesFullScreen && isConversationOpen) && (
+      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
         <MobileBottomNav
           activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
           onSelectTab={onSelectTab}

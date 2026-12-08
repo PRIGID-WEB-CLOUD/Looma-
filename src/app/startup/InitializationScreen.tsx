@@ -21,7 +21,7 @@ export function InitializationScreen({
       aria-busy="true"
       aria-label={statusLabel}
       data-testid="initialization-screen"
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center p-6 transition-colors"
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center px-6 pt-[calc(1.5rem+var(--looma-safe-top,0px))] pb-[calc(1.5rem+var(--looma-safe-bottom,0px))] transition-colors"
     >
       <div className="flex flex-col items-center gap-7 select-none">
         {/* Compact brand identity lockup */}

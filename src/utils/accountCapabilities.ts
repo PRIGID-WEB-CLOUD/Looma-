@@ -277,7 +277,7 @@ export function resolveAccountCapabilities(
       editBusinessProfile: adminPlus,
       manageBusinessTeam: adminPlus,
       requestBusinessVerification: adminPlus,
-      provisionCommerceStore: adminPlus,
+      provisionCommerceStore: false,
       launchSellerPortal: editorPlus,
       manageMarketplaceCatalog: editorPlus,
       fulfillSellerOrders: editorPlus,

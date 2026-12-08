@@ -594,6 +594,18 @@ export function createWorkerApp() {
     await next();
   };
 
+  app.get('/api/auth/session', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      authenticated: true,
+      uid: authUser.uid,
+      email: authUser.email,
+      emailVerified: authUser.emailVerified,
+    });
+  });
+
   app.get('/api/profile/context', requireVerifiedAuth, async (c) => {
     const authUser = c.get('authUser');
     const authToken = c.get('authToken');
@@ -2396,9 +2408,13 @@ export function createWorkerApp() {
       return c.json({ error: verifiedMembership.error }, verifiedMembership.status as 403);
     }
 
-    if (verifiedMembership.role !== 'OWNER' && verifiedMembership.role !== 'ADMIN') {
+    const isDeveloperAdmin = await verifyAdminRequest(c);
+    if (!isDeveloperAdmin) {
       return c.json(
-        { error: 'Only Business Profile owners or admins can provision a Commerce store.' },
+        {
+          code: 'DEVELOPER_STORE_ONLY',
+          error: 'Store creation is restricted to developer administrators.',
+        },
         403
       );
     }
@@ -2638,57 +2654,17 @@ export function createWorkerApp() {
       return c.json({ error: verifiedMembership.error }, verifiedMembership.status as 403);
     }
 
-    let storeId = verifiedMembership.bp.commerceStoreId;
-    let storeSlug = verifiedMembership.bp.commerceStoreSlug;
+    const storeId = verifiedMembership.bp.commerceStoreId;
+    const storeSlug = verifiedMembership.bp.commerceStoreSlug;
 
     if (!storeId) {
-      if (verifiedMembership.role !== 'OWNER' && verifiedMembership.role !== 'ADMIN') {
-        return c.json(
-          { error: 'Store has not been provisioned yet. Ask the Business Profile owner to initialize it.' },
-          403
-        );
-      }
-
-      const provRes = await fetchCommerceUpstream(
-        c.env,
-        `${cfg.apiUrl}/api/internal/stores/provision`,
+      return c.json(
         {
-          method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          code: 'STORE_CREATION_RESTRICTED',
+          error: 'Stores must be manually created by a developer administrator.',
         },
-        body: JSON.stringify({
-          businessProfileId: bpId,
-          ownerFirebaseUid: verifiedMembership.bp.ownerUid || authUser.uid,
-          ownerEmail: authUser.email || '',
-          ownerName: verifiedMembership.bp.displayName,
-          slug: verifiedMembership.bp.slug,
-          name: verifiedMembership.bp.displayName,
-          currency: verifiedMembership.bp.currency || 'USD',
-          tagline: verifiedMembership.bp.bio,
-          location: verifiedMembership.bp.location,
-          country: verifiedMembership.bp.country,
-          countryCode: verifiedMembership.bp.countryCode,
-          logoUrl: verifiedMembership.bp.logoUrl,
-          bannerUrl: verifiedMembership.bp.bannerUrl,
-          category: verifiedMembership.bp.category,
-        }),
-      });
-      const provData = (await provRes.json().catch(() => ({}))) as {
-        storeId?: string;
-        storeSlug?: string;
-        error?: string;
-      };
-      if (!provRes.ok || !provData.storeId) {
-        return c.json(
-          { error: provData.error || 'Failed to provision Commerce store before SSO launch.' },
-          502
-        );
-      }
-      storeId = provData.storeId;
-      storeSlug = provData.storeSlug || verifiedMembership.bp.slug;
-      await commitBusinessStoreLink(c.env, bpId, storeId, storeSlug, authToken);
+        403
+      );
     }
 
     try {
@@ -2881,6 +2857,94 @@ export function createWorkerApp() {
       message: result.message,
       error: result.error,
     });
+  });
+
+  app.get('/api/admin/commerce/orders', requireVerifiedAuth, async (c) => {
+    const isAdmin = await verifyAdminRequest(c);
+    if (!isAdmin) {
+      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+    }
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json({ error: 'Commerce API upstream or internal secret is not configured.' }, 503);
+    }
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/internal/admin/orders`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+        }
+      );
+      const data = await upstream.json().catch(() => ({ error: 'Invalid response from Commerce API.' }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: 'Unable to reach Commerce API admin orders endpoint.' }, 502);
+    }
+  });
+
+  app.delete('/api/admin/commerce/orders/:id', requireVerifiedAuth, async (c) => {
+    const isAdmin = await verifyAdminRequest(c);
+    if (!isAdmin) {
+      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+    }
+    const orderId = (c.req.param('id') || '').trim();
+    if (!orderId) {
+      return c.json({ error: 'Order ID is required.' }, 400);
+    }
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json({ error: 'Commerce API upstream or internal secret is not configured.' }, 503);
+    }
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/internal/admin/orders/${encodeURIComponent(orderId)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+        }
+      );
+      const data = await upstream.json().catch(() => ({ error: 'Invalid response from Commerce API.' }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: 'Unable to delete upstream Postgres order.' }, 502);
+    }
+  });
+
+  app.post('/api/admin/commerce/cleanup', requireVerifiedAuth, async (c) => {
+    const isAdmin = await verifyAdminRequest(c);
+    if (!isAdmin) {
+      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+    }
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json({ error: 'Commerce API upstream or internal secret is not configured.' }, 503);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/internal/admin/cleanup`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      const data = await upstream.json().catch(() => ({ error: 'Invalid response from Commerce API.' }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: 'Unable to run Commerce cleanup.' }, 502);
+    }
   });
 
   interface CachedIdempotentResponse {

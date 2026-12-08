@@ -51,6 +51,7 @@ import {
 import { setActiveProfileHeaderContext } from '../services/activeProfileHeaders';
 
 import { buildScopedCacheKey } from '../utils/cacheIsolation';
+import { PROFILE_SWITCH_DURATION_MS } from '../utils/profileIsolation';
 
 export { buildScopedCacheKey };
 
@@ -82,8 +83,8 @@ export interface ActiveIdentityContextValue {
   deleteBusinessNotification: (notificationId: string) => Promise<void>;
   deleteSelectedBusinessNotifications: (notificationIds: string[]) => Promise<void>;
   clearAllBusinessNotifications: () => Promise<void>;
-  switchToNormal: () => Promise<void>;
-  switchToPersonal: () => Promise<void>;
+  switchToNormal: (options?: { immediate?: boolean }) => Promise<void>;
+  switchToPersonal: (options?: { immediate?: boolean }) => Promise<void>;
   switchToBusiness: (businessProfileId: string, initialSection?: BusinessWorkspaceSection) => Promise<void>;
   switchProfile: (profileId: string) => Promise<void>;
 }
@@ -289,7 +290,7 @@ export function ActiveIdentityProvider({
           transitionTimerRef.current = null;
           setIsTransitioning(false);
           resolve();
-        }, 750);
+        }, PROFILE_SWITCH_DURATION_MS);
       } else {
         setIsTransitioning(false);
         resolve();
@@ -297,26 +298,38 @@ export function ActiveIdentityProvider({
     });
   }, []);
 
-  const switchToPersonal = useCallback(async () => {
-    setActiveProfileHeaderContext({
-      platformMode: 'normal',
-      personalUid: profile.uid,
-      activeBusinessProfileId: null,
-    });
-    setBusinessNotifications([]);
-    setActiveBusinessConversations([]);
-    setUnreadBusinessChats(0);
-    setBusinessSection('dashboard');
-    setSelectedBusinessId(null);
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.removeItem(STORAGE_KEY_PREF);
-      } catch {
-        // Ignore storage error
+  const switchToPersonal = useCallback(
+    async (options?: { immediate?: boolean }) => {
+      setActiveProfileHeaderContext({
+        platformMode: 'normal',
+        personalUid: profile.uid,
+        activeBusinessProfileId: null,
+      });
+      setBusinessNotifications([]);
+      setActiveBusinessConversations([]);
+      setUnreadBusinessChats(0);
+      setBusinessSection('dashboard');
+      setSelectedBusinessId(null);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(STORAGE_KEY_PREF);
+        } catch {
+          // Ignore storage error
+        }
       }
-    }
-    await triggerTransition();
-  }, [profile.uid, triggerTransition]);
+      if (options?.immediate) {
+        if (transitionTimerRef.current !== null && typeof window !== 'undefined') {
+          window.clearTimeout(transitionTimerRef.current);
+          transitionTimerRef.current = null;
+        }
+        setIsTransitioning(false);
+        setSwitchEpoch((prev) => prev + 1);
+        return;
+      }
+      await triggerTransition();
+    },
+    [profile.uid, triggerTransition]
+  );
 
   const switchToNormal = switchToPersonal;
 

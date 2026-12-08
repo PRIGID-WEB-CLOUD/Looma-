@@ -23,10 +23,7 @@ import {
   subscribeStoreMarketplaceProducts,
 } from '../../services/commerce';
 import { formatCurrencyCents } from '../../services/marketplaceCatalogAssets';
-import {
-  launchCommerceDashboardSso,
-  provisionCommerceStoreForBusiness,
-} from '../../services/businessProfiles';
+import { launchCommerceDashboardSso } from '../../services/businessProfiles';
 import { uploadMediaToCloudflareR2 } from '../../services/storage';
 
 interface BusinessCatalogViewProps {
@@ -55,7 +52,6 @@ export function BusinessCatalogView({
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProductStatus | 'ALL'>('ALL');
-  const [provisioning, setProvisioning] = useState(false);
   const [portalBusy, setPortalBusy] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -147,24 +143,6 @@ export function BusinessCatalogView({
     setLocation(product.location || businessProfile.location || '');
     setError(null);
     setFormOpen(true);
-  };
-
-  const handleActivateStorefront = async () => {
-    if (provisioning || !isAdminOrOwner) return;
-    setError(null);
-    setNotice(null);
-    setProvisioning(true);
-    try {
-      const res = await provisionCommerceStoreForBusiness(businessProfile.id);
-      setNotice('Storefront activated. You can now publish catalog products.');
-      onStoreProvisioned?.(res.storeId, res.storeSlug);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to activate Business Storefront.'
-      );
-    } finally {
-      setProvisioning(false);
-    }
   };
 
   const handleOpenPortal = async () => {
@@ -276,27 +254,12 @@ export function BusinessCatalogView({
           </div>
           <div className="space-y-1.5 max-w-md mx-auto">
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              Activate Your Business Storefront
+              Storefront Not Linked Yet
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Connect a dedicated storefront to {businessProfile.displayName} to list products, share catalog cards in customer chats, and manage orders.
+              Marketplace storefronts for {businessProfile.displayName} are manually created and linked by a developer administrator.
             </p>
           </div>
-          {isAdminOrOwner ? (
-            <button
-              type="button"
-              disabled={provisioning}
-              onClick={() => void handleActivateStorefront()}
-              className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              <Store className="w-4 h-4" aria-hidden="true" />
-              <span>{provisioning ? 'Activating Storefront...' : 'Activate Storefront'}</span>
-            </button>
-          ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Ask the Business Owner or an Admin to activate the storefront first.
-            </p>
-          )}
         </div>
       </section>
     );

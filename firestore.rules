@@ -761,7 +761,7 @@ service cloud.firestore {
         && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
         && data.paymentMethod in ['card', 'cod', 'wallet']
         && data.paymentStatus in ['pending', 'paid', 'refunded']
-        && data.status in ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED']
+        && data.status in ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED']
         && data.shippingName is string && data.shippingName.size() >= 1 && data.shippingName.size() <= 80
         && data.shippingPhone is string && data.shippingPhone.size() >= 3 && data.shippingPhone.size() <= 40
         && data.shippingAddress is string && data.shippingAddress.size() >= 3 && data.shippingAddress.size() <= 240
@@ -1979,22 +1979,12 @@ service cloud.firestore {
         );
       allow list: if resource.data.publishStatus == 'PUBLISHED'
         || (isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin()));
-      allow create: if isVerifiedUser()
+      allow create: if isAdmin()
         && isValidId(storeId)
         && isValidMarketplaceStore(incoming())
         && incoming().id == storeId
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            'businessProfileId' in incoming()
-            && isBusinessOwnerOrAdmin(incoming().businessProfileId)
-            && incoming().verified == false
-            && incoming().featured == false
-            && incoming().publishStatus in ['DRAFT', 'PUBLISHED']
-          )
-        );
+        && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(storeId)
         && isValidMarketplaceStore(incoming())
@@ -2153,7 +2143,10 @@ service cloud.firestore {
           isAdmin()
           || (
             existing().buyerUid == request.auth.uid
-            && existing().status in ['PENDING', 'CONFIRMED', 'CANCELLED', 'DELIVERED']
+            && (
+              existing().status in ['PENDING', 'CONFIRMED', 'PROCESSING', 'CANCELLED', 'REFUNDED', 'DELIVERED']
+              || existing().paymentStatus == 'refunded'
+            )
           )
         );
     }

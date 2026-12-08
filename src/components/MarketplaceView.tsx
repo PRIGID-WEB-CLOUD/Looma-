@@ -1204,6 +1204,58 @@ export function MarketplaceView({
     canUseBusinessSellerTools,
   ]);
 
+  useEffect(() => {
+    const handleRefreshMarketplace = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ promises?: Array<Promise<unknown>> }>
+      ).detail;
+      const tasks: Array<Promise<unknown>> = [];
+
+      if (proxyStatus?.upstreamConfigured) {
+        tasks.push(
+          fetchUpstreamMarketplaceCatalog().then((res) => {
+            if (!res.ok) return;
+            if (res.stores) setUpstreamStores(res.stores);
+            if (res.products) setUpstreamProducts(res.products);
+          })
+        );
+        if (isFirebaseBacked && isAuthorized) {
+          tasks.push(
+            Promise.all([
+              fetchUpstreamBuyerOrders(),
+              canUseBusinessSellerTools
+                ? fetchUpstreamSellerOrders()
+                : Promise.resolve([]),
+            ]).then(([fetchedOrders, fetchedSellerOrders]) => {
+              setUpstreamOrders(fetchedOrders);
+              setUpstreamSellerOrders(fetchedSellerOrders);
+            })
+          );
+        }
+      }
+
+      if (detail?.promises && tasks.length > 0) {
+        detail.promises.push(Promise.allSettled(tasks));
+      }
+    };
+
+    window.addEventListener(
+      'looma:refresh-marketplace',
+      handleRefreshMarketplace
+    );
+    return () => {
+      window.removeEventListener(
+        'looma:refresh-marketplace',
+        handleRefreshMarketplace
+      );
+    };
+  }, [
+    proxyStatus?.upstreamConfigured,
+    isFirebaseBacked,
+    isAuthorized,
+    canUseBusinessSellerTools,
+  ]);
+
   // Verify returning payment redirect (?checkout=verify&reference=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2076,40 +2128,46 @@ export function MarketplaceView({
         setToastNotice(`Order #${order.id.slice(-8).toUpperCase()} cancelled.`);
       } else {
         let upstreamHandled = false;
-        let routeUnavailable = false;
+        let upstreamNotFoundOrUnavailable = false;
         if (isFirebaseBacked && proxyStatus?.upstreamConfigured && isAuthorized) {
           const upRes = await deleteUpstreamMarketplaceOrder(order.id);
           if (upRes.ok) {
             upstreamHandled = true;
-            setUpstreamOrders((prev) => removeMarketplaceOrderById(prev, order.id));
-          } else if (upRes.routeUnavailable) {
-            routeUnavailable = true;
+          } else if (
+            upRes.notFound ||
+            upRes.routeUnavailable ||
+            upRes.code === 'ORDER_NOT_FOUND'
+          ) {
+            upstreamNotFoundOrUnavailable = true;
           } else if (upRes.error) {
             throw new Error(upRes.error);
           }
         }
 
-        if (upstreamHandled) {
-          // Soft-deleted server-side for the buyer only; preserve shared Firestore mirror for seller/admin/receipts
-          setFirestoreOrders((prev) => removeMarketplaceOrderById(prev, order.id));
-        } else if (isFirebaseBacked && isAuthorized) {
-          try {
-            await deleteMarketplaceOrderBuyer(order.id);
-            setFirestoreOrders((prev) => removeMarketplaceOrderById(prev, order.id));
-          } catch (fsErr) {
-            if (!routeUnavailable) {
-              throw fsErr;
+        const existsInFirestore = firestoreOrders.some((o) => o.id === order.id);
+
+        if (isFirebaseBacked && isAuthorized) {
+          if (existsInFirestore || !upstreamHandled) {
+            try {
+              await deleteMarketplaceOrderBuyer(order.id);
+            } catch (fsErr) {
+              // Postgres retains the soft-deleted row (or never had Firestore/local-only orders).
+              // If Postgres already deleted it OR Postgres returned 404/unavailable and no Firestore doc existed,
+              // failing to delete a missing Firestore mirror doc is non-fatal.
+              if (!upstreamHandled && !(upstreamNotFoundOrUnavailable && !existsInFirestore)) {
+                throw fsErr;
+              }
             }
           }
-        } else {
-          setFirestoreOrders((prev) => removeMarketplaceOrderById(prev, order.id));
-          setUpstreamOrders((prev) => removeMarketplaceOrderById(prev, order.id));
-          setLocalPreviewOrders((prev) => {
-            const next = removeMarketplaceOrderById(prev, order.id);
-            writeLocalPreviewOrders(profile.uid, next);
-            return next;
-          });
         }
+
+        setUpstreamOrders((prev) => removeMarketplaceOrderById(prev, order.id));
+        setFirestoreOrders((prev) => removeMarketplaceOrderById(prev, order.id));
+        setLocalPreviewOrders((prev) => {
+          const next = removeMarketplaceOrderById(prev, order.id);
+          writeLocalPreviewOrders(profile.uid, next);
+          return next;
+        });
 
         persistBuyerDeletedId(order.id);
         setPendingOrderAction(null);

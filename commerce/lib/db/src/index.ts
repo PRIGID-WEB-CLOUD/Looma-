@@ -599,25 +599,6 @@ if (!globalDb) {
       execute: async () => [],
       transaction: async (cb: (tx: any) => Promise<any>) => cb(globalDb),
     };
-
-    const dbData = loadDb();
-    if (!dbData.stores || dbData.stores.length === 0) {
-      if (!seedingPromise) {
-        console.log("[Fallback DB] Database is empty. Running automatic seed...");
-        seedingPromise = (async () => {
-          isSeeding = true;
-          try {
-            const { seed } = await import("./seed");
-            await seed();
-            console.log("[Fallback DB] Automatic seed completed successfully!");
-          } catch (err) {
-            console.error("[Fallback DB] Failed to run automatic seed:", err);
-          } finally {
-            isSeeding = false;
-          }
-        })();
-      }
-    }
   }
 }
 

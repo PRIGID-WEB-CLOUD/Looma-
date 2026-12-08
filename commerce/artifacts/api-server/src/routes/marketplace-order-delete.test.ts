@@ -450,3 +450,161 @@ test("unexpected database error logs err.cause fields server-side and returns ge
     (logger as any).error = originalLoggerError;
   }
 });
+
+test("seller DELETE /api/orders/:id and /api/orders/bulk safely unlink financial ledger entries, payment transactions, and enqueue ORDER_DELETED outbox", async () => {
+  const {
+    usersTable,
+    sessionsTable,
+    teamMembersTable,
+    financialLedgerEntriesTable,
+    paymentTransactionsTable,
+    paymentRefundsTable,
+    orderItemsTable,
+    commerceSyncOutboxTable,
+  } = await import("@workspace/db");
+
+  const rawSellerToken = "seller_cleanup_token_" + crypto.randomUUID();
+  const sellerTokenHash = crypto.createHash("sha256").update(rawSellerToken).digest("hex");
+  const sellerUserId = "usr_seller_cleanup_1";
+
+  await db.insert(usersTable).values({
+    id: sellerUserId,
+    storeId: STORE_ID,
+    name: "Maison Owner",
+    email: "seller@example.com",
+    passwordHash: "hash",
+    role: "BUSINESS_OWNER",
+    firebaseUid: SELLER_UID,
+    status: "active",
+    createdAt: new Date(),
+  });
+  await db.insert(teamMembersTable).values({
+    id: "tm_seller_cleanup_1",
+    storeId: STORE_ID,
+    email: "seller@example.com",
+    name: "Maison Owner",
+    role: "Owner",
+    status: "active",
+  });
+  await db.insert(sessionsTable).values({
+    id: "sess_seller_cleanup_1",
+    token: sellerTokenHash,
+    userId: sellerUserId,
+    storeId: STORE_ID,
+    businessProfileId: "bp-soft-delete",
+    expiresAt: new Date(Date.now() + 3600_000),
+    idleExpiresAt: new Date(Date.now() + 3600_000),
+  });
+
+  // Insert orders with FK-linked ledger entries, payment transactions, refunds, and order items
+  for (const oid of ["ord-ledger-single", "ord-ledger-bulk-1", "ord-ledger-bulk-2"]) {
+    await db.insert(ordersTable).values({
+      id: oid,
+      storeId: STORE_ID,
+      buyerFirebaseUid: BUYER_A_UID,
+      customerEmail: "buyer.a@example.com",
+      customerName: "Buyer Alpha",
+      status: "REFUNDED",
+      paymentStatus: "REFUNDED",
+      paymentProvider: "loomapay",
+      paymentReference: `ref-${oid}`,
+      total: 150,
+      shippingCents: 0,
+      paymentMethod: "card",
+      note: "",
+      items: [{ productId: "p1", name: "Watch", qty: 1, price: 150 }],
+      deletedByBuyerAt: null,
+      createdAt: new Date(),
+    });
+    await db.insert(orderItemsTable).values({
+      id: `oi-${oid}`,
+      orderId: oid,
+      storeId: STORE_ID,
+      productId: "p1",
+      name: "Watch",
+      price: 150,
+      qty: 1,
+    });
+    await db.insert(paymentTransactionsTable).values({
+      id: `ptx-${oid}`,
+      orderId: oid,
+      storeId: STORE_ID,
+      provider: "loomapay",
+      providerReference: `ref-${oid}`,
+      currency: "USD",
+      amountCents: 15000,
+      status: "REFUNDED",
+      createdAt: new Date(),
+    });
+    await db.insert(paymentRefundsTable).values({
+      id: `prf-${oid}`,
+      orderId: oid,
+      storeId: STORE_ID,
+      transactionId: `ptx-${oid}`,
+      provider: "loomapay",
+      currency: "USD",
+      amountCents: 15000,
+      status: "SUCCEEDED",
+      createdAt: new Date(),
+    });
+    await db.insert(financialLedgerEntriesTable).values({
+      id: `fle-${oid}`,
+      storeId: STORE_ID,
+      orderId: oid,
+      entryType: "PAYMENT_CAPTURED",
+      direction: "CREDIT",
+      currency: "USD",
+      grossAmountCents: 15000,
+      feeAmountCents: 0,
+      netAmountCents: 15000,
+      createdAt: new Date(),
+    });
+  }
+
+  // 1. Single seller DELETE /api/orders/:id
+  const singleRes = await originalFetch(`${baseUrl}/api/orders/ord-ledger-single`, {
+    method: "DELETE",
+    headers: {
+      "X-Seller-Token": rawSellerToken,
+      "X-Store-Id": STORE_ID,
+    },
+  });
+  assert.equal(singleRes.status, 200);
+  const singleJson = (await singleRes.json()) as any;
+  assert.equal(singleJson.success, true);
+  assert.equal(singleJson.deletedOrderId, "ord-ledger-single");
+
+  const [singleOrderRow] = await db.select().from(ordersTable).where(eq(ordersTable.id, "ord-ledger-single")).limit(1);
+  assert.equal(singleOrderRow, undefined);
+
+  const [unlinkedLedger] = await db
+    .select()
+    .from(financialLedgerEntriesTable)
+    .where(eq(financialLedgerEntriesTable.id, "fle-ord-ledger-single"))
+    .limit(1);
+  assert.equal(unlinkedLedger.orderId, null);
+
+  // 2. Bulk seller DELETE /api/orders/bulk
+  const bulkRes = await originalFetch(`${baseUrl}/api/orders/bulk`, {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Seller-Token": rawSellerToken,
+      "X-Store-Id": STORE_ID,
+    },
+    body: JSON.stringify({ ids: ["ord-ledger-bulk-1", "ord-ledger-bulk-2"] }),
+  });
+  assert.equal(bulkRes.status, 200);
+  const bulkJson = (await bulkRes.json()) as any;
+  assert.equal(bulkJson.success, true);
+  assert.equal(bulkJson.deletedCount, 2);
+
+  const outboxRows = await db.select().from(commerceSyncOutboxTable);
+  const deletedOrderEvents = outboxRows.filter(
+    (r: any) =>
+      r.eventType === "ORDER_DELETED" &&
+      ["ord-ledger-single", "ord-ledger-bulk-1", "ord-ledger-bulk-2"].includes(r.aggregateId)
+  );
+  assert.equal(deletedOrderEvents.length, 3);
+});
+

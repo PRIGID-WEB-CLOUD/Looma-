@@ -232,41 +232,45 @@ async function commitOutboxToFirestore(
 
   if (event.aggregateType === "STORE") {
     const storeDocPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/marketplaceStores/${event.aggregateId}`;
-    const fields: Record<string, unknown> = {};
-    for (const key of [
-      "id",
-      "slug",
-      "name",
-      "tagline",
-      "ownerUid",
-      "ownerHandle",
-      "businessProfileId",
-      "logoUrl",
-      "bannerUrl",
-      "category",
-      "country",
-      "countryCode",
-      "location",
-      "currency",
-      "publishStatus",
-      "externalStoreId",
-      "verified",
-      "featured",
-    ]) {
-      if (payload[key] !== undefined) {
-        fields[key] = toFirestoreValue(payload[key]);
+    if (event.eventType === "STORE_DELETED") {
+      writes.push({ delete: storeDocPath });
+    } else {
+      const fields: Record<string, unknown> = {};
+      for (const key of [
+        "id",
+        "slug",
+        "name",
+        "tagline",
+        "ownerUid",
+        "ownerHandle",
+        "businessProfileId",
+        "logoUrl",
+        "bannerUrl",
+        "category",
+        "country",
+        "countryCode",
+        "location",
+        "currency",
+        "publishStatus",
+        "externalStoreId",
+        "verified",
+        "featured",
+      ]) {
+        if (payload[key] !== undefined) {
+          fields[key] = toFirestoreValue(payload[key]);
+        }
       }
+      writes.push({
+        update: {
+          name: storeDocPath,
+          fields,
+        },
+        updateMask: {
+          fieldPaths: Object.keys(fields),
+        },
+        updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
+      });
     }
-    writes.push({
-      update: {
-        name: storeDocPath,
-        fields,
-      },
-      updateMask: {
-        fieldPaths: Object.keys(fields),
-      },
-      updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
-    });
   } else if (event.aggregateType === "PRODUCT") {
     const prodDocPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/marketplaceProducts/${event.aggregateId}`;
     if (event.eventType === "PRODUCT_DELETED") {
@@ -312,120 +316,129 @@ async function commitOutboxToFirestore(
       });
     }
   } else if (event.aggregateType === "ORDER") {
-    const shortId = event.aggregateId.slice(0, 8).toUpperCase();
-    const orderStatus = String(payload.status || "UPDATED").toUpperCase();
-    const paymentStatus = String(payload.paymentStatus || "PENDING").toUpperCase();
-    const orderTotal = Number(payload.total || 0);
-    const currency = String(payload.currency || "USD").toUpperCase();
-    const storeName = String(payload.storeName || "Looma Storefront");
+    const orderDocPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/marketplaceOrders/${event.aggregateId}`;
+    if (event.eventType === "ORDER_DELETED") {
+      writes.push({ delete: orderDocPath });
+    } else {
+      const shortId = event.aggregateId.slice(0, 8).toUpperCase();
+      const orderStatus = String(payload.status || "UPDATED").toUpperCase();
+      const paymentStatus = String(payload.paymentStatus || "PENDING").toUpperCase();
+      const orderTotal = Number(payload.total || 0);
+      const currency = String(payload.currency || "USD").toUpperCase();
+      const storeName = String(payload.storeName || "Looma Storefront");
 
-    if (typeof payload.businessProfileId === "string" && payload.businessProfileId) {
-      const notifId = `bnotif_${event.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
-      const notifPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/businessProfiles/${payload.businessProfileId}/notifications/${notifId}`;
-      const sellerTitle =
-        event.eventType === "ORDER_DISPUTED"
-          ? `Payment dispute opened on order #${shortId}`
-          : event.eventType === "OVERSELL_REFUND"
-            ? `Oversell alert on order #${shortId} — refund triggered`
-            : event.eventType === "ORDER_UPDATED"
-              ? `Order #${shortId} status: ${orderStatus}`
-              : `New order #${shortId}`;
-      writes.push({
-        update: {
-          name: notifPath,
-          fields: {
-            id: toFirestoreValue(notifId),
-            businessProfileId: toFirestoreValue(payload.businessProfileId),
-            actorId: toFirestoreValue(String(payload.buyerFirebaseUid || "buyer")),
-            actorName: toFirestoreValue(String(payload.customerName || "Customer")),
-            actorAvatar: toFirestoreValue(""),
-            type: toFirestoreValue(event.eventType === "ORDER_DISPUTED" ? "payment" : "order"),
-            title: toFirestoreValue(sellerTitle),
-            body: toFirestoreValue(
-              `Order total: ${currency} ${orderTotal.toLocaleString()} (${paymentStatus})`
-            ),
-            targetId: toFirestoreValue(event.aggregateId),
-            read: toFirestoreValue(false),
-          },
-        },
-        updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }],
-      });
-    }
-
-    // Write buyer-side in-app notification so buyers get real-time order/refund alerts
-    if (typeof payload.buyerFirebaseUid === "string" && payload.buyerFirebaseUid) {
-      const buyerNotifId = `onotif_${event.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
-      const buyerNotifPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/users/${payload.buyerFirebaseUid}/notifications/${buyerNotifId}`;
-      const buyerTitle =
-        orderStatus === "REFUNDED" || paymentStatus === "REFUNDED"
-          ? `Refund issued for order #${shortId}`
-          : event.eventType === "ORDER_CREATED"
-            ? `Order #${shortId} confirmed`
-            : `Order #${shortId} is now ${orderStatus}`;
-      const buyerBody =
-        orderStatus === "REFUNDED" || paymentStatus === "REFUNDED"
-          ? `${storeName} processed a refund for your order (${currency} ${orderTotal.toLocaleString()}).`
-          : `${storeName} · ${currency} ${orderTotal.toLocaleString()} (${paymentStatus.toLowerCase()})`;
-      writes.push({
-        update: {
-          name: buyerNotifPath,
-          fields: {
-            id: toFirestoreValue(buyerNotifId),
-            recipientId: toFirestoreValue(payload.buyerFirebaseUid),
-            actorId: toFirestoreValue(String(payload.businessProfileId || event.storeId)),
-            actorName: toFirestoreValue(storeName),
-            actorAvatar: toFirestoreValue(""),
-            type: toFirestoreValue("system"),
-            title: toFirestoreValue(buyerTitle),
-            body: toFirestoreValue(buyerBody),
-            targetPostId: toFirestoreValue(event.aggregateId),
-            read: toFirestoreValue(false),
-          },
-        },
-        updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }],
-      });
-    }
-
-    // Mirror resilient order summary into Firestore marketplaceOrders so buyers/sellers keep access if Commerce API is temporarily unavailable
-    if (typeof payload.buyerFirebaseUid === "string" && payload.buyerFirebaseUid && payload.mirrorOrder !== false) {
-      const orderDocPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/marketplaceOrders/${event.aggregateId}`;
-      const mappedClientStatus =
-        orderStatus === "PROCESSING" ? "CONFIRMED" : orderStatus === "REFUNDED" ? "CANCELLED" : orderStatus;
-      const mappedClientPaymentStatus =
-        paymentStatus === "PAID" ? "paid" : paymentStatus === "REFUNDED" ? "refunded" : "pending";
-      const orderFields: Record<string, unknown> = {
-        id: toFirestoreValue(event.aggregateId),
-        storeId: toFirestoreValue(event.storeId),
-        storeName: toFirestoreValue(storeName),
-        buyerUid: toFirestoreValue(payload.buyerFirebaseUid),
-        buyerName: toFirestoreValue(String(payload.customerName || "Customer")),
-        status: toFirestoreValue(mappedClientStatus),
-        paymentStatus: toFirestoreValue(mappedClientPaymentStatus),
-        totalCents: toFirestoreValue(Math.round(orderTotal * 100)),
-        currency: toFirestoreValue(currency),
-      };
       if (typeof payload.businessProfileId === "string" && payload.businessProfileId) {
-        orderFields.storeBusinessProfileId = toFirestoreValue(payload.businessProfileId);
+        const notifId = `bnotif_${event.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
+        const notifPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/businessProfiles/${payload.businessProfileId}/notifications/${notifId}`;
+        const sellerTitle =
+          event.eventType === "ORDER_DISPUTED"
+            ? `Payment dispute opened on order #${shortId}`
+            : event.eventType === "OVERSELL_REFUND"
+              ? `Oversell alert on order #${shortId} — refund triggered`
+              : event.eventType === "ORDER_UPDATED"
+                ? `Order #${shortId} status: ${orderStatus}`
+                : `New order #${shortId}`;
+        writes.push({
+          update: {
+            name: notifPath,
+            fields: {
+              id: toFirestoreValue(notifId),
+              businessProfileId: toFirestoreValue(payload.businessProfileId),
+              actorId: toFirestoreValue(String(payload.buyerFirebaseUid || "buyer")),
+              actorName: toFirestoreValue(String(payload.customerName || "Customer")),
+              actorAvatar: toFirestoreValue(""),
+              type: toFirestoreValue(event.eventType === "ORDER_DISPUTED" ? "payment" : "order"),
+              title: toFirestoreValue(sellerTitle),
+              body: toFirestoreValue(
+                `Order total: ${currency} ${orderTotal.toLocaleString()} (${paymentStatus})`
+              ),
+              targetId: toFirestoreValue(event.aggregateId),
+              read: toFirestoreValue(false),
+            },
+          },
+          updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }],
+        });
       }
-      if (typeof payload.paymentMethod === "string") {
-        orderFields.paymentMethod = toFirestoreValue(payload.paymentMethod);
+
+      // Write buyer-side in-app notification so buyers get real-time order/refund alerts
+      if (typeof payload.buyerFirebaseUid === "string" && payload.buyerFirebaseUid) {
+        const buyerNotifId = `onotif_${event.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
+        const buyerNotifPath = `projects/${config.projectId}/databases/${config.databaseId}/documents/users/${payload.buyerFirebaseUid}/notifications/${buyerNotifId}`;
+        const buyerTitle =
+          orderStatus === "REFUNDED" || paymentStatus === "REFUNDED"
+            ? `Refund issued for order #${shortId}`
+            : event.eventType === "ORDER_CREATED"
+              ? `Order #${shortId} confirmed`
+              : `Order #${shortId} is now ${orderStatus}`;
+        const buyerBody =
+          orderStatus === "REFUNDED" || paymentStatus === "REFUNDED"
+            ? `${storeName} processed a refund for your order (${currency} ${orderTotal.toLocaleString()}).`
+            : `${storeName} · ${currency} ${orderTotal.toLocaleString()} (${paymentStatus.toLowerCase()})`;
+        writes.push({
+          update: {
+            name: buyerNotifPath,
+            fields: {
+              id: toFirestoreValue(buyerNotifId),
+              recipientId: toFirestoreValue(payload.buyerFirebaseUid),
+              actorId: toFirestoreValue(String(payload.businessProfileId || event.storeId)),
+              actorName: toFirestoreValue(storeName),
+              actorAvatar: toFirestoreValue(""),
+              type: toFirestoreValue("system"),
+              title: toFirestoreValue(buyerTitle),
+              body: toFirestoreValue(buyerBody),
+              targetPostId: toFirestoreValue(event.aggregateId),
+              read: toFirestoreValue(false),
+            },
+          },
+          updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }],
+        });
       }
-      if (typeof payload.paymentReference === "string" && payload.paymentReference) {
-        orderFields.paymentReference = toFirestoreValue(payload.paymentReference);
+
+      // Mirror resilient order summary into Firestore marketplaceOrders unless buyer already soft-deleted it
+      if (
+        typeof payload.buyerFirebaseUid === "string" &&
+        payload.buyerFirebaseUid &&
+        payload.mirrorOrder !== false &&
+        !payload.deletedByBuyerAt
+      ) {
+        const mappedClientStatus =
+          orderStatus === "PROCESSING" ? "CONFIRMED" : orderStatus;
+        const mappedClientPaymentStatus =
+          paymentStatus === "PAID" ? "paid" : paymentStatus === "REFUNDED" ? "refunded" : "pending";
+        const orderFields: Record<string, unknown> = {
+          id: toFirestoreValue(event.aggregateId),
+          storeId: toFirestoreValue(event.storeId),
+          storeName: toFirestoreValue(storeName),
+          buyerUid: toFirestoreValue(payload.buyerFirebaseUid),
+          buyerName: toFirestoreValue(String(payload.customerName || "Customer")),
+          status: toFirestoreValue(mappedClientStatus),
+          paymentStatus: toFirestoreValue(mappedClientPaymentStatus),
+          totalCents: toFirestoreValue(Math.round(orderTotal * 100)),
+          currency: toFirestoreValue(currency),
+        };
+        if (typeof payload.businessProfileId === "string" && payload.businessProfileId) {
+          orderFields.storeBusinessProfileId = toFirestoreValue(payload.businessProfileId);
+        }
+        if (typeof payload.paymentMethod === "string") {
+          orderFields.paymentMethod = toFirestoreValue(payload.paymentMethod);
+        }
+        if (typeof payload.paymentReference === "string" && payload.paymentReference) {
+          orderFields.paymentReference = toFirestoreValue(payload.paymentReference);
+        }
+        if (typeof payload.paymentProvider === "string" && payload.paymentProvider) {
+          orderFields.paymentProvider = toFirestoreValue(payload.paymentProvider);
+        }
+        writes.push({
+          update: {
+            name: orderDocPath,
+            fields: orderFields,
+          },
+          updateMask: {
+            fieldPaths: Object.keys(orderFields),
+          },
+          updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
+        });
       }
-      if (typeof payload.paymentProvider === "string" && payload.paymentProvider) {
-        orderFields.paymentProvider = toFirestoreValue(payload.paymentProvider);
-      }
-      writes.push({
-        update: {
-          name: orderDocPath,
-          fields: orderFields,
-        },
-        updateMask: {
-          fieldPaths: Object.keys(orderFields),
-        },
-        updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
-      });
     }
   }
 
@@ -695,4 +708,59 @@ export async function retryDeadLetterOutbox(
     requeued: resetRows.length,
     ...result,
   };
+}
+
+export async function deleteFirestoreMarketplaceDocs(docs: {
+  storeIds?: string[];
+  productIds?: string[];
+  orderIds?: string[];
+  accessToken?: string;
+}): Promise<{ deleted: number }> {
+  const { projectId, databaseId, accessToken } = await getFirestoreServiceAuth(docs.accessToken);
+  if (!projectId || !accessToken) {
+    return { deleted: 0 };
+  }
+
+  const paths: string[] = [];
+  for (const id of docs.storeIds || []) {
+    if (id.trim()) {
+      paths.push(`projects/${projectId}/databases/${databaseId}/documents/marketplaceStores/${id.trim()}`);
+    }
+  }
+  for (const id of docs.productIds || []) {
+    if (id.trim()) {
+      paths.push(`projects/${projectId}/databases/${databaseId}/documents/marketplaceProducts/${id.trim()}`);
+    }
+  }
+  for (const id of docs.orderIds || []) {
+    if (id.trim()) {
+      paths.push(`projects/${projectId}/databases/${databaseId}/documents/marketplaceOrders/${id.trim()}`);
+    }
+  }
+
+  if (paths.length === 0) return { deleted: 0 };
+
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents:commit`;
+
+  let deleted = 0;
+  for (let i = 0; i < paths.length; i += 200) {
+    const chunk = paths.slice(i, i + 200);
+    const res = await fetch(baseUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        writes: chunk.map((p) => ({ delete: p })),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) {
+      deleted += chunk.length;
+    }
+  }
+  return { deleted };
 }

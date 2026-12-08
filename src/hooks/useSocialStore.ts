@@ -6,7 +6,9 @@ import {
   doc,
   getDoc,
   getDocFromCache,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   increment,
   onSnapshot,
   query,
@@ -40,6 +42,15 @@ import {
 } from '../services/firebase';
 import { deleteUploadedMedia } from '../services/storage';
 import { getActiveProfileHeaderContext } from '../services/activeProfileHeaders';
+import {
+  clearCachedSession,
+  loadCachedSession,
+  persistFirebaseUserSession,
+  startSessionNetworkMonitor,
+  subscribeSessionStatus,
+  verifySessionInBackground,
+} from '../services/sessionManager';
+import type { CachedSessionSnapshot } from '../utils/sessionLogic';
 import { preacquireCallMediaStream } from '../utils/mediaPermissions';
 import { shouldDeliverRealtimeNotificationInMode } from '../utils/profileIsolation';
 import {
@@ -101,6 +112,7 @@ import {
   getPushPermissionState,
   registerUserPushNotifications,
   requestPushPermission,
+  syncNativePushPermissionState,
   type PushPermissionState,
 } from '../services/notifications';
 import {
@@ -123,6 +135,7 @@ import type {
   PostCategory,
   PostComment,
   StoryItem,
+  TabId,
   ThemeMode,
   UserPrivateSettings,
   UserProfile,
@@ -207,6 +220,9 @@ const STORAGE_KEYS = {
   CHATS: 'looma_chats_v1',
   MESSAGES: 'looma_messages_v1',
   MUTED_CHATS: 'looma_muted_chats_v1',
+  PINNED_CHATS: 'looma_pinned_chats_v1',
+  HIDDEN_CHATS: 'looma_hidden_chats_v1',
+  LOCAL_READ_CHATS: 'looma_local_read_chats_v1',
   NOTIFICATIONS: 'looma_notifications_v1',
   HASHTAGS: 'looma_saved_hashtags_v1',
   THEME: 'looma_theme_v1',
@@ -289,6 +305,9 @@ export function useSocialStore() {
     canUseAutostart(window.location.search, window.location.hostname);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cachedSession, setCachedSession] = useState<CachedSessionSnapshot | null>(null);
+  const cachedSessionRef = useRef<CachedSessionSnapshot | null>(null);
+  const explicitSignOutRef = useRef(false);
   const [authReady, setAuthReady] = useState(() => autostart);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -311,6 +330,16 @@ export function useSocialStore() {
   const [pushEnabled, setPushEnabled] = useState<boolean>(() =>
     readStorage<boolean>(STORAGE_KEYS.PUSH_ENABLED, true)
   );
+
+  useEffect(() => {
+    let active = true;
+    void syncNativePushPermissionState().then((state) => {
+      if (active) setPushPermission(state);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [registeredAccounts, setRegisteredAccounts] = useState<UserProfile[]>(
     () => {
@@ -655,6 +684,15 @@ export function useSocialStore() {
   });
   const [mutedChatIds, setMutedChatIds] = useState<string[]>(() =>
     readStorage<string[]>(STORAGE_KEYS.MUTED_CHATS, [])
+  );
+  const [pinnedChatIds, setPinnedChatIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.PINNED_CHATS, [])
+  );
+  const [hiddenChatIds, setHiddenChatIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.HIDDEN_CHATS, [])
+  );
+  const [localReadAtByChat, setLocalReadAtByChat] = useState<Record<string, number>>(() =>
+    readStorage<Record<string, number>>(STORAGE_KEYS.LOCAL_READ_CHATS, {})
   );
   const [typingByChat, setTypingByChat] = useState<
     Record<string, ChatTypingStatus[]>
@@ -1540,6 +1578,15 @@ export function useSocialStore() {
         setIsAuthenticated(true);
         writeStorage(STORAGE_KEYS.SESSION_ACTIVE, true);
         writeStorage(STORAGE_KEYS.PROFILE, hydratedProfile);
+        void persistFirebaseUserSession(user, hydratedProfile, hydratedSettings).then(
+          (saved) => {
+            if (saved) {
+              cachedSessionRef.current = saved;
+              setCachedSession(saved);
+              void verifySessionInBackground({ token: saved.token });
+            }
+          }
+        );
       } catch (err) {
         if (!isTransientFirestoreError(err)) {
           console.error('Failed to load user profile', err);
@@ -1551,6 +1598,15 @@ export function useSocialStore() {
         setIsAuthenticated(true);
         writeStorage(STORAGE_KEYS.SESSION_ACTIVE, true);
         writeStorage(STORAGE_KEYS.PROFILE, fallbackProfile);
+        void persistFirebaseUserSession(user, fallbackProfile, fallbackSettings).then(
+          (saved) => {
+            if (saved) {
+              cachedSessionRef.current = saved;
+              setCachedSession(saved);
+              void verifySessionInBackground({ token: saved.token });
+            }
+          }
+        );
       } finally {
         setAuthReady(true);
       }
@@ -1558,8 +1614,59 @@ export function useSocialStore() {
     [autostart]
   );
 
-  // Auth listener & Firestore bootstrapping
+  // Auth listener & non-blocking cached session restoration
   useEffect(() => {
+    let active = true;
+    const stopNetworkMonitor = startSessionNetworkMonitor();
+
+    const unsubSessionStatus = subscribeSessionStatus((statusSnap) => {
+      if (!active) return;
+      if (
+        statusSnap.status === 'unauthorized' &&
+        !explicitSignOutRef.current &&
+        (cachedSessionRef.current !== null || auth.currentUser !== null)
+      ) {
+        cachedSessionRef.current = null;
+        setCachedSession(null);
+        setFirebaseUser(null);
+        setIsAuthenticated(false);
+        setAuthError('Your session has expired. Please sign in again.');
+        writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
+        void clearCachedSession();
+        void signOutAccount().catch(() => {});
+      }
+    });
+
+    // Await Capacitor Preferences / secure storage BEFORE running the first auth/session check,
+    // and never block startup rendering on remote session restoration.
+    const cacheHydrationPromise = (async () => {
+      if (autostart) {
+        setAuthReady(true);
+        return null;
+      }
+      const cached = await loadCachedSession();
+      if (!active) return cached;
+      if (cached) {
+        explicitSignOutRef.current = false;
+        cachedSessionRef.current = cached;
+        setCachedSession(cached);
+        if (cached.profile) {
+          setProfile(cached.profile);
+          writeStorage(STORAGE_KEYS.PROFILE, cached.profile);
+        }
+        if (cached.privateSettings) {
+          setPrivateSettings(cached.privateSettings);
+          writeStorage(STORAGE_KEYS.SETTINGS, cached.privateSettings);
+        }
+        setIsAuthenticated(true);
+        setAuthReady(true);
+        void verifySessionInBackground({ token: cached.token });
+      } else {
+        setAuthReady(true);
+      }
+      return cached;
+    })();
+
     void completePendingNativeMobileAuth().catch((err) => {
       const msg =
         err instanceof Error
@@ -1567,9 +1674,15 @@ export function useSocialStore() {
           : 'Unable to finish mobile sign-in.';
       setAuthError(msg);
     });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
+      await cacheHydrationPromise;
+      if (!active) return;
       if (user) {
         if (!user.emailVerified) {
+          cachedSessionRef.current = null;
+          setCachedSession(null);
+          await clearCachedSession();
           setFirebaseUser(user);
           setIsAuthenticated(false);
           setAuthError('A verified email address is required to access Looma.');
@@ -1577,7 +1690,14 @@ export function useSocialStore() {
           setAuthReady(true);
           return;
         }
+        explicitSignOutRef.current = false;
         await hydrateVerifiedUser(user);
+      } else if (cachedSessionRef.current && !explicitSignOutRef.current) {
+        // Keep cached session active while background verification decides validity / offline state
+        setFirebaseUser(null);
+        setIsAuthenticated(true);
+        setAuthReady(true);
+        void verifySessionInBackground({ token: cachedSessionRef.current.token });
       } else {
         setFirebaseUser(null);
         setIsAuthenticated(autostart);
@@ -1587,7 +1707,13 @@ export function useSocialStore() {
         setAuthReady(true);
       }
     });
-    return () => unsub();
+
+    return () => {
+      active = false;
+      stopNetworkMonitor();
+      unsubSessionStatus();
+      unsub();
+    };
   }, [autostart, hydrateVerifiedUser]);
 
   // Firestore real-time listeners when authenticated
@@ -1713,7 +1839,11 @@ export function useSocialStore() {
         const filtered = mapped.filter(
           (p) => !isDemoPostId(p.id) && !isDemoUserId(p.authorId)
         );
-        setRemotePosts(filtered.sort((a, b) => b.createdAtMs - a.createdAtMs));
+        const sorted = filtered.sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setRemotePosts(sorted);
+        if (sorted.length > 0) {
+          writeStorage(STORAGE_KEYS.POSTS, sorted.slice(0, 30));
+        }
       },
       (err) => {
         if (isTransientFirestoreError(err)) return;
@@ -2704,7 +2834,8 @@ export function useSocialStore() {
   const isAuthorized = isAuthorizedSession(
     Boolean(firebaseUser),
     Boolean(firebaseUser?.emailVerified),
-    autostart
+    autostart,
+    Boolean(cachedSession?.uid && cachedSession?.emailVerified)
   );
 
   const requireAuthorized = useCallback(() => {
@@ -2923,6 +3054,10 @@ export function useSocialStore() {
   }, [hydrateVerifiedUser]);
 
   const logout = useCallback(async () => {
+    explicitSignOutRef.current = true;
+    cachedSessionRef.current = null;
+    setCachedSession(null);
+    await clearCachedSession();
     if (firebaseUser) {
       await setDoc(doc(db, 'presence', firebaseUser.uid), {
         uid: firebaseUser.uid,
@@ -2995,6 +3130,10 @@ export function useSocialStore() {
           : new Error('Unable to delete Firebase account.');
       }
     }
+    explicitSignOutRef.current = true;
+    cachedSessionRef.current = null;
+    setCachedSession(null);
+    await clearCachedSession();
     try {
       for (const key of Object.values(STORAGE_KEYS)) {
         window.localStorage.removeItem(key);
@@ -3054,26 +3193,62 @@ export function useSocialStore() {
     setPushEnabled(enabled);
     setPrivateSettings((s) => ({ ...s, pushEnabled: enabled }));
     if (firebaseUser) {
+      if (perm === 'granted') {
+        void registerUserPushNotifications(firebaseUser.uid);
+      }
       updateDoc(doc(db, 'users', firebaseUser.uid, 'private', 'settings'), {
         pushEnabled: enabled,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
-    showToast({
-      id: makeSafeId('push_test'),
-      recipientId: profile.uid,
-      actorId: profile.uid,
-      actorName: 'Looma',
-      actorAvatar: profile.avatarUrl,
-      type: 'system',
-      title: 'Browser Push Enabled',
-      body: 'You will now receive real-time notifications and activity alerts.',
-      targetPostId: '',
-      read: false,
-      createdAtMs: Date.now(),
-    });
+    if (perm === 'granted') {
+      showToast({
+        id: makeSafeId('push_test'),
+        recipientId: profile.uid,
+        actorId: profile.uid,
+        actorName: 'Looma',
+        actorAvatar: profile.avatarUrl,
+        type: 'system',
+        title: 'Notifications enabled',
+        body: 'You will now receive real-time notifications and activity alerts.',
+        targetPostId: '',
+        read: false,
+        createdAtMs: Date.now(),
+      });
+    }
     return perm;
   }, [firebaseUser, profile, showToast]);
+
+  const emitUserNotification = useCallback(
+    async (
+      recipientUid: string,
+      partial: Omit<AppNotification, 'id' | 'recipientId' | 'createdAtMs' | 'read'>
+    ) => {
+      const cleanRecipient = recipientUid.trim();
+      if (!firebaseUser || !cleanRecipient || cleanRecipient === firebaseUser.uid) {
+        return;
+      }
+      const notifId = makeSafeId('notif');
+      try {
+        await setDoc(doc(db, 'users', cleanRecipient, 'notifications', notifId), {
+          id: notifId,
+          recipientId: cleanRecipient,
+          actorId: firebaseUser.uid,
+          actorName: (partial.actorName || profile.displayName || 'Looma').slice(0, 120),
+          actorAvatar: (partial.actorAvatar || '').slice(0, 2000),
+          type: partial.type,
+          title: (partial.title || 'New activity').slice(0, 160),
+          body: (partial.body || '').slice(0, 300),
+          targetPostId: (partial.targetPostId || '').slice(0, 128),
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal cross-user notification write failure
+      }
+    },
+    [firebaseUser, profile.displayName]
+  );
 
   const triggerNotification = useCallback(
     async (
@@ -3774,6 +3949,16 @@ export function useSocialStore() {
               body: post.caption.slice(0, 90) || 'Liked your post.',
               targetId: post.id,
             }).catch(() => {});
+          } else if (nextLiked && post.authorId && post.authorId !== firebaseUser.uid) {
+            void emitUserNotification(post.authorId, {
+              actorId: firebaseUser.uid,
+              actorName: profile.displayName,
+              actorAvatar: profile.avatarUrl,
+              type: 'like',
+              title: `${profile.displayName} liked your post`,
+              body: post.caption.slice(0, 120) || 'Liked your post.',
+              targetPostId: post.id,
+            });
           }
         } catch (err) {
           setLikedPostIds((prev) =>
@@ -3927,6 +4112,9 @@ export function useSocialStore() {
         );
       }
 
+      const commentActorName = biz ? biz.displayName : profile.displayName;
+      const commentActorAvatar = biz ? biz.logoUrl : profile.avatarUrl;
+
       if (
         firebaseUser &&
         isRemotePost &&
@@ -3936,41 +4124,53 @@ export function useSocialStore() {
         void emitBusinessNotification({
           bpId: post.businessProfileId,
           actorId: firebaseUser.uid,
-          actorName: biz ? biz.displayName : profile.displayName,
-          actorAvatar: biz ? biz.logoUrl : profile.avatarUrl,
+          actorName: commentActorName,
+          actorAvatar: commentActorAvatar,
           type: 'comment',
-          title: `${biz ? biz.displayName : profile.displayName} commented on your business post`,
+          title: `${commentActorName} commented on your post`,
           body: newComment.text,
           targetId: post.id,
         }).catch(() => {});
+      } else if (
+        firebaseUser &&
+        isRemotePost &&
+        post.authorId &&
+        post.authorId !== firebaseUser.uid
+      ) {
+        void emitUserNotification(post.authorId, {
+          actorId: firebaseUser.uid,
+          actorName: commentActorName,
+          actorAvatar: commentActorAvatar,
+          type: 'comment',
+          title: parentCommentId
+            ? `${commentActorName} replied to a comment on your post`
+            : `${commentActorName} commented on your post`,
+          body: newComment.text,
+          targetPostId: post.id,
+        });
       }
-
-      await triggerNotification({
-        actorId: profile.uid,
-        actorName: biz ? biz.displayName : profile.displayName,
-        actorAvatar: biz ? biz.logoUrl : profile.avatarUrl,
-        type: 'comment',
-        title: `Commented on ${post.authorName}'s post`,
-        body: newComment.text,
-        targetPostId: post.id,
-      });
 
       const mentionedHandles = extractMentions(newComment.text);
       for (const handle of mentionedHandles) {
         if (handle !== profile.handle.toLowerCase()) {
-          await triggerNotification({
-            actorId: profile.uid,
-            actorName: biz ? biz.displayName : profile.displayName,
-            actorAvatar: biz ? biz.logoUrl : profile.avatarUrl,
-            type: 'mention',
-            title: `${biz ? biz.displayName : profile.displayName} mentioned you in a comment`,
-            body: newComment.text.slice(0, 90),
-            targetPostId: post.id,
-          });
+          const mentionedUser = allKnownChatUsers.find(
+            (u) => sanitizeHandle(u.handle) === handle
+          );
+          if (mentionedUser && mentionedUser.uid !== firebaseUser?.uid) {
+            void emitUserNotification(mentionedUser.uid, {
+              actorId: profile.uid,
+              actorName: commentActorName,
+              actorAvatar: commentActorAvatar,
+              type: 'mention',
+              title: `${commentActorName} mentioned you in a comment`,
+              body: newComment.text.slice(0, 120),
+              targetPostId: post.id,
+            });
+          }
         }
       }
     },
-    [firebaseUser, profile, remotePosts, requireAuthorized, requireModerationAllowed, triggerNotification]
+    [allKnownChatUsers, emitUserNotification, firebaseUser, profile, remotePosts, requireAuthorized, requireModerationAllowed]
   );
 
   const updateComment = useCallback(
@@ -4412,6 +4612,13 @@ export function useSocialStore() {
         );
         return { ...prev, [thread.id]: [...filtered, receipt] };
       });
+      setLocalReadAtByChat((prev) => {
+        const nextVal = Math.max(prev[thread.id] || 0, receipt.lastReadAtMs);
+        if (prev[thread.id] === nextVal) return prev;
+        const next = { ...prev, [thread.id]: nextVal };
+        writeStorage(STORAGE_KEYS.LOCAL_READ_CHATS, next);
+        return next;
+      });
       broadcastRef.current?.postMessage({ type: 'chat:read', receipt });
 
       if (firebaseUser) {
@@ -4657,6 +4864,12 @@ export function useSocialStore() {
         matchesDirectThreadParticipants(t, profile.uid, creator.uid)
       );
       if (existing) {
+        setHiddenChatIds((prev) => {
+          if (!prev.includes(existing.id)) return prev;
+          const next = prev.filter((id) => id !== existing.id);
+          writeStorage(STORAGE_KEYS.HIDDEN_CHATS, next);
+          return next;
+        });
         return resolveChatThreadForViewer(
           existing,
           profile.uid,
@@ -5023,6 +5236,43 @@ export function useSocialStore() {
         ? prev.filter((id) => id !== chatId)
         : [...prev, chatId]
     );
+  }, []);
+
+  const togglePinChat = useCallback((chatId: string) => {
+    setPinnedChatIds((prev) => {
+      const next = prev.includes(chatId)
+        ? prev.filter((id) => id !== chatId)
+        : [chatId, ...prev];
+      writeStorage(STORAGE_KEYS.PINNED_CHATS, next);
+      return next;
+    });
+  }, []);
+
+  const deleteChatThread = useCallback((chatId: string) => {
+    setHiddenChatIds((prev) => {
+      if (prev.includes(chatId)) return prev;
+      const next = [...prev, chatId];
+      writeStorage(STORAGE_KEYS.HIDDEN_CHATS, next);
+      return next;
+    });
+    setPinnedChatIds((prev) => {
+      if (!prev.includes(chatId)) return prev;
+      const next = prev.filter((id) => id !== chatId);
+      writeStorage(STORAGE_KEYS.PINNED_CHATS, next);
+      return next;
+    });
+    setRawThreads((prev) => prev.filter((t) => t.id !== chatId));
+  }, []);
+
+  const markChatLocallyRead = useCallback((chatId: string, readAtMs?: number) => {
+    const ts = Math.max(Date.now(), readAtMs || 0);
+    setLocalReadAtByChat((prev) => {
+      const nextVal = Math.max(prev[chatId] || 0, ts);
+      if (prev[chatId] === nextVal) return prev;
+      const next = { ...prev, [chatId]: nextVal };
+      writeStorage(STORAGE_KEYS.LOCAL_READ_CHATS, next);
+      return next;
+    });
   }, []);
 
   const markNotificationRead = useCallback(
@@ -6320,6 +6570,331 @@ export function useSocialStore() {
     followingCount: connections.following.length,
   };
 
+  const refreshWorkspaceData = useCallback(
+    async (options?: { tab?: TabId; postId?: string }) => {
+      if (!firebaseUser || !firebaseUser.emailVerified) {
+        return;
+      }
+
+      const tab = options?.tab;
+      const postId = options?.postId;
+      const tasks: Array<Promise<unknown>> = [];
+
+      const refreshOwnProfile = async () => {
+        const snap = await getDocFromServer(doc(db, 'users', firebaseUser.uid));
+        if (!snap.exists()) return;
+        const d = snap.data();
+        const synced: UserProfile = {
+          uid: d.uid || firebaseUser.uid,
+          displayName: d.displayName || profileRef.current.displayName,
+          handle: d.handle || profileRef.current.handle,
+          bio: d.bio ?? '',
+          avatarUrl: normalizeAssetUrl(
+            typeof d.avatarUrl === 'string'
+              ? d.avatarUrl
+              : firebaseUser.photoURL || ''
+          ),
+          location: d.location ?? '',
+          interests: Array.isArray(d.interests) ? d.interests : [],
+          followersCount: Number(d.followersCount || 0),
+          followingCount: Number(d.followingCount || 0),
+          isVerified: Boolean(d.isVerified),
+          onboardingCompleted: Boolean(d.onboardingCompleted),
+          accountType: d.accountType === 'business' ? 'business' : 'personal',
+          businessCategory:
+            typeof d.businessCategory === 'string'
+              ? d.businessCategory.trim().slice(0, 60)
+              : '',
+          businessWebsiteUrl: sanitizeSafeHttpUrl(
+            typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
+            200
+          ),
+          createdAtMs: timestampToMs(d.createdAt),
+          updatedAtMs: timestampToMs(d.updatedAt),
+        };
+        setProfile(synced);
+        writeStorage(STORAGE_KEYS.PROFILE, synced);
+      };
+
+      const refreshPosts = async () => {
+        const snapshot = await getDocsFromServer(
+          query(collection(db, 'posts'), where('category', '!=', ''))
+        );
+        const mapped: Post[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: d.id || docSnap.id,
+            authorId: d.authorId,
+            ...(d.authorType === 'business' || d.authorType === 'personal'
+              ? { authorType: d.authorType }
+              : {}),
+            ...(typeof d.businessProfileId === 'string' && d.businessProfileId
+              ? { businessProfileId: d.businessProfileId }
+              : {}),
+            ...(typeof d.actorUid === 'string' && d.actorUid
+              ? { actorUid: d.actorUid }
+              : {}),
+            ...(Array.isArray(d.attachedProductIds)
+              ? {
+                  attachedProductIds: d.attachedProductIds.filter(
+                    (id: unknown): id is string => typeof id === 'string'
+                  ),
+                }
+              : {}),
+            authorName: d.authorName,
+            authorHandle: d.authorHandle,
+            authorAvatar: normalizeAssetUrl(d.authorAvatar || ''),
+            authorVerified: Boolean(d.authorVerified),
+            caption: d.caption || '',
+            imageUrl: normalizeAssetUrl(d.imageUrl || ''),
+            videoUrl: normalizeAssetUrl(d.videoUrl || ''),
+            audioUrl: normalizeAssetUrl(d.audioUrl || ''),
+            linkUrl: d.linkUrl || '',
+            mediaTitle: sanitizeMediaTitle(
+              typeof d.mediaTitle === 'string' ? d.mediaTitle : ''
+            ),
+            category: d.category,
+            likesCount: Number(d.likesCount || 0),
+            commentsCount: Number(d.commentsCount || 0),
+            createdAtMs: timestampToMs(d.createdAt),
+            updatedAtMs: timestampToMs(d.updatedAt),
+          };
+        });
+        const filtered = mapped.filter(
+          (p) => !isDemoPostId(p.id) && !isDemoUserId(p.authorId)
+        );
+        setRemotePosts(filtered.sort((a, b) => b.createdAtMs - a.createdAtMs));
+      };
+
+      const refreshStories = async () => {
+        const snapshot = await getDocsFromServer(
+          query(collection(db, 'stories'), where('expiresAtMs', '>', 0))
+        );
+        const mapped: StoryItem[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const isBusiness =
+            d.authorType === 'business' || Boolean(d.businessProfileId);
+          return {
+            id: d.id || docSnap.id,
+            authorId: d.authorId,
+            authorType: isBusiness ? 'business' : 'personal',
+            ...(d.businessProfileId
+              ? { businessProfileId: String(d.businessProfileId) }
+              : {}),
+            ...(d.actorUid ? { actorUid: String(d.actorUid) } : {}),
+            authorName: d.authorName,
+            authorHandle: d.authorHandle,
+            authorAvatar: d.authorAvatar,
+            authorVerified: Boolean(d.authorVerified),
+            imageUrl: d.imageUrl || '',
+            caption: d.caption || '',
+            createdAtMs: timestampToMs(d.createdAt),
+            expiresAtMs: Number(d.expiresAtMs || 0),
+          };
+        });
+        const filtered = stripDemoStories(mapped);
+        setRemoteStories(filtered.sort((a, b) => a.createdAtMs - b.createdAtMs));
+      };
+
+      const refreshCommunityUsers = async () => {
+        const snapshot = await getDocsFromServer(
+          query(collection(db, 'users'), where('onboardingCompleted', '==', true))
+        );
+        const remoteMembers: UserProfile[] = snapshot.docs
+          .map((docSnap): UserProfile => {
+            const d = docSnap.data();
+            return {
+              uid: d.uid || docSnap.id,
+              displayName: d.displayName || 'Looma Member',
+              handle: d.handle || 'looma_member',
+              bio: d.bio || '',
+              avatarUrl: normalizeAssetUrl(d.avatarUrl || ''),
+              location: d.location || '',
+              interests: Array.isArray(d.interests) ? d.interests : [],
+              followersCount: Number(d.followersCount || 0),
+              followingCount: Number(d.followingCount || 0),
+              isVerified: Boolean(d.isVerified),
+              onboardingCompleted: Boolean(d.onboardingCompleted),
+              accountType:
+                d.accountType === 'business' ? 'business' : 'personal',
+              businessCategory:
+                typeof d.businessCategory === 'string'
+                  ? d.businessCategory.trim().slice(0, 60)
+                  : '',
+              businessWebsiteUrl: sanitizeSafeHttpUrl(
+                typeof d.businessWebsiteUrl === 'string'
+                  ? d.businessWebsiteUrl
+                  : '',
+                200
+              ),
+              createdAtMs: timestampToMs(d.createdAt),
+              updatedAtMs: timestampToMs(d.updatedAt),
+            };
+          })
+          .filter(
+            (u) => u.uid !== firebaseUser.uid && !isDemoUserId(u.uid)
+          );
+        setCommunityUsers(remoteMembers);
+      };
+
+      const refreshNotifications = async () => {
+        const snapshot = await getDocsFromServer(
+          query(
+            collection(db, 'users', firebaseUser.uid, 'notifications'),
+            where('recipientId', '==', firebaseUser.uid)
+          )
+        );
+        const mapped: AppNotification[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: d.id || docSnap.id,
+            recipientId: d.recipientId,
+            actorId: d.actorId,
+            actorName: d.actorName,
+            actorAvatar: d.actorAvatar,
+            type: d.type,
+            title: d.title,
+            body: d.body,
+            targetPostId: d.targetPostId || '',
+            read: Boolean(d.read),
+            createdAtMs: timestampToMs(d.createdAt),
+          };
+        });
+        setRawNotifications(mapped.sort((a, b) => b.createdAtMs - a.createdAtMs));
+      };
+
+      const refreshChats = async () => {
+        const snapshot = await getDocsFromServer(
+          query(
+            collection(db, 'chats'),
+            where('memberIds', 'array-contains', firebaseUser.uid)
+          )
+        );
+        const mapped: ChatThread[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const memberIds: string[] = Array.isArray(d.memberIds)
+            ? Array.from(
+                new Set(
+                  d.memberIds
+                    .filter((id: unknown): id is string => typeof id === 'string')
+                    .map((id: string) => id.trim())
+                    .filter(Boolean)
+                )
+              )
+            : [];
+          const isGroup = Boolean(d.isGroup);
+          const adminIds = Array.isArray(d.adminIds) ? d.adminIds : undefined;
+          return {
+            id: d.id || docSnap.id,
+            title: isGroup
+              ? String(d.title || 'Group Chat')
+              : DIRECT_CHAT_SHARED_TITLE,
+            isGroup,
+            memberIds,
+            ...(adminIds ? { adminIds } : {}),
+            partnerAvatar: '',
+            partnerHandle: isGroup ? `${memberIds.length} members` : '',
+            lastMessageText: d.lastMessageText || '',
+            lastMessageSenderId: d.lastMessageSenderId || '',
+            createdAtMs: timestampToMs(d.createdAt),
+            updatedAtMs: timestampToMs(d.updatedAt),
+          };
+        });
+        setRawThreads(
+          stripDemoThreads(mapped).sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+        );
+      };
+
+      const refreshPostComments = async (targetPostId: string) => {
+        const snap = await getDocsFromServer(
+          query(
+            collection(db, 'posts', targetPostId, 'comments'),
+            where('postId', '==', targetPostId)
+          )
+        );
+        const baseList: PostComment[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: String(d.id || docSnap.id),
+              postId: String(d.postId || targetPostId),
+              ...(typeof d.parentCommentId === 'string' && d.parentCommentId
+                ? { parentCommentId: d.parentCommentId }
+                : {}),
+              authorId: String(d.authorId || ''),
+              ...(d.authorType === 'business'
+                ? { authorType: 'business' as const }
+                : { authorType: 'personal' as const }),
+              ...(typeof d.businessProfileId === 'string' && d.businessProfileId
+                ? { businessProfileId: d.businessProfileId }
+                : {}),
+              ...(typeof d.actorUid === 'string' && d.actorUid
+                ? { actorUid: d.actorUid }
+                : {}),
+              authorName: String(d.authorName || ''),
+              authorHandle: String(d.authorHandle || ''),
+              authorAvatar: String(d.authorAvatar || ''),
+              authorVerified: Boolean(d.authorVerified),
+              text: String(d.text || ''),
+              likesCount: Number(d.likesCount || 0),
+              edited: Boolean(d.edited),
+              createdAtMs: timestampToMs(d.createdAt),
+              ...(d.updatedAt ? { updatedAtMs: timestampToMs(d.updatedAt) } : {}),
+            } satisfies PostComment;
+          })
+          .sort((a, b) => a.createdAtMs - b.createdAtMs);
+
+        const likedEntries = await Promise.all(
+          baseList.map(async (c) => {
+            try {
+              const likeSnap = await getDocFromServer(
+                doc(
+                  db,
+                  'posts',
+                  targetPostId,
+                  'comments',
+                  c.id,
+                  'likes',
+                  firebaseUser.uid
+                )
+              );
+              return [c.id, likeSnap.exists()] as const;
+            } catch {
+              return [c.id, false] as const;
+            }
+          })
+        );
+        const likedMap = new Map(likedEntries);
+        const merged = baseList.map((c) => ({
+          ...c,
+          likedByCurrentUser: likedMap.get(c.id) ?? false,
+        }));
+        setCommentsByPost((prev) => ({
+          ...prev,
+          [targetPostId]: merged,
+        }));
+      };
+
+      if (tab === 'notifications') {
+        tasks.push(refreshNotifications(), refreshCommunityUsers());
+      } else if (tab === 'messages') {
+        tasks.push(refreshChats(), refreshCommunityUsers());
+      } else if (tab === 'post-comments' && postId) {
+        tasks.push(refreshPostComments(postId), refreshPosts());
+      } else {
+        tasks.push(
+          refreshOwnProfile(),
+          refreshPosts(),
+          refreshStories(),
+          refreshCommunityUsers()
+        );
+      }
+
+      await Promise.allSettled(tasks);
+    },
+    [firebaseUser]
+  );
+
   return {
     firebaseUser,
     isAuthenticated,
@@ -6335,6 +6910,7 @@ export function useSocialStore() {
     resendEmailVerificationLink,
     sendPasswordResetLink,
     refreshVerificationStatus,
+    refreshWorkspaceData,
     logout,
     deleteAccount,
     theme,
@@ -6383,6 +6959,9 @@ export function useSocialStore() {
     threads,
     messagesByChat,
     mutedChatIds,
+    pinnedChatIds,
+    hiddenChatIds,
+    localReadAtByChat,
     typingByChat,
     readReceiptsByChat,
     subscribeChatMessages,
@@ -6390,6 +6969,7 @@ export function useSocialStore() {
     deleteChatMessage,
     setTypingStatus,
     markThreadRead,
+    markChatLocallyRead,
     startDirectThread,
     createGroupThread,
     addGroupParticipants,
@@ -6397,6 +6977,8 @@ export function useSocialStore() {
     renameGroupThread,
     promoteGroupAdmin,
     toggleMuteChat,
+    togglePinChat,
+    deleteChatThread,
     notifications,
     activeToast,
     dismissToast: () => setActiveToast(null),

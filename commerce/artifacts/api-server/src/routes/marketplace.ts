@@ -44,6 +44,24 @@ const offlineOrderRateLimiter = createRateLimiter({
 });
 
 function isStorePubliclyVisible(store: any): boolean {
+  const storeId = String(store?.id || "").trim();
+  const ownerUid = String(store?.ownerFirebaseUid || "").trim();
+  const bpId = String(store?.businessProfileId || "").trim();
+  if (
+    !storeId ||
+    !ownerUid ||
+    ownerUid === "test_probe_uid" ||
+    bpId === "test_verification_probe" ||
+    storeId === "store-001" ||
+    storeId === "store-002" ||
+    storeId === "store-003" ||
+    storeId === "store-004" ||
+    storeId === "store-005" ||
+    storeId === "store-50e1d6d8e7e0" ||
+    storeId === "store_luxe_atelier"
+  ) {
+    return false;
+  }
   return (
     (store?.publishStatus === "PUBLISHED" || store?.isPublished === true) &&
     store?.status !== "suspended" &&

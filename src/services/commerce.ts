@@ -14,9 +14,13 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { getActiveProfileHeaders } from './activeProfileHeaders';
-import { MARKETPLACE_STUDIO_ASSETS, makeCommerceId, slugifyStoreHandle } from './marketplaceCatalogAssets';
+import { makeCommerceId, slugifyStoreHandle } from './marketplaceCatalogAssets';
 import { loomaClientCache } from '../utils/clientCache';
-import { sanitizeBuyerOrderErrorMessage } from '../utils/marketplaceLogic';
+import {
+  interpretUpstreamBuyerDeleteResponse,
+  sanitizeBuyerOrderErrorMessage,
+  type UpstreamBuyerDeleteInterpretation,
+} from '../utils/marketplaceLogic';
 import type {
   CartItem,
   CheckoutPaymentConfig,
@@ -1218,12 +1222,7 @@ export async function cancelUpstreamMarketplaceOrder(
 
 export async function deleteUpstreamMarketplaceOrder(
   orderId: string
-): Promise<{
-  ok: boolean;
-  routeUnavailable?: boolean;
-  error?: string;
-  code?: string;
-}> {
+): Promise<UpstreamBuyerDeleteInterpretation> {
   if (!auth.currentUser) {
     return { ok: false, error: 'Authentication required.' };
   }
@@ -1237,22 +1236,7 @@ export async function deleteUpstreamMarketplaceOrder(
       error?: string;
       code?: string;
     };
-    if (!res.ok) {
-      const hasStructuredApiError = Boolean(payload.error || payload.code);
-      return {
-        ok: false,
-        routeUnavailable:
-          res.status === 405 ||
-          res.status === 501 ||
-          (res.status === 404 && !hasStructuredApiError),
-        error: sanitizeBuyerOrderErrorMessage(
-          payload.error,
-          "Couldn't delete this order"
-        ),
-        code: typeof payload.code === 'string' ? payload.code : undefined,
-      };
-    }
-    return { ok: true };
+    return interpretUpstreamBuyerDeleteResponse(res.status, payload);
   } catch (err) {
     return {
       ok: false,
@@ -2340,6 +2324,22 @@ export async function cancelMarketplaceOrderBuyer(orderId: string): Promise<void
   }
 }
 
+export async function deleteMarketplaceStoreRecord(storeId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'marketplaceStores', storeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `marketplaceStores/${storeId}`);
+  }
+}
+
+export async function deleteMarketplaceOrderAdmin(orderId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'marketplaceOrders', orderId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `marketplaceOrders/${orderId}`);
+  }
+}
+
 export async function deleteMarketplaceOrderBuyer(orderId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'marketplaceOrders', orderId));
@@ -2367,91 +2367,84 @@ export async function updateSellerMarketplaceOrderStatus(
   }
 }
 
-export async function seedStarterMarketplaceShowroom(adminUser: {
-  uid: string;
-  handle: string;
-  displayName: string;
-}): Promise<{ storeId: string; productCount: number }> {
-  const storeId = 'store_luxe_atelier';
-  await saveMarketplaceStoreRecord({
-    id: storeId,
-    slug: 'luxe-atelier',
-    name: 'Luxe Atelier',
-    tagline: 'Curated architectural objects, mechanical timepieces, and full-grain carry.',
-    ownerUid: adminUser.uid,
-    ownerHandle: adminUser.handle || 'looma_admin',
-    logoUrl: '',
-    bannerUrl: MARKETPLACE_STUDIO_ASSETS.heroShowcase,
-    category: 'Timepieces',
-    currency: 'USD',
-    publishStatus: 'PUBLISHED',
-    externalStoreId: storeId,
-    verified: true,
-    featured: true,
-    isCreate: true,
-  });
-
-  const starterProducts = [
-    {
-      id: 'prod_chrono_01',
-      title: 'Chrono Minimaliste Steel 40mm',
-      description:
-        'Brushed 316L stainless steel mechanical chronograph with sapphire crystal, recessed sub-dials, and vegetable-tanned Italian calfskin strap.',
-      category: 'Timepieces',
-      priceCents: 68500,
-      compareAtPriceCents: 75000,
-      imageUrl: MARKETPLACE_STUDIO_ASSETS.watchChronograph,
-      stock: 14,
-      featured: true,
-      tag: 'Limited Run',
-    },
-    {
-      id: 'prod_tote_02',
-      title: 'Archetype Structured Leather Tote',
-      description:
-        'Full-grain espresso leather carryall with solid brushed brass hardware, reinforced base feet, and padded 16-inch laptop divider.',
-      category: 'Leather Goods',
-      priceCents: 44000,
-      imageUrl: MARKETPLACE_STUDIO_ASSETS.leatherTote,
-      stock: 9,
-      featured: true,
-      tag: 'Atelier Drop',
-    },
-    {
-      id: 'prod_carafe_03',
-      title: 'Kuro Stoneware Pour-Over Set',
-      description:
-        'Hand-thrown matte charcoal stoneware dripper, 650ml server carafe, and two matching espresso cups fired at 1,260°C.',
-      category: 'Home & Ceramics',
-      priceCents: 14500,
-      imageUrl: MARKETPLACE_STUDIO_ASSETS.ceramicCarafe,
-      stock: 22,
-      featured: false,
-      tag: 'In Stock',
-    },
-  ];
-
-  for (const prod of starterProducts) {
-    await saveMarketplaceProductRecord({
-      id: prod.id,
-      storeId,
-      storeName: 'Luxe Atelier',
-      storeSlug: 'luxe-atelier',
-      ownerUid: adminUser.uid,
-      title: prod.title,
-      description: prod.description,
-      category: prod.category,
-      priceCents: prod.priceCents,
-      compareAtPriceCents: prod.compareAtPriceCents,
-      currency: 'USD',
-      imageUrl: prod.imageUrl,
-      stock: prod.stock,
-      status: 'ACTIVE',
-      featured: prod.featured,
-      tag: prod.tag,
-      isCreate: true,
-    });
+export async function fetchAdminPostgresOrders(): Promise<{
+  stores: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    ownerFirebaseUid: string | null;
+    businessProfileId: string | null;
+    publishStatus: string;
+    isDeveloperStore: boolean;
+  }>;
+  orders: MarketplaceOrder[];
+}> {
+  if (!auth.currentUser) {
+    throw new Error('Administrator authentication is required.');
   }
+  const headers = await buildAuthHeaders();
+  const res = await fetch('/api/admin/commerce/orders', { headers });
+  const data = (await res.json().catch(() => ({}))) as {
+    stores?: any[];
+    orders?: Record<string, unknown>[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load upstream Postgres orders.');
+  }
+  return {
+    stores: Array.isArray(data.stores) ? data.stores : [],
+    orders: Array.isArray(data.orders)
+      ? data.orders.map((raw) => mapUpstreamOrder(raw, String(raw.storeId || '')))
+      : [],
+  };
+}
 
-  return { storeId, productCount: starterProducts.length };
+export async function deleteAdminPostgresOrder(orderId: string): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('Administrator authentication is required.');
+  }
+  const headers = await buildAuthHeaders();
+  const res = await fetch(`/api/admin/commerce/orders/${encodeURIComponent(orderId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  if (!res.ok && res.status !== 404) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Failed to delete upstream Postgres order.');
+  }
+}
+
+export async function runAdminCommerceCleanup(options?: {
+  clearAllOrders?: boolean;
+  clearAllStuckAndTestOrders?: boolean;
+  purgeNonDeveloperStores?: boolean;
+}): Promise<{
+  deletedStoreIds: string[];
+  deletedProductIds: string[];
+  deletedOrderIds: string[];
+}> {
+  if (!auth.currentUser) {
+    throw new Error('Administrator authentication is required.');
+  }
+  const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetch('/api/admin/commerce/cleanup', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options || {}),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    deletedStoreIds?: string[];
+    deletedProductIds?: string[];
+    deletedOrderIds?: string[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to clean up Commerce database.');
+  }
+  return {
+    deletedStoreIds: Array.isArray(data.deletedStoreIds) ? data.deletedStoreIds : [],
+    deletedProductIds: Array.isArray(data.deletedProductIds) ? data.deletedProductIds : [],
+    deletedOrderIds: Array.isArray(data.deletedOrderIds) ? data.deletedOrderIds : [],
+  };
 }

@@ -220,6 +220,8 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
     const data = (await response.json().catch(() => ({}))) as Record<string, any>;
     const merchantId =
       data.looma_merchant_id ||
+      data.connect_account_id ||
+      data.account?.looma_merchant_id ||
       data.account?.id ||
       data.merchant_id ||
       data.looma_business_id;
@@ -320,7 +322,7 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
         (typeof data.webhook_secret === "string" && data.webhook_secret) ||
         process.env.LOOMA_PAY_WEBHOOK_SECRET?.trim() ||
         undefined,
-      scope: typeof data.scope === "string" ? data.scope : "read_write payments:write payments:read refunds:write account:read",
+      scope: typeof data.scope === "string" ? data.scope : "account:read payments:write payments:read refunds:write",
       raw: {
         ...data,
         ...(iconUrl ? { icon_url: iconUrl, iconUrl } : {}),
@@ -575,12 +577,10 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
         `Looma Pay payment initialization failed (HTTP ${response.status})${missingServiceBindingHint}.`;
 
       if (response.status === 401 || String(msg).toLowerCase().includes("unauthorized")) {
-        throw Object.assign(
-          new Error(
-            "Looma Pay authentication failed: Invalid Secret Key. Please update your Looma Pay Secret Key in Store Payment Settings."
-          ),
-          { statusCode: 401 }
-        );
+        const authErrorMsg = authKey.trim().startsWith("lp_acct_")
+          ? "Looma Pay authentication failed: OAuth2 merchant connection is invalid or revoked. Please reconnect Looma Pay via OAuth2 in Store Payment Settings."
+          : "Looma Pay authentication failed: Invalid Secret Key. Please update your Looma Pay Secret Key in Store Payment Settings.";
+        throw Object.assign(new Error(authErrorMsg), { statusCode: 401 });
       }
       throw Object.assign(new Error(`Looma Pay Initialization Error: ${msg}`), {
         statusCode: response.status >= 400 && response.status < 500 ? response.status : 502,

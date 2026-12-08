@@ -961,7 +961,18 @@ router.post(["/webhooks/flutterwave", "/webhooks/flutterwave/:storeId"], async (
 });
 
 router.post(
-  ["/webhooks/loomapay", "/webhooks/loomapay/:storeId", "/webhook/loomapay", "/webhook/loomapay/:storeId"],
+  [
+    "/webhooks/loomapay",
+    "/webhooks/loomapay/:storeId",
+    "/webhook/loomapay",
+    "/webhook/loomapay/:storeId",
+    "/webhooks/looma-pay",
+    "/webhooks/looma-pay/:storeId",
+    "/webhook/looma-pay",
+    "/webhook/looma-pay/:storeId",
+    "/webhook/looma_pay",
+    "/webhook/looma_pay/:storeId",
+  ],
   async (req, res) => {
     const signature = (
       req.get("x-looma-signature") ||

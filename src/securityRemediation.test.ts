@@ -684,6 +684,20 @@ test('LoomaPayPaymentProvider routes *.workers.dev requests via LOOMA_PAY_SERVIC
   const commerceClientSrc = fs.readFileSync(path.join(ROOT, 'src/services/commerce.ts'), 'utf8');
   assert.equal(loomaPaySrc.includes('DEFAULT_LOOMA_PAY_BASE_URL'), false, 'LoomaPayPaymentProvider must not hardcode a default base URL');
   assert.equal(paymentsRouteSrc.includes('.default("Guest")'), false, 'payments.ts must require explicit customerName instead of defaulting to Guest');
+  assert.ok(paymentsRouteSrc.includes('"/webhook/looma-pay"'), 'payments.ts must accept /webhook/looma-pay webhook path');
+  const tenantCtxSrc = fs.readFileSync(
+    path.join(ROOT, 'commerce/artifacts/api-server/src/middleware/tenantContext.ts'),
+    'utf8'
+  );
+  assert.ok(
+    tenantCtxSrc.includes('checkPath.startsWith("/api/payments/webhook/")'),
+    'tenantContext.ts must bypass tenant lookup for singular /api/payments/webhook/ routes'
+  );
+  assert.equal(
+    Boolean(wranglerConfig.vars?.LOOMA_PAY_SECRET_KEY),
+    false,
+    'wrangler.commerce-api.jsonc must store LOOMA_PAY_SECRET_KEY as a Cloudflare secret, not plaintext var'
+  );
   assert.equal(marketplaceRouteSrc.includes('buyer@looma.app'), false, 'marketplace.ts must not fall back to buyer@looma.app');
   assert.equal(commerceClientSrc.includes('buyer@looma.app'), false, 'commerce.ts must not fall back to buyer@looma.app');
   assert.equal(commerceClientSrc.includes('Looma Buyer'), false, 'commerce.ts must not fall back to Looma Buyer');
@@ -1060,6 +1074,148 @@ test('LoomaPayPaymentProvider routes *.workers.dev requests via LOOMA_PAY_SERVIC
     else process.env.LOOMA_PAY_BASE_URL = origBaseUrl;
   }
 });
+
+test('Looma Pay OAuth2 callback parses connect_account_id, preserves valid scopes, emits OAuth2 401 message, and activates newly connected row', async () => {
+  const paymentServiceSrc = fs.readFileSync(
+    path.join(ROOT, 'commerce/artifacts/api-server/src/services/payments/PaymentService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    paymentServiceSrc.includes('Always deactivate older connections for the same provider and activate the newly OAuth2-connected row'),
+    'PaymentService.handleOAuthCallback must deactivate stale provider rows and activate the newly OAuth2-connected row'
+  );
+
+  const provider = new LoomaPayPaymentProvider();
+  const captured: Array<{ url: string; method: string; body?: Record<string, any> }> = [];
+  const origClientId = process.env.LOOMA_PAY_OAUTH_CLIENT_ID;
+  const origSecret = process.env.LOOMA_PAY_SECRET_KEY;
+  const origBaseUrl = process.env.LOOMA_PAY_BASE_URL;
+
+  const mockOAuthService = {
+    async fetch(input: RequestInfo | URL | Request, init?: RequestInit): Promise<Response> {
+      const req = input instanceof Request ? input : new Request(input, init);
+      let body: Record<string, any> | undefined;
+      if (req.method === 'POST') {
+        const raw = await req.clone().text();
+        if (raw) body = JSON.parse(raw) as Record<string, any>;
+      }
+      captured.push({ url: req.url, method: req.method, body });
+
+      if (req.url.endsWith('/oauth/token')) {
+        return new Response(
+          JSON.stringify({
+            connected: true,
+            connect_account_id: 'lp_acct_0a3e3936ee5a86',
+            account: {
+              looma_merchant_id: 'lp_acct_0a3e3936ee5a86',
+              display_name: 'Prigid',
+              default_currency: 'USD',
+              livemode: false,
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (req.url.endsWith('/api/connect/account')) {
+        return new Response(
+          JSON.stringify({
+            connected: true,
+            looma_merchant_id: 'lp_acct_0a3e3936ee5a86',
+            account: {
+              display_name: 'Prigid',
+              default_currency: 'USD',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (req.url.endsWith('/api/payments/initialize')) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      return new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  };
+
+  try {
+    process.env.LOOMA_PAY_BASE_URL = 'https://looma-pay.prigidcollection.workers.dev';
+    process.env.LOOMA_PAY_OAUTH_CLIENT_ID = 'ca_lp_d376eae19207fba4';
+    process.env.LOOMA_PAY_SECRET_KEY = 'lp_sec_test_platform_secret';
+
+    const callbackResult = await runWithLoomaPayService(mockOAuthService, () =>
+      provider.handleOAuthCallback(
+        'store-oauth-1',
+        'auth_code_123',
+        'state_xyz',
+        'https://looma.prigidcollection.workers.dev/api/payments/oauth/callback'
+      )
+    );
+
+    assert.equal(callbackResult.accountId, 'lp_acct_0a3e3936ee5a86');
+    assert.equal(callbackResult.accessToken, 'lp_acct_0a3e3936ee5a86');
+    assert.equal(callbackResult.accountName, 'Prigid');
+    assert.equal(callbackResult.scope, 'account:read payments:write payments:read refunds:write');
+    assert.equal(captured[0].body?.grant_type, 'authorization_code');
+    assert.equal(captured[0].body?.client_id, 'ca_lp_d376eae19207fba4');
+    assert.equal(captured[0].body?.client_secret, 'lp_sec_test_platform_secret');
+
+    await assert.rejects(
+      () =>
+        runWithLoomaPayService(mockOAuthService, () =>
+          provider.initializePayment(
+            'store-oauth-1',
+            {
+              id: 'conn-oauth-1',
+              storeId: 'store-oauth-1',
+              provider: 'loomapay',
+              status: 'CONNECTED',
+              accountId: 'lp_acct_0a3e3936ee5a86',
+              accountName: 'Prigid',
+              accountEmail: null,
+              accountCurrency: 'USD',
+              livemode: false,
+              accessToken: 'lp_acct_0a3e3936ee5a86',
+              refreshToken: null,
+              publishableKey: null,
+              webhookSecret: null,
+              tokenExpiresAt: null,
+              scope: 'account:read payments:write payments:read refunds:write',
+              metadata: {},
+              isActive: true,
+              connectedAt: new Date(),
+            },
+            {
+              storeId: 'store-oauth-1',
+              reference: 'REF-OAUTH-401',
+              amount: 1000,
+              baseCurrency: 'USD',
+              currency: 'USD',
+              customerName: 'Ama Mensah',
+              customerEmail: 'buyer@example.com',
+              callbackUrl: 'https://looma.prigidcollection.workers.dev/callback',
+            }
+          )
+        ),
+      /OAuth2 merchant connection is invalid or revoked/
+    );
+  } finally {
+    if (origClientId === undefined) delete process.env.LOOMA_PAY_OAUTH_CLIENT_ID;
+    else process.env.LOOMA_PAY_OAUTH_CLIENT_ID = origClientId;
+    if (origSecret === undefined) delete process.env.LOOMA_PAY_SECRET_KEY;
+    else process.env.LOOMA_PAY_SECRET_KEY = origSecret;
+    if (origBaseUrl === undefined) delete process.env.LOOMA_PAY_BASE_URL;
+    else process.env.LOOMA_PAY_BASE_URL = origBaseUrl;
+  }
+});
+
 
 
 

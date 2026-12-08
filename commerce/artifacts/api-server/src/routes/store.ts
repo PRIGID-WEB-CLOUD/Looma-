@@ -883,6 +883,7 @@ router.put("/orders/:id", requireAdmin, async (req: TenantRequest, res) => {
         total: row.total,
         status: row.status,
         paymentStatus: row.paymentStatus,
+        deletedByBuyerAt: row.deletedByBuyerAt || null,
       },
     }, tx as any);
 
@@ -981,6 +982,7 @@ router.put("/orders", requireAdmin, async (req: TenantRequest, res) => {
         total: row.total,
         status: row.status,
         paymentStatus: row.paymentStatus,
+        deletedByBuyerAt: row.deletedByBuyerAt || null,
       },
     }, tx as any);
 
@@ -1967,10 +1969,17 @@ router.delete("/orders/bulk", requireAdmin, async (req: TenantRequest, res: Resp
     return res.status(400).json({ error: "No order IDs provided" });
   }
   try {
-    await db.delete(ordersTable).where(and(inArray(ordersTable.id, ids), eq(ordersTable.storeId, storeId)));
-    return res.json({ success: true, message: `Deleted ${ids.length} orders` });
-  } catch (err) {
-    return res.status(500).json({ error: String(err) });
+    const { deleteOrdersSafely } = await import("../lib/orderCleanup");
+    const deleted = await deleteOrdersSafely({ orderIds: ids, storeId });
+    return res.json({
+      success: true,
+      deletedCount: deleted.length,
+      deletedOrderIds: deleted.map((d) => d.id),
+      message: `Deleted ${deleted.length} orders`,
+    });
+  } catch (err: any) {
+    console.error("[Orders Bulk Delete Error]", err);
+    return res.status(500).json({ error: err?.message || "Failed to delete selected orders." });
   }
 });
 
@@ -2004,13 +2013,21 @@ router.put("/orders/bulk", requireAdmin, async (req: TenantRequest, res: Respons
 });
 
 router.delete("/orders/:id", requireAdmin, async (req: TenantRequest, res: Response) => {
-  const orderId = req.params.id as string;
+  const orderId = String(req.params.id || "").trim();
   const storeId = req.storeId!;
+  if (!orderId) {
+    return res.status(400).json({ error: "Order ID is required" });
+  }
   try {
-    await db.delete(ordersTable).where(and(eq(ordersTable.id, orderId), eq(ordersTable.storeId, storeId)));
-    return res.json({ success: true, message: "Order deleted" });
-  } catch (err) {
-    return res.status(500).json({ error: String(err) });
+    const { deleteOrdersSafely } = await import("../lib/orderCleanup");
+    const deleted = await deleteOrdersSafely({ orderIds: [orderId], storeId });
+    if (deleted.length === 0) {
+      return res.status(404).json({ error: "Order not found." });
+    }
+    return res.json({ success: true, deletedOrderId: orderId, message: "Order deleted" });
+  } catch (err: any) {
+    console.error("[Order Delete Error]", err);
+    return res.status(500).json({ error: err?.message || "Failed to delete order." });
   }
 });
 

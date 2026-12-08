@@ -23,6 +23,7 @@ import type {
 import { Avatar } from './Avatar';
 import { BusinessSwitcherMenu } from './BusinessSwitcherMenu';
 import { MobileBottomNav } from './MobileBottomNav';
+import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
 import { PushToast } from './PushToast';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TopBar } from './TopBar';
@@ -35,6 +36,7 @@ interface NormalPlatformLayoutProps {
   activeTab: TabId;
   publicProfileReturnTab: TabId;
   unreadNotifications: number;
+  unreadMessages?: number;
   friendsCount: number;
   theme: ThemeMode;
   searchQuery: string;
@@ -44,7 +46,6 @@ interface NormalPlatformLayoutProps {
   activeToast: AppNotification | null;
   onDismissToast: () => void;
   onSelectTab: (tab: TabId) => void;
-  onLogoClick: () => void;
   onSearchChange: (query: string) => void;
   onSearchFocus?: () => void;
   onSearchSubmit: (query: string) => void;
@@ -53,6 +54,7 @@ interface NormalPlatformLayoutProps {
   onOpenAppealModal: () => void;
   onCreateBusiness: () => void;
   onLogout: () => void;
+  onRefresh?: () => Promise<void> | void;
   isConversationOpen?: boolean;
   rightRail?: ReactNode;
   children: ReactNode;
@@ -64,6 +66,7 @@ export function NormalPlatformLayout({
   activeTab,
   publicProfileReturnTab,
   unreadNotifications,
+  unreadMessages = 0,
   friendsCount,
   theme,
   searchQuery,
@@ -73,7 +76,6 @@ export function NormalPlatformLayout({
   activeToast,
   onDismissToast,
   onSelectTab,
-  onLogoClick,
   onSearchChange,
   onSearchFocus,
   onSearchSubmit,
@@ -82,6 +84,7 @@ export function NormalPlatformLayout({
   onOpenAppealModal,
   onCreateBusiness,
   onLogout,
+  onRefresh,
   isConversationOpen = false,
   rightRail,
   children,
@@ -90,6 +93,11 @@ export function NormalPlatformLayout({
   const isCommentsFullScreen = activeTab === 'post-comments';
   const isViewportLockedFullScreen =
     isMessagesFullScreen || isCommentsFullScreen;
+  const pullState = usePullToRefresh({
+    mode: 'window',
+    onRefresh,
+    disabled: isViewportLockedFullScreen,
+  });
   const isMessageProfileFullScreen =
     activeTab === 'public-profile' && publicProfileReturnTab === 'messages';
   const isMarketplaceFullScreen =
@@ -110,12 +118,12 @@ export function NormalPlatformLayout({
           : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter'
       }
     >
-      {!(isMessagesFullScreen && isConversationOpen) && (
+      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
         <TopBar
           activeTab={activeTab}
           onSelectTab={onSelectTab}
           unreadNotifications={unreadNotifications}
-          onLogoClick={onLogoClick}
+          unreadMessages={unreadMessages}
           rightSlot={
             <BusinessSwitcherMenu
               profile={profile}
@@ -127,7 +135,13 @@ export function NormalPlatformLayout({
           onSearchChange={onSearchChange}
           onSearchFocus={onSearchFocus}
           onSearchSubmit={onSearchSubmit}
+          hideSearch={isMessagesFullScreen}
+          containerClassName={isMessagesFullScreen ? 'hidden md:block' : ''}
         />
+      )}
+
+      {!isViewportLockedFullScreen && (
+        <PullToRefreshIndicator state={pullState} />
       )}
 
       <PushToast
@@ -373,7 +387,7 @@ export function NormalPlatformLayout({
           className={
             isViewportLockedFullScreen
               ? `w-full flex-1 min-h-0 flex flex-col ${
-                  isMessagesFullScreen && isConversationOpen
+                  isCommentsFullScreen || (isMessagesFullScreen && isConversationOpen)
                     ? 'pb-0'
                     : 'pb-[calc(3.5rem+var(--looma-safe-bottom,0px))] md:pb-0'
                 }`
@@ -390,11 +404,12 @@ export function NormalPlatformLayout({
         {!hideWorkspaceRail && rightRail}
       </main>
 
-      {!(isMessagesFullScreen && isConversationOpen) && (
+      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
         <MobileBottomNav
           activeTab={activeTab}
           onSelectTab={onSelectTab}
           unreadNotifications={unreadNotifications}
+          unreadMessages={unreadMessages}
           activeAvatarUrl={profile.avatarUrl}
           activeDisplayName={profile.displayName}
         />

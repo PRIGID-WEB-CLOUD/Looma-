@@ -439,7 +439,10 @@ export default function AdminOrdersPage() {
         credentials: "include",
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
-      if (!res.ok) throw new Error("Failed to bulk delete orders");
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || "Failed to delete selected orders");
+      }
       showToast("success", `Deleted ${selectedIds.size} orders successfully.`);
       setSelectedIds(new Set());
       queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
@@ -461,7 +464,10 @@ export default function AdminOrdersPage() {
         credentials: "include",
         body: JSON.stringify({ ids: Array.from(selectedIds), status: newStatus }),
       });
-      if (!res.ok) throw new Error("Failed to bulk update orders");
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || "Failed to bulk update orders");
+      }
       showToast("success", `Updated ${selectedIds.size} orders to ${newStatus}.`);
       setSelectedIds(new Set());
       queryClient.invalidateQueries({ queryKey: ["admin-orders"] });

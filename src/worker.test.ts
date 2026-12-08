@@ -2502,3 +2502,162 @@ test('Worker mobile auth handoff endpoints require verified Firebase JWT, seal A
   }
 });
 
+test('Worker /api/auth/session validates Bearer JWT and allows https://localhost and capacitor://localhost CORS origins', async () => {
+  clearJwkCacheForTests();
+  const authFixture = await setupAuthFixture('session_user_1', true);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : input.toString();
+    if (url.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [authFixture.publicJwk] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
+    if (url.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'session_user_1', email: 'session_user_1@looma.app', emailVerified: true }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const app = createWorkerApp();
+    const env = { FIREBASE_PROJECT_ID: authFixture.projectId } as unknown as WorkerEnv;
+
+    const missingAuth = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/auth/session', {
+        headers: { Origin: 'https://localhost' },
+      }),
+      env
+    );
+    assert.equal(missingAuth.status, 401);
+    assert.equal(missingAuth.headers.get('access-control-allow-origin'), 'https://localhost');
+
+    const validCapacitorRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/auth/session', {
+        headers: {
+          Origin: 'capacitor://localhost',
+          Authorization: `Bearer ${authFixture.token}`,
+        },
+      }),
+      env
+    );
+    assert.equal(validCapacitorRes.status, 200);
+    assert.equal(
+      validCapacitorRes.headers.get('access-control-allow-origin'),
+      'capacitor://localhost'
+    );
+    assert.equal(validCapacitorRes.headers.get('cache-control'), 'no-store');
+    const body = (await validCapacitorRes.json()) as {
+      ok: boolean;
+      authenticated: boolean;
+      uid: string;
+    };
+    assert.equal(body.ok, true);
+    assert.equal(body.authenticated, true);
+    assert.equal(body.uid, 'session_user_1');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearJwkCacheForTests();
+  }
+});
+
+test('Worker restricts store provisioning to developer admins and blocks /api/commerce/sso/authorize from auto-provisioning unlinked profiles', async () => {
+  clearJwkCacheForTests();
+  const nonDevAuth = await setupAuthFixture('non_dev_owner_1', true, 'merchant@example.com');
+  let upstreamProvisionCalled = false;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : input.toString();
+    if (url.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [nonDevAuth.publicJwk] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
+    if (url.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'non_dev_owner_1', email: 'merchant@example.com', emailVerified: true }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('/documents/businessProfiles/bp_unlinked_1')) {
+      return new Response(
+        JSON.stringify({
+          fields: {
+            status: { stringValue: 'ACTIVE' },
+            ownerUid: { stringValue: 'non_dev_owner_1' },
+            slug: { stringValue: 'merchant-atelier' },
+            displayName: { stringValue: 'Merchant Atelier' },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('/documents/businessMemberships/')) {
+      return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
+    }
+    if (url.includes('/documents/admins/')) {
+      return new Response(JSON.stringify({ error: { code: 403 } }), { status: 403 });
+    }
+    if (url.includes('/api/internal/stores/provision')) {
+      upstreamProvisionCalled = true;
+      return new Response(JSON.stringify({ storeId: 'should_not_happen' }), { status: 201 });
+    }
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const app = createWorkerApp();
+    const env = {
+      FIREBASE_PROJECT_ID: nonDevAuth.projectId,
+      FIREBASE_DATABASE_ID: 'ai-studio-82404cfa-89f7-49b0-ab36-ea32adf1e5cc',
+      FIREBASE_API_KEY: 'test-firebase-api-key',
+      COMMERCE_API_URL: 'https://commerce.example.com',
+      COMMERCE_INTERNAL_SSO_SECRET: 'test-secret',
+      COMMERCE_ADMIN_DASHBOARD_URL: 'https://commerce.example.com/seller',
+    } as unknown as WorkerEnv;
+
+    const provisionRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/business-profiles/bp_unlinked_1/provision-store', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${nonDevAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(provisionRes.status, 403);
+    const provisionJson = (await provisionRes.json()) as { code?: string };
+    assert.equal(provisionJson.code, 'DEVELOPER_STORE_ONLY');
+
+    const ssoRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/commerce/sso/authorize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${nonDevAuth.token}`,
+        },
+        body: JSON.stringify({ businessProfileId: 'bp_unlinked_1' }),
+      }),
+      env
+    );
+    assert.equal(ssoRes.status, 403);
+    const ssoJson = (await ssoRes.json()) as { code?: string };
+    assert.equal(ssoJson.code, 'STORE_CREATION_RESTRICTED');
+    assert.equal(upstreamProvisionCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearJwkCacheForTests();
+  }
+});
+
+
+

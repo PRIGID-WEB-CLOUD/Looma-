@@ -30,6 +30,7 @@ import {
   parseMobileAuthCallbackUrl,
   type MobileAuthProvider,
 } from '../utils/mobileAuthHandoff';
+import { buildApiUrl } from '../utils/sessionLogic';
 
 const app = initializeApp(firebaseConfig);
 
@@ -268,7 +269,8 @@ async function redeemMobileAuthCallbackUrl(
     throw new Error('Authentication state mismatch. Please try signing in again.');
   }
 
-  const res = await fetch('/api/auth/mobile-handoff/exchange', {
+  const exchangeUrl = buildApiUrl('/api/auth/mobile-handoff/exchange');
+  const res = await fetch(exchangeUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -284,6 +286,9 @@ async function redeemMobileAuthCallbackUrl(
     error?: string;
   };
   if (!res.ok || (!data.idToken && !data.accessToken)) {
+    console.error(
+      `[LoomaSession] POST ${exchangeUrl} failed (status=${res.status}): ${data.error || 'Unable to verify mobile sign-in credentials.'}`
+    );
     throw new Error(data.error || 'Unable to verify mobile sign-in credentials.');
   }
 

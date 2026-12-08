@@ -21,10 +21,7 @@ import type {
   ThemeMode,
   UserProfile,
 } from '../../types/social';
-import {
-  launchCommerceDashboardSso,
-  provisionCommerceStoreForBusiness,
-} from '../../services/businessProfiles';
+import { launchCommerceDashboardSso } from '../../services/businessProfiles';
 import { subscribeUnifiedBusinessChatsForUser } from '../../services/businessChat';
 import { subscribeLocalAutostartBusinessChats } from '../../services/localAutostartBusiness';
 import { BusinessBrandPostsView } from './BusinessBrandPostsView';
@@ -153,16 +150,11 @@ export function BusinessWorkspaceView({
 
   const handleLaunchSellerPortal = async () => {
     if (portalBusy) return;
+    if (!liveBizProfile.commerceStoreId) {
+      return;
+    }
     setPortalBusy(true);
     try {
-      if (!liveBizProfile.commerceStoreId) {
-        const res = await provisionCommerceStoreForBusiness(liveBizProfile.id);
-        setLiveBizProfile((prev) => ({
-          ...prev,
-          commerceStoreId: res.storeId,
-          commerceStoreSlug: res.storeSlug,
-        }));
-      }
       await launchCommerceDashboardSso(liveBizProfile.id);
     } catch (err) {
       console.warn('[BusinessWorkspaceView] Failed to open portal via SSO, redirecting directly to /seller/:', err);
