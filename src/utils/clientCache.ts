@@ -238,6 +238,38 @@ export class ClientCache {
   clear(): void {
     this.memory.clear();
     this.inFlight.clear();
+    this.invalidatePrefix('');
+  }
+
+  estimateByteSize(): number {
+    let bytes = 0;
+    for (const [k, entry] of this.memory.entries()) {
+      bytes += k.length * 2;
+      try {
+        bytes += JSON.stringify(entry).length * 2;
+      } catch {
+        bytes += 64;
+      }
+    }
+    if (
+      this.storage &&
+      typeof window !== 'undefined' &&
+      this.storage === window.sessionStorage
+    ) {
+      try {
+        const prefix = `${this.namespace}:`;
+        for (let i = 0; i < window.sessionStorage.length; i += 1) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.startsWith(prefix)) {
+            const val = window.sessionStorage.getItem(k) || '';
+            bytes += (k.length + val.length) * 2;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return bytes;
   }
 
   size(): number {
@@ -249,3 +281,98 @@ export const loomaClientCache = new ClientCache({
   namespace: 'looma_swr_v1',
   maxEntries: 150,
 });
+
+const SAFE_TEMP_SESSION_PREFIXES = ['looma_swr_v1:', 'looma_cache_v1:', 'looma_link_preview_'];
+const SAFE_TEMP_LOCAL_KEYS = ['looma_feed_ads_cache_v1', 'looma_link_preview_cache_v1'];
+
+export interface ClearCacheResult {
+  clearedBytes: number;
+  clearedBuckets: number;
+}
+
+export async function clearTemporaryAppCache(): Promise<ClearCacheResult> {
+  let clearedBytes = loomaClientCache.estimateByteSize();
+  let clearedBuckets = 0;
+
+  loomaClientCache.clear();
+  if (clearedBytes > 0) {
+    clearedBuckets += 1;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const toRemoveSession: string[] = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i);
+        if (
+          key &&
+          SAFE_TEMP_SESSION_PREFIXES.some((prefix) => key.startsWith(prefix))
+        ) {
+          const val = window.sessionStorage.getItem(key) || '';
+          clearedBytes += (key.length + val.length) * 2;
+          toRemoveSession.push(key);
+        }
+      }
+      for (const key of toRemoveSession) {
+        window.sessionStorage.removeItem(key);
+      }
+      if (toRemoveSession.length > 0) {
+        clearedBuckets += 1;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    try {
+      let removedLocal = 0;
+      for (const key of SAFE_TEMP_LOCAL_KEYS) {
+        const val = window.localStorage.getItem(key);
+        if (val !== null) {
+          clearedBytes += (key.length + val.length) * 2;
+          window.localStorage.removeItem(key);
+          removedLocal += 1;
+        }
+      }
+      if (removedLocal > 0) {
+        clearedBuckets += 1;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+      const cacheNames = await caches.keys();
+      for (const name of cacheNames) {
+        try {
+          const cache = await caches.open(name);
+          const requests = await cache.keys();
+          for (const req of requests) {
+            try {
+              const res = await cache.match(req);
+              if (res) {
+                const contentLen = Number(res.headers.get('content-length') || '0');
+                if (Number.isFinite(contentLen) && contentLen > 0) {
+                  clearedBytes += contentLen;
+                } else {
+                  const blob = await res.clone().blob();
+                  clearedBytes += blob.size;
+                }
+              }
+            } catch {
+              // Ignore opaque/unreadable response sizing errors
+            }
+          }
+          const deleted = await caches.delete(name);
+          if (deleted) {
+            clearedBuckets += 1;
+          }
+        } catch {
+          // Ignore individual cache bucket failures
+        }
+      }
+    }
+  }
+
+  return { clearedBytes, clearedBuckets };
+}
+

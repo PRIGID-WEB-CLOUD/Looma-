@@ -59,6 +59,7 @@ import {
   resolveAuthModeFromUrl,
   resolveRouteAccess,
 } from './utils/workspaceAccess';
+import { getSettingsRoutePath } from './utils/settingsLogic';
 import {
   resolveSafeNotificationTarget,
   sanitizeActiveTabForMode,
@@ -2041,6 +2042,8 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               onMentionClick={handleOpenMention}
               onSelectHashtag={handleHashtagClick}
               storiesEnabled={store.featureFlags.storiesEnabled}
+              dataSaver={Boolean(store.privateSettings.dataSaver)}
+              videoAutoplay={store.privateSettings.videoAutoplay || 'wifi'}
               onReportPost={async (post, category, reason) => {
                 await store.submitContentReport({
                   targetType: 'post',
@@ -2493,6 +2496,8 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               onMentionClick={handleOpenMention}
               onSelectHashtag={handleHashtagClick}
               storiesEnabled={store.featureFlags.storiesEnabled}
+              dataSaver={Boolean(store.privateSettings.dataSaver)}
+              videoAutoplay={store.privateSettings.videoAutoplay || 'wifi'}
               onReportPost={async (post, category, reason) => {
                 await store.submitContentReport({
                   targetType: 'post',
@@ -3131,6 +3136,11 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 <ProfileView
                   profile={store.profile}
                   posts={store.posts}
+                  initialTab={
+                    new URLSearchParams(routeLocation.search || '').get('tab') === 'saved'
+                      ? 'saved'
+                      : undefined
+                  }
                   canManageBusinessIds={canManageBusinessIds}
                   categories={store.categories}
                   followersCount={store.connections.followers.length}
@@ -3228,18 +3238,55 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           {activeTab === 'settings' && (
             <Suspense fallback={<RouteSkeleton variant="generic" />}>
               <ProfileSettingsView
+                activeSection={routeAccess.settingsSection || 'menu'}
+                onNavigateSection={(section) =>
+                  navigateToPath(getSettingsRoutePath(section))
+                }
                 profile={store.profile}
                 privateSettings={store.privateSettings}
                 accountEmail={store.firebaseUser?.email || null}
                 hasPasswordProvider={store.hasPasswordProvider}
+                linkedSignInMethods={store.linkedSignInMethods}
                 theme={store.theme}
                 themePreference={store.themePreference}
                 pushPermission={store.pushPermission}
                 categories={store.categories}
+                blockedUserIds={store.blockedUserIds}
+                knownUsers={[
+                  store.profile,
+                  ...store.allKnownChatUsers,
+                  ...store.communityUsers,
+                ]}
+                mutedChatIds={store.mutedChatIds}
+                threads={store.threads}
+                manageableBusinesses={businesses}
                 onSetTheme={store.setThemeExplicit}
                 onEnablePush={store.enablePushNotifications}
                 onRefreshPushPermission={store.refreshPushPermission}
                 onCheckHandleAvailability={store.checkHandleAvailability}
+                onChangePassword={store.changePassword}
+                onSendPasswordReset={store.sendPasswordResetLink}
+                onUnblockUser={store.unblockUser}
+                onUnmuteChat={store.toggleMuteChat}
+                onOpenMyOrders={() => {
+                  setActiveTab('marketplace');
+                  navigateToPath('/marketplace?view=orders');
+                }}
+                onOpenSavedItems={() => {
+                  setActiveTab('profile');
+                  navigateToPath('/profile?tab=saved');
+                }}
+                onSwitchToBusiness={(businessProfileId) => {
+                  switchToBusiness(businessProfileId);
+                  setActiveTab('profile');
+                  navigateToPath('/profile');
+                }}
+                onCreateBusiness={() => {
+                  setBusinessModalMode('create');
+                  setEditingBusinessProfile(null);
+                  setBusinessModalOpen(true);
+                }}
+                onSubmitBugReport={store.submitBugReport}
                 onLogout={handleLogout}
                 onOpenLegal={openLegalDocument}
                 onDeleteAccount={async (options) => {

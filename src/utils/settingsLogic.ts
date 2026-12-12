@@ -326,3 +326,148 @@ export function canSubmitAccountDeletion(params: {
   }
   return params.confirmText.trim() === 'DELETE';
 }
+
+export const APP_VERSION = '1.0';
+
+export type SettingsSubRoute =
+  | 'menu'
+  | 'profile'
+  | 'security'
+  | 'blocked-muted'
+  | 'appearance'
+  | 'notifications'
+  | 'media'
+  | 'marketplace-region'
+  | 'privacy'
+  | 'support'
+  | 'report-bug'
+  | 'verification'
+  | 'clear-cache';
+
+const SETTINGS_ROUTE_MAP: Record<Exclude<SettingsSubRoute, 'menu'>, string> = {
+  profile: '/settings/profile',
+  security: '/settings/security',
+  'blocked-muted': '/settings/blocked-muted',
+  appearance: '/settings/appearance',
+  notifications: '/settings/notifications',
+  media: '/settings/media',
+  'marketplace-region': '/settings/marketplace-region',
+  privacy: '/settings/privacy',
+  support: '/settings/support',
+  'report-bug': '/settings/report-bug',
+  verification: '/settings/verification',
+  'clear-cache': '/settings/clear-cache',
+};
+
+const PATH_TO_SETTINGS_ROUTE: Record<string, SettingsSubRoute> = {
+  '/settings': 'menu',
+  '/settings/profile': 'profile',
+  '/settings/edit-profile': 'profile',
+  '/settings/security': 'security',
+  '/settings/blocked-muted': 'blocked-muted',
+  '/settings/blocked': 'blocked-muted',
+  '/settings/appearance': 'appearance',
+  '/settings/notifications': 'notifications',
+  '/settings/media': 'media',
+  '/settings/marketplace-region': 'marketplace-region',
+  '/settings/privacy': 'privacy',
+  '/settings/support': 'support',
+  '/settings/report-bug': 'report-bug',
+  '/settings/verification': 'verification',
+  '/settings/clear-cache': 'clear-cache',
+};
+
+export function parseSettingsRoute(pathname: string): SettingsSubRoute | null {
+  const clean = (pathname || '/').split('?')[0].trim().toLowerCase().replace(/\/+$/, '') || '/';
+  return PATH_TO_SETTINGS_ROUTE[clean] ?? null;
+}
+
+export function getSettingsRoutePath(route: SettingsSubRoute): string {
+  if (route === 'menu') return '/settings';
+  return SETTINGS_ROUTE_MAP[route] || '/settings';
+}
+
+export type LinkedSignInMethod = 'google' | 'apple' | 'email';
+
+export function formatLinkedSignInMethod(method: LinkedSignInMethod): string {
+  if (method === 'google') return 'Google';
+  if (method === 'apple') return 'Apple';
+  return 'Email';
+}
+
+export function normalizeVideoAutoplay(
+  value: unknown
+): 'wifi' | 'always' | 'never' {
+  if (value === 'always' || value === 'never' || value === 'wifi') {
+    return value;
+  }
+  return 'wifi';
+}
+
+export function shouldAutoplayVideo(params: {
+  dataSaver: boolean;
+  videoAutoplay: 'wifi' | 'always' | 'never';
+  connectionType?: string | null;
+  effectiveType?: string | null;
+  systemSaveData?: boolean;
+}): boolean {
+  if (params.dataSaver || params.systemSaveData) return false;
+  if (params.videoAutoplay === 'never') return false;
+  if (params.videoAutoplay === 'always') return true;
+  // 'wifi': allow on wifi/ethernet/unknown desktop; skip on cellular/slow mobile
+  const connType = (params.connectionType || '').toLowerCase();
+  if (connType === 'cellular' || connType === 'bluetooth' || connType === 'none') {
+    return false;
+  }
+  const eff = (params.effectiveType || '').toLowerCase();
+  if (eff === 'slow-2g' || eff === '2g' || eff === '3g') {
+    return false;
+  }
+  return true;
+}
+
+export function validatePasswordChangeInput(params: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}): { valid: boolean; error?: string } {
+  if (!params.currentPassword.trim()) {
+    return { valid: false, error: 'Enter your current password.' };
+  }
+  if (params.newPassword.length < 8) {
+    return {
+      valid: false,
+      error: 'New password must be at least 8 characters.',
+    };
+  }
+  if (params.newPassword === params.currentPassword) {
+    return {
+      valid: false,
+      error: 'Choose a new password different from your current password.',
+    };
+  }
+  if (params.newPassword !== params.confirmPassword) {
+    return { valid: false, error: 'New passwords do not match.' };
+  }
+  return { valid: true };
+}
+
+export function formatClearedCacheSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${Math.max(1, Math.round(bytes))} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+}
+
+export function canShowVerificationStatusRow(params: {
+  isVerified?: boolean;
+  requestStatus?: string | null;
+}): boolean {
+  if (params.isVerified) return false;
+  // Show when user can apply, has an active request, or can appeal/resubmit
+  if (!params.requestStatus) return true;
+  return params.requestStatus !== 'approved';
+}
+

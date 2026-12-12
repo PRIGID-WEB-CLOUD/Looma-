@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type {
   ChatThread,
   ConnectionsTab,
@@ -18,6 +18,7 @@ import {
 
 interface ProfileViewProps {
   profile: UserProfile;
+  initialTab?: ProfileSubTab;
   profileSwitcherSlot?: ReactNode;
   posts: Post[];
   canManageBusinessIds?: string[];
@@ -56,6 +57,7 @@ interface ProfileViewProps {
 
 export function ProfileView({
   profile,
+  initialTab,
   profileSwitcherSlot,
   posts,
   canManageBusinessIds = [],
@@ -84,8 +86,14 @@ export function ProfileView({
   onSelectHashtag,
   onMentionClick,
 }: ProfileViewProps) {
-  const [subTab, setSubTab] = useState<ProfileSubTab>('posts');
+  const [subTab, setSubTab] = useState<ProfileSubTab>(initialTab || 'posts');
   const [activeMediaPostId, setActiveMediaPostId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setSubTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Strictly Personal Profile posts only (Business posts live inside Business Platform / Public Business Profile)
   const myPosts = useMemo(

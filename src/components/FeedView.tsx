@@ -3,13 +3,12 @@ import { ImagePlus } from 'lucide-react';
 import type { BusinessProfile, PlatformMode } from '../types/business';
 import type {
   ChatThread,
-  FeedFilter,
-  FeedSortOrder,
   Post,
   PostCategory,
   PostComment,
   StoryGroup,
   UserProfile,
+  VideoAutoplayPreference,
 } from '../types/social';
 import {
   filterAndSortFeed,
@@ -20,6 +19,7 @@ import {
 } from '../utils/socialLogic';
 import { planVideoPreloadTargets } from '../utils/performanceLogic';
 import { syncVideoPreloadHints } from '../utils/routePrefetch';
+import { shouldAutoplayVideo } from '../utils/settingsLogic';
 import {
   computeRequiredFeedAdSlots,
   DEFAULT_FEED_AD_CADENCE,
@@ -72,6 +72,8 @@ interface FeedViewProps {
   onShareToChat?: (thread: ChatThread, post: Post) => Promise<void>;
   onReportPost?: (post: Post, category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other', reason: string) => Promise<void>;
   storiesEnabled?: boolean;
+  dataSaver?: boolean;
+  videoAutoplay?: VideoAutoplayPreference;
   onAuthorClick: (post: Post) => void;
   onMentionClick?: (handle: string) => void;
   onSelectHashtag?: (tag: string) => void;
@@ -108,6 +110,8 @@ export function FeedView({
   onShareToChat,
   onReportPost,
   storiesEnabled = true,
+  dataSaver = false,
+  videoAutoplay = 'wifi',
   onAuthorClick,
   onMentionClick,
   onSelectHashtag,
@@ -119,8 +123,6 @@ export function FeedView({
     if (onSearchQueryChange) onSearchQueryChange(q);
     else setInternalQuery(q);
   };
-  const [feedFilter, setFeedFilter] = useState<FeedFilter>('All');
-  const [sortOrder, setSortOrder] = useState<FeedSortOrder>('latest');
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const [loadingMore, setLoadingMore] = useState(false);
   const [activeFeedIndex, setActiveFeedIndex] = useState(0);
@@ -140,8 +142,8 @@ export function FeedView({
         posts,
         pageSize: PAGE_SIZE,
         visibleCount,
-        filter: feedFilter,
-        sortOrder,
+        filter: 'All',
+        sortOrder: 'latest',
         searchQuery: deferredSearchQuery,
         followedUserIds,
         currentUserId: profile.uid,
@@ -149,8 +151,6 @@ export function FeedView({
     [
       posts,
       visibleCount,
-      feedFilter,
-      sortOrder,
       deferredSearchQuery,
       followedUserIds,
       profile.uid,
@@ -160,16 +160,19 @@ export function FeedView({
   const mediaEntries = useMemo(() => filterMediaPosts(posts), [posts]);
 
   const videoPreloadPlan = useMemo(() => {
+    if (dataSaver) {
+      return { tierByPostId: {} as Record<string, 'none' | 'metadata' | 'auto'>, preloadUrls: [] as string[] };
+    }
     const conn =
       typeof navigator !== 'undefined'
-        ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+        ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string; type?: string } })
             .connection || null
         : null;
     return planVideoPreloadTargets(items, activeFeedIndex, {
       lookahead: 2,
       connection: conn,
     });
-  }, [items, activeFeedIndex]);
+  }, [items, activeFeedIndex, dataSaver]);
 
   const requiredFeedAdSlots = computeRequiredFeedAdSlots(
     items.length,
@@ -247,7 +250,7 @@ export function FeedView({
       window.clearTimeout(loadMoreTimerRef.current);
       loadMoreTimerRef.current = null;
     }
-  }, [deferredSearchQuery, feedFilter, sortOrder]);
+  }, [deferredSearchQuery]);
 
   useEffect(() => {
     return () => {
@@ -353,11 +356,24 @@ export function FeedView({
     );
     if (videos.length === 0) return;
 
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { connection?: { type?: string; effectiveType?: string; saveData?: boolean } })
+            .connection
+        : undefined;
+    const allowAutoplay = shouldAutoplayVideo({
+      dataSaver,
+      videoAutoplay,
+      connectionType: conn?.type || null,
+      effectiveType: conn?.effectiveType || null,
+      systemSaveData: Boolean(conn?.saveData),
+    });
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           const video = entry.target as HTMLVideoElement;
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          if (allowAutoplay && entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             video.muted = true;
             void video.play().catch(() => {});
           } else if (!video.paused) {
@@ -372,20 +388,14 @@ export function FeedView({
       observer.observe(v);
     }
     return () => observer.disconnect();
-  }, [items]);
+  }, [items, dataSaver, videoAutoplay]);
 
   const categoryList = useMemo(
     () => mergeCategoryNames(categories, []),
     [categories]
   );
 
-  const filterOptions: { id: FeedFilter; label: string }[] = [
-    { id: 'All', label: 'All' },
-    { id: 'Following', label: 'Following' },
-  ];
-
-  const hasActiveFilterOrSearch =
-    feedFilter !== 'All' || Boolean(searchQuery.trim());
+  const hasActiveSearch = Boolean(searchQuery.trim());
 
   const activeHashtag = searchQuery.trim().startsWith('#')
     ? normalizeHashtag(searchQuery)
@@ -393,7 +403,6 @@ export function FeedView({
 
   const applyHashtagFilter = (tag: string) => {
     const clean = normalizeHashtag(tag);
-    setFeedFilter('All');
     setSearchQuery(clean ? `#${clean}` : '');
     onSelectHashtag?.(clean || tag);
     if (typeof window !== 'undefined') {
@@ -456,116 +465,39 @@ export function FeedView({
         </button>
       </div>
 
-      {/* Feed Filter Controls — flat underline tabs + compact sort segmented control */}
-      <div className="bg-white dark:bg-slate-950 md:bg-transparent md:dark:bg-transparent">
+      {activeHashtag && (
         <div
-          data-testid="feed-filter-toolbar"
-          className="flex items-center justify-between gap-2 px-4 md:px-0 border-b border-slate-200/80 dark:border-slate-800/80 md:border-b-0"
+          data-testid="active-hashtag-filter"
+          className="border-b border-blue-200/80 dark:border-blue-900/60 md:border md:rounded-xl bg-blue-50/80 dark:bg-blue-950/30 px-4 md:px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
         >
-          <div
-            role="tablist"
-            aria-label="Feed streams"
-            className="flex items-center gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {filterOptions.map((option) => {
-              const selected = feedFilter === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setFeedFilter(option.id)}
-                  className={`relative min-h-[44px] px-0.5 flex items-center text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    selected
-                      ? 'font-semibold text-slate-900 dark:text-white'
-                      : 'font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <span>{option.label}</span>
-                  {selected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-slate-900 dark:bg-white"
-                    />
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-bold text-blue-700 dark:text-blue-300 truncate">
+              #{activeHashtag}
+            </span>
+            <span className="text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
+              {filteredTotal} {filteredTotal === 1 ? 'post' : 'posts'}
+            </span>
           </div>
-
-          <div
-            role="group"
-            aria-label="Sort feed posts"
-            className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 md:border md:border-slate-200 md:dark:border-slate-800 shrink-0 my-1.5 md:my-0"
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            className="text-blue-700 dark:text-blue-300 font-semibold hover:underline cursor-pointer shrink-0"
           >
-            <button
-              type="button"
-              aria-pressed={sortOrder === 'latest'}
-              onClick={() => setSortOrder('latest')}
-              className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                sortOrder === 'latest'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Latest
-            </button>
-            <button
-              type="button"
-              aria-pressed={sortOrder === 'top'}
-              onClick={() => setSortOrder('top')}
-              className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                sortOrder === 'top'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Most Liked
-            </button>
-          </div>
+            Clear filter
+          </button>
         </div>
-
-        {activeHashtag && (
-          <div
-            data-testid="active-hashtag-filter"
-            className="border-b border-blue-200/80 dark:border-blue-900/60 md:border md:rounded-xl md:mt-2.5 bg-blue-50/80 dark:bg-blue-950/30 px-4 md:px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-bold text-blue-700 dark:text-blue-300 truncate">
-                #{activeHashtag}
-              </span>
-              <span className="text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
-                {filteredTotal} {filteredTotal === 1 ? 'post' : 'posts'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="text-blue-700 dark:text-blue-300 font-semibold hover:underline cursor-pointer shrink-0"
-            >
-              Clear filter
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Feed Stream */}
       {items.length === 0 ? (
         <div className="px-6 py-14 md:rounded-2xl md:bg-white md:dark:bg-slate-900 md:border md:border-slate-200 md:dark:border-slate-800 text-center space-y-3">
           <p className="text-sm font-semibold text-slate-900 dark:text-white">
-            {posts.length === 0
-              ? 'No posts yet'
-              : feedFilter === 'Following'
-                ? 'No posts from people you follow yet'
-                : 'No matching posts'}
+            {posts.length === 0 ? 'No posts yet' : 'No matching posts'}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
             {posts.length === 0
               ? 'Be the first to share a note, photo, video, or link with the community.'
-              : feedFilter === 'Following'
-                ? 'Follow creators in Community Members or switch back to All posts.'
-                : 'Try clearing your search or switching back to All posts.'}
+              : 'Try clearing your search to see all posts.'}
           </p>
           {posts.length === 0 ? (
             <button
@@ -575,13 +507,10 @@ export function FeedView({
             >
               Create first post
             </button>
-          ) : hasActiveFilterOrSearch ? (
+          ) : hasActiveSearch ? (
             <button
               type="button"
-              onClick={() => {
-                setFeedFilter('All');
-                setSearchQuery('');
-              }}
+              onClick={() => setSearchQuery('')}
               className="min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold cursor-pointer"
             >
               Show all posts
@@ -609,7 +538,9 @@ export function FeedView({
                   post={entry.post}
                   isPriorityImage={entry.postIndex === 0}
                   videoPreloadTier={
-                    videoPreloadPlan.tierByPostId[entry.post.id] || 'metadata'
+                    dataSaver
+                      ? 'none'
+                      : videoPreloadPlan.tierByPostId[entry.post.id] || 'metadata'
                   }
                   currentUserId={profile.uid}
                   canManageBusinessIds={canManageBusinessIds}

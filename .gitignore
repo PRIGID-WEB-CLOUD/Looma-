@@ -14,3 +14,6 @@ coverage/
 dev-dist/
 .wrangler/
 .runtime/
+*.tsbuildinfo
+.tsbuildinfo
+

@@ -2,6 +2,7 @@ import type { PlatformMode } from '../types/business';
 import type { TabId } from '../types/social';
 import type { AuthMode } from '../components/AuthView';
 import { getLegalRoutePath, parseLegalRoute, type LegalDocId } from './legalLogic';
+import { parseSettingsRoute, type SettingsSubRoute } from './settingsLogic';
 
 export type AppSurface =
   | 'auth'
@@ -18,6 +19,7 @@ export type ProtectedWorkspaceTab = Exclude<TabId, 'public-profile' | 'auth'>;
 export interface RouteAccessResolution {
   surface: AppSurface;
   tab?: ProtectedWorkspaceTab;
+  settingsSection?: SettingsSubRoute;
   authMode?: AuthMode;
   legalDocId?: LegalDocId;
   businessSlug?: string | null;
@@ -51,7 +53,7 @@ const PROTECTED_TAB_BY_PATH: Record<string, { tab: ProtectedWorkspaceTab; label:
   '/messages': { tab: 'messages', label: 'Messages' },
   '/notifications': { tab: 'notifications', label: 'Notifications' },
   '/profile': { tab: 'profile', label: 'Member profile' },
-  '/settings': { tab: 'settings', label: 'Profile settings' },
+  '/settings': { tab: 'settings', label: 'Settings' },
   '/search': { tab: 'search', label: 'Search' },
   '/business-workspace': { tab: 'business-workspace', label: 'Business workspace' },
 };
@@ -101,8 +103,22 @@ export function parseMarketplaceRoute(pathname: string): {
 
 export function parseProtectedWorkspacePath(
   pathname: string
-): { tab: ProtectedWorkspaceTab; label: string; canonicalPath: string } | null {
+): {
+  tab: ProtectedWorkspaceTab;
+  label: string;
+  canonicalPath: string;
+  settingsSection?: SettingsSubRoute;
+} | null {
   const normalized = normalizeAppPathname(pathname);
+  const settingsSub = parseSettingsRoute(normalized);
+  if (settingsSub) {
+    return {
+      tab: 'settings',
+      label: 'Settings',
+      canonicalPath: normalized,
+      settingsSection: settingsSub,
+    };
+  }
   const postCommentId = parsePostCommentsRoute(pathname);
   if (postCommentId) {
     return {
@@ -347,6 +363,9 @@ export function resolveRouteAccess(input: {
     return {
       surface: 'workspace',
       tab: protectedTab.tab,
+      ...(protectedTab.settingsSection
+        ? { settingsSection: protectedTab.settingsSection }
+        : {}),
     };
   }
 

@@ -29,6 +29,7 @@ import {
   completePendingNativeMobileAuth,
   db,
   deleteCurrentAuthUser,
+  getLinkedAuthProviders,
   handleFirestoreError,
   hasPasswordAuthProvider,
   OperationType,
@@ -43,6 +44,7 @@ import {
   signOutAccount,
   testFirestoreConnection,
   updateAuthUserProfile,
+  updateCurrentUserPassword,
   waitForAuthReady,
 } from '../services/firebase';
 import { deleteUploadedMedia } from '../services/storage';
@@ -447,6 +449,8 @@ export function useSocialStore() {
       notifyMessages: true,
       profileVisibility: 'public',
       messagePrivacy: 'everyone',
+      dataSaver: false,
+      videoAutoplay: 'wifi',
     };
   });
 
@@ -1628,6 +1632,11 @@ export function useSocialStore() {
                 s.profileVisibility === 'followers' ? 'followers' : 'public',
               messagePrivacy:
                 s.messagePrivacy === 'following' ? 'following' : 'everyone',
+              dataSaver: Boolean(s.dataSaver ?? false),
+              videoAutoplay:
+                s.videoAutoplay === 'always' || s.videoAutoplay === 'never'
+                  ? s.videoAutoplay
+                  : 'wifi',
               ...(localConsent
                 ? {
                     termsAcceptedVersion: localConsent.version,
@@ -3785,6 +3794,10 @@ export function useSocialStore() {
 
       if (firebaseUser) {
         const path = `users/${firebaseUser.uid}/private/settings`;
+        const normalizedAutoplay =
+          next.videoAutoplay === 'always' || next.videoAutoplay === 'never'
+            ? next.videoAutoplay
+            : 'wifi';
         try {
           await setDoc(doc(db, 'users', firebaseUser.uid, 'private', 'settings'), {
             uid: firebaseUser.uid,
@@ -3796,14 +3809,98 @@ export function useSocialStore() {
             notifyMessages: next.notifyMessages,
             profileVisibility: next.profileVisibility,
             messagePrivacy: next.messagePrivacy,
+            dataSaver: Boolean(next.dataSaver ?? false),
+            videoAutoplay: normalizedAutoplay,
             updatedAt: serverTimestamp(),
           });
+          if (
+            updates.profileVisibility !== undefined ||
+            updates.messagePrivacy !== undefined
+          ) {
+            await updateDoc(doc(db, 'users', firebaseUser.uid), {
+              profileVisibility: next.profileVisibility,
+              messagePrivacy: next.messagePrivacy,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, path);
         }
       }
     },
     [firebaseUser, profile.uid, requireAuthorized]
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      requireAuthorized();
+      try {
+        await updateCurrentUserPassword(currentPassword, newPassword);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (
+          msg.includes('wrong-password') ||
+          msg.includes('invalid-credential') ||
+          msg.includes('invalid-login-credentials')
+        ) {
+          throw new Error('Current password is incorrect.');
+        }
+        if (msg.includes('weak-password')) {
+          throw new Error('Choose a stronger password (at least 8 characters).');
+        }
+        if (msg.includes('requires-recent-login')) {
+          throw new Error(
+            'For security, please sign out and sign back in before changing your password.'
+          );
+        }
+        if (msg.includes('too-many-requests')) {
+          throw new Error('Too many attempts. Please wait a moment and try again.');
+        }
+        throw err instanceof Error
+          ? err
+          : new Error('Unable to update password right now.');
+      }
+    },
+    [requireAuthorized]
+  );
+
+  const submitBugReport = useCallback(
+    async (input: {
+      description: string;
+      screenshotUrl?: string;
+      appVersion: string;
+    }) => {
+      requireAuthorized();
+      const description = input.description.trim().slice(0, 1000);
+      if (description.length < 10) {
+        throw new Error('Please describe the issue in at least 10 characters.');
+      }
+      const screenshotUrl = (input.screenshotUrl || '').trim().slice(0, 2000);
+      if (screenshotUrl && !/^https?:\/\//i.test(screenshotUrl)) {
+        throw new Error('Invalid screenshot URL.');
+      }
+      if (!firebaseUser) {
+        return;
+      }
+      const reportId = `bug_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const path = `bugReports/${reportId}`;
+      try {
+        await setDoc(doc(db, 'bugReports', reportId), {
+          id: reportId,
+          reporterUid: firebaseUser.uid,
+          reporterName: (profile.displayName || 'Looma member').trim().slice(0, 60),
+          description,
+          screenshotUrl,
+          appVersion: (input.appVersion || '1.0').trim().slice(0, 32),
+          status: 'open',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [firebaseUser, profile.displayName, requireAuthorized]
   );
 
   const restartOnboarding = useCallback(async () => {
@@ -5709,6 +5806,28 @@ export function useSocialStore() {
     [firebaseUser, followedUserIds.length, isAuthorized, profile.uid]
   );
 
+  const unblockUser = useCallback(
+    async (targetUid: string) => {
+      if (!isAuthorized || !targetUid) return;
+      setBlockedUserIds((prev) => {
+        const next = prev.filter((id) => id !== targetUid);
+        writeStorage(STORAGE_KEYS.BLOCKED_IDS, next);
+        return next;
+      });
+      if (firebaseUser) {
+        const path = `users/${firebaseUser.uid}/blockedUsers/${targetUid}`;
+        try {
+          await deleteDoc(
+            doc(db, 'users', firebaseUser.uid, 'blockedUsers', targetUid)
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, path);
+        }
+      }
+    },
+    [firebaseUser, isAuthorized]
+  );
+
   const fetchOtherUserConnections = useCallback(
     async (targetUid: string) => {
       let remoteFollowersIds: string[] = [];
@@ -7264,7 +7383,10 @@ export function useSocialStore() {
     refreshWorkspaceData,
     logout,
     deleteAccount,
+    changePassword,
+    submitBugReport,
     hasPasswordProvider: hasPasswordAuthProvider(firebaseUser),
+    linkedSignInMethods: getLinkedAuthProviders(firebaseUser),
     theme,
     themePreference,
     toggleTheme,
@@ -7301,6 +7423,7 @@ export function useSocialStore() {
     toggleFollowUser,
     removeFollowerUser,
     blockUser,
+    unblockUser,
     fetchPublicUserProfile,
     fetchOtherUserConnections,
     createPost,

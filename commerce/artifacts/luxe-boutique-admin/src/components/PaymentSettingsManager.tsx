@@ -102,7 +102,7 @@ export default function PaymentSettingsManager() {
   const [refundMode, setRefundMode] = useState<"full" | "partial">("full");
   const [partialRefundInput, setPartialRefundInput] = useState("");
   const [refundReason, setRefundReason] = useState("");
-  const [bannerNotice, setBannerNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [bannerNotice, setBannerNotice] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
   const [codEnabled, setCodEnabled] = useState(true);
   const [walletEnabled, setWalletEnabled] = useState(true);
   const [codMaxAmount, setCodMaxAmount] = useState("500");

@@ -25,7 +25,7 @@
     "verify:license:all": "node ./scripts/verify-license-tier.mjs --all",
     "start": "node server.ts",
     "build:all": "npm run typecheck:all && npm run build --workspaces --if-present",
-    "typecheck:libs": "tsc --build",
+    "typecheck:libs": "tsc --build --force",
     "typecheck": "npm run typecheck:libs && npm run typecheck --workspace=@workspace/api-server",
     "typecheck:all": "npm run typecheck:libs && npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck:all"

@@ -62,6 +62,14 @@
           "type": "string",
           "maxLength": 200
         },
+        "profileVisibility": {
+          "type": "string",
+          "enum": ["public", "followers"]
+        },
+        "messagePrivacy": {
+          "type": "string",
+          "enum": ["everyone", "following"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -124,6 +132,13 @@
         "messagePrivacy": {
           "type": "string",
           "enum": ["everyone", "following"]
+        },
+        "dataSaver": {
+          "type": "boolean"
+        },
+        "videoAutoplay": {
+          "type": "string",
+          "enum": ["wifi", "always", "never"]
         },
         "updatedAt": {
           "type": "string",
@@ -1045,6 +1060,26 @@
         "status", "resolutionAction", "reviewedBy", "reviewedAtMs", "createdAt", "updatedAt"
       ]
     },
+    "BugReport": {
+      "title": "BugReport",
+      "description": "User-submitted bug report from Settings with optional screenshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "screenshotUrl": { "type": "string", "maxLength": 2000 },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "reporterUid", "reporterName", "description",
+        "screenshotUrl", "appVersion", "status", "createdAt", "updatedAt"
+      ]
+    },
     "ModerationAppeal": {
       "title": "ModerationAppeal",
       "description": "Member appeal requesting review of a restriction, suspension, or content removal.",
@@ -1691,6 +1726,10 @@
     "/businessChats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/BusinessChatMessage" },
       "description": "Messages belonging to a BusinessChatThread."
+    },
+    "/bugReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BugReport" },
+      "description": "User-submitted application bug reports."
     }
   }
 }

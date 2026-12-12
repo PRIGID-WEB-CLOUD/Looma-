@@ -122,6 +122,10 @@ import {
 import { formatCurrencyCents } from '../services/marketplaceCatalogAssets';
 import { COUNTRY_OPTIONS, resolveCountryOption } from '../utils/countries';
 import {
+  MARKETPLACE_PREFS_EVENT,
+  type MarketplaceRegionPrefs,
+} from '../utils/marketplacePrefs';
+import {
   ALL_MARKETPLACE_CATEGORIES,
   MARKETPLACE_INBOX_FILTERS,
   RADIUS_OPTIONS_KM,
@@ -1181,6 +1185,25 @@ export function MarketplaceView({
     savedSearches,
     savedListingIds,
   ]);
+
+  useEffect(() => {
+    const onPrefsUpdated = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ key?: string; prefs?: MarketplaceRegionPrefs }>
+      ).detail;
+      if (!detail || detail.key !== prefsStorageKey || !detail.prefs) return;
+      setSelectedCountry(detail.prefs.country);
+      setCountryInput(detail.prefs.country);
+      setMarketLocation(detail.prefs.location);
+      setLocationInput(detail.prefs.location);
+      setRadiusKm(detail.prefs.radiusKm);
+      setRadiusInput(detail.prefs.radiusKm);
+    };
+    window.addEventListener(MARKETPLACE_PREFS_EVENT, onPrefsUpdated);
+    return () => {
+      window.removeEventListener(MARKETPLACE_PREFS_EVENT, onPrefsUpdated);
+    };
+  }, [prefsStorageKey]);
 
   useEffect(() => {
     try {

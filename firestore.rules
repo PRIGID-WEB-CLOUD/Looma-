@@ -60,7 +60,8 @@ service cloud.firestore {
           'uid', 'displayName', 'handle', 'bio', 'avatarUrl',
           'location', 'interests', 'followersCount', 'followingCount',
           'onboardingCompleted', 'isVerified', 'accountType',
-          'businessCategory', 'businessWebsiteUrl', 'createdAt', 'updatedAt'
+          'businessCategory', 'businessWebsiteUrl',
+          'profileVisibility', 'messagePrivacy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
@@ -77,6 +78,8 @@ service cloud.firestore {
         && (!('accountType' in data) || data.accountType in ['personal', 'business'])
         && (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() <= 60))
         && (!('businessWebsiteUrl' in data) || (data.businessWebsiteUrl is string && data.businessWebsiteUrl.size() <= 200 && (data.businessWebsiteUrl.size() == 0 || data.businessWebsiteUrl.matches('^https?://.+'))))
+        && (!('profileVisibility' in data) || data.profileVisibility in ['public', 'followers'])
+        && (!('messagePrivacy' in data) || data.messagePrivacy in ['everyone', 'following'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -90,7 +93,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'email', 'pushEnabled', 'themePreference',
           'notifyLikes', 'notifyComments', 'notifyMessages',
-          'profileVisibility', 'messagePrivacy', 'updatedAt'
+          'profileVisibility', 'messagePrivacy',
+          'dataSaver', 'videoAutoplay', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
@@ -102,6 +106,47 @@ service cloud.firestore {
         && data.notifyMessages is bool
         && data.profileVisibility in ['public', 'followers']
         && data.messagePrivacy in ['everyone', 'following']
+        && (!('dataSaver' in data) || data.dataSaver is bool)
+        && (!('videoAutoplay' in data) || data.videoAutoplay in ['wifi', 'always', 'never'])
+        && data.updatedAt is timestamp;
+    }
+
+    function canViewProtectedProfile(userId) {
+      return isOwner(userId)
+        || isAdmin()
+        || !exists(/databases/$(database)/documents/users/$(userId))
+        || !('profileVisibility' in get(/databases/$(database)/documents/users/$(userId)).data)
+        || get(/databases/$(database)/documents/users/$(userId)).data.profileVisibility != 'followers'
+        || exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid));
+    }
+
+    function canMessageDirectRecipient(otherUid) {
+      return isOwner(otherUid)
+        || isAdmin()
+        || !exists(/databases/$(database)/documents/users/$(otherUid))
+        || !('messagePrivacy' in get(/databases/$(database)/documents/users/$(otherUid)).data)
+        || get(/databases/$(database)/documents/users/$(otherUid)).data.messagePrivacy != 'following'
+        || exists(/databases/$(database)/documents/users/$(otherUid)/following/$(request.auth.uid));
+    }
+
+    function isValidBugReport(data) {
+      return data.keys().hasAll([
+          'id', 'reporterUid', 'reporterName', 'description',
+          'screenshotUrl', 'appVersion', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'reporterUid', 'reporterName', 'description',
+          'screenshotUrl', 'appVersion', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.screenshotUrl is string && data.screenshotUrl.size() <= 2000
+        && (data.screenshotUrl.size() == 0 || data.screenshotUrl.matches('^https?://.+'))
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && data.status in ['open', 'reviewing', 'resolved', 'dismissed']
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -1066,7 +1111,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'handle', 'bio', 'avatarUrl', 'location',
           'interests', 'followingCount', 'onboardingCompleted', 'isVerified',
-          'accountType', 'businessCategory', 'businessWebsiteUrl', 'updatedAt'
+          'accountType', 'businessCategory', 'businessWebsiteUrl',
+          'profileVisibility', 'messagePrivacy', 'updatedAt'
         ])
       ) || (
         isAdmin()
@@ -1104,7 +1150,8 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'email', 'pushEnabled', 'themePreference',
             'notifyLikes', 'notifyComments', 'notifyMessages',
-            'profileVisibility', 'messagePrivacy', 'updatedAt'
+            'profileVisibility', 'messagePrivacy',
+            'dataSaver', 'videoAutoplay', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
       }
@@ -1167,7 +1214,7 @@ service cloud.firestore {
 
       match /following/{targetUid} {
         allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetUid);
-        allow list: if isVerifiedUser() && resource.data.followerId == userId;
+        allow list: if isVerifiedUser() && resource.data.followerId == userId && canViewProtectedProfile(userId);
         allow create: if isVerifiedUser()
           && isOwner(userId)
           && isValidId(userId)
@@ -1181,7 +1228,7 @@ service cloud.firestore {
 
       match /followers/{followerId} {
         allow get: if isVerifiedUser() && isValidId(userId) && isValidId(followerId);
-        allow list: if isVerifiedUser() && resource.data.targetUid == userId;
+        allow list: if isVerifiedUser() && resource.data.targetUid == userId && canViewProtectedProfile(userId);
         allow create: if isVerifiedUser()
           && isOwner(followerId)
           && isValidId(userId)
@@ -1469,6 +1516,15 @@ service cloud.firestore {
           && request.auth.uid in incoming().adminIds
           && incoming().memberIds.hasAll(incoming().adminIds)
         ))
+        && (
+          incoming().isGroup
+          || incoming().memberIds.size() != 2
+          || canMessageDirectRecipient(
+            incoming().memberIds[0] == request.auth.uid
+              ? incoming().memberIds[1]
+              : incoming().memberIds[0]
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -2585,6 +2641,28 @@ service cloud.firestore {
             )
           );
       }
+    }
+
+    match /bugReports/{reportId} {
+      allow get: if isVerifiedUser() && isValidId(reportId) && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidBugReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidBugReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reportId);
     }
   }
 }

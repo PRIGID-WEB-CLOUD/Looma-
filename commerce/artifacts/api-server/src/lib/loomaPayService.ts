@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface WorkerServiceFetcher {
-  fetch(input: RequestInfo | URL | Request, init?: RequestInit): Promise<Response>;
+  fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
 }
 
 const loomaPayServiceStorage = new AsyncLocalStorage<WorkerServiceFetcher | undefined>();

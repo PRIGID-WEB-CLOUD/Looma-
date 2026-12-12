@@ -32,6 +32,7 @@ export type ConnectionsTab = 'followers' | 'following' | 'friends';
 
 export type ProfileVisibility = 'public' | 'followers';
 export type MessagePrivacy = 'everyone' | 'following';
+export type VideoAutoplayPreference = 'wifi' | 'always' | 'never';
 export type AccountType = 'personal' | 'business';
 
 export interface UserProfile {
@@ -49,6 +50,8 @@ export interface UserProfile {
   accountType?: AccountType;
   businessCategory?: string;
   businessWebsiteUrl?: string;
+  profileVisibility?: ProfileVisibility;
+  messagePrivacy?: MessagePrivacy;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -63,6 +66,8 @@ export interface UserPrivateSettings {
   notifyMessages: boolean;
   profileVisibility: ProfileVisibility;
   messagePrivacy: MessagePrivacy;
+  dataSaver?: boolean;
+  videoAutoplay?: VideoAutoplayPreference;
   termsAcceptedVersion?: string;
   termsAcceptedAtMs?: number;
 }

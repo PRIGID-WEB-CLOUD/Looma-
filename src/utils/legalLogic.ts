@@ -150,7 +150,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocumentContent> = {
         title: 'Media Storage & Real-Time Services',
         paragraphs: [
           'Uploaded images, videos, and audio files are stored in scoped Cloudflare R2 object storage tied to your authenticated user path, with MIME and file-signature validation.',
-          'Real-time calling uses ephemeral TURN relay credentials and Cloudflare Calls SFU sessions generated server-side without exposing server secrets to the browser.',
+          'Real-time calling uses ephemeral TURN relay credentials and Cloudflare Calls SFU sessions generated server-side without exposing server secrets to the client app.',
         ],
       },
       {

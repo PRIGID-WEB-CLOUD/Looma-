@@ -93,7 +93,9 @@ export async function ensureDefaultMotherCategoriesForStore(storeId: string): Pr
     .from(categoriesTable)
     .where(eq(categoriesTable.storeId, storeId));
 
-  const existingBySlug = new Map(existing.map((c) => [c.slug.toLowerCase(), c]));
+  const existingBySlug = new Map<string, (typeof existing)[number]>(
+    existing.map((c) => [c.slug.toLowerCase(), c])
+  );
   const missingRows: ReturnType<typeof buildDefaultMotherCategoryRows> = [];
   const slugsToMarkDefault: string[] = [];
 

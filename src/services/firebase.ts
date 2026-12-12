@@ -18,6 +18,7 @@ import {
   sendPasswordResetEmail,
   reload,
   deleteUser,
+  updatePassword,
   updateProfile,
   signOut,
   type Auth,
@@ -558,6 +559,24 @@ export function hasPasswordAuthProvider(user: User | null | undefined): boolean 
   return user.providerData.some((info) => info?.providerId === 'password');
 }
 
+export function getLinkedAuthProviders(
+  user: User | null | undefined
+): ('google' | 'apple' | 'email')[] {
+  if (!user || !Array.isArray(user.providerData)) return [];
+  const methods: ('google' | 'apple' | 'email')[] = [];
+  for (const info of user.providerData) {
+    if (!info?.providerId) continue;
+    if (info.providerId === 'google.com' && !methods.includes('google')) {
+      methods.push('google');
+    } else if (info.providerId === 'apple.com' && !methods.includes('apple')) {
+      methods.push('apple');
+    } else if (info.providerId === 'password' && !methods.includes('email')) {
+      methods.push('email');
+    }
+  }
+  return methods;
+}
+
 export async function reauthenticateCurrentUserWithPassword(
   password: string
 ): Promise<void> {
@@ -567,6 +586,18 @@ export async function reauthenticateCurrentUserWithPassword(
   }
   const credential = EmailAuthProvider.credential(user.email, password);
   await reauthenticateWithCredential(user, credential);
+}
+
+export async function updateCurrentUserPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email || !hasPasswordAuthProvider(user)) {
+    throw new Error('Password changes are only available for email accounts.');
+  }
+  await reauthenticateCurrentUserWithPassword(currentPassword);
+  await updatePassword(user, newPassword);
 }
 
 export async function checkHandleAvailabilityInFirestore(
