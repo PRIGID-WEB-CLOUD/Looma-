@@ -18,6 +18,7 @@ import { prefetchTab } from '../utils/routePrefetch';
 import { Avatar } from './Avatar';
 import { BusinessSwitcherMenu } from './BusinessSwitcherMenu';
 import { MobileBottomNav } from './MobileBottomNav';
+import { OfflineIndicator } from './OfflineIndicator';
 import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TopBar } from './TopBar';
@@ -42,6 +43,7 @@ interface BusinessPlatformLayoutProps {
   onLogout: () => void;
   onRefresh?: () => Promise<void> | void;
   isConversationOpen?: boolean;
+  isMarketplaceCheckoutOpen?: boolean;
   rightRail?: ReactNode;
   children: ReactNode;
 }
@@ -65,13 +67,20 @@ export function BusinessPlatformLayout({
   onLogout,
   onRefresh,
   isConversationOpen = false,
+  isMarketplaceCheckoutOpen = false,
   rightRail,
   children,
 }: BusinessPlatformLayoutProps) {
   const isMessagesFullScreen = activeTab === 'messages';
   const isCommentsFullScreen = activeTab === 'post-comments';
+  const isProductDetailFullScreen = activeTab === 'product-detail';
   const isViewportLockedFullScreen =
     isMessagesFullScreen || isCommentsFullScreen;
+  const hideMobileBottomNav =
+    isCommentsFullScreen ||
+    (isMessagesFullScreen && isConversationOpen) ||
+    isProductDetailFullScreen ||
+    isMarketplaceCheckoutOpen;
   const pullState = usePullToRefresh({
     mode: 'window',
     onRefresh,
@@ -79,6 +88,7 @@ export function BusinessPlatformLayout({
   });
   const isMarketplaceFullScreen =
     activeTab === 'marketplace' || activeTab === 'product-detail';
+  const isProfileFullScreen = activeTab === 'public-profile';
   const isFullWidthStage = activeTab === 'search';
   const hideWorkspaceRail =
     isViewportLockedFullScreen || isMarketplaceFullScreen || isFullWidthStage;
@@ -90,29 +100,41 @@ export function BusinessPlatformLayout({
       className={
         isViewportLockedFullScreen
           ? 'h-[100dvh] overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors looma-stage-enter'
-          : 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter'
+          : hideMobileBottomNav
+            ? 'min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-0 transition-colors looma-stage-enter'
+            : `${
+                isProfileFullScreen
+                  ? 'bg-white dark:bg-slate-950 md:bg-slate-50 md:dark:bg-slate-950'
+                  : 'bg-slate-50 dark:bg-slate-950'
+              } min-h-screen text-slate-900 dark:text-slate-100 pb-[calc(5rem+var(--looma-safe-bottom,0px))] md:pb-10 transition-colors looma-stage-enter`
       }
     >
-      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
-        <TopBar
-          activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
-          onSelectTab={onSelectTab}
-          unreadNotifications={unreadBusinessNotifications}
-          unreadMessages={unreadBusinessChats}
-          rightSlot={
-            <BusinessSwitcherMenu
-              profile={profile}
-              align="right"
-              onCreateBusiness={onCreateBusiness}
-            />
-          }
-          searchQuery={searchQuery}
-          onSearchChange={onSearchChange}
-          onSearchFocus={onSearchFocus}
-          onSearchSubmit={onSearchSubmit}
-          hideSearch={isMessagesFullScreen}
-          containerClassName={isMessagesFullScreen ? 'hidden md:block' : ''}
-        />
+      {!isCommentsFullScreen &&
+        !isMarketplaceFullScreen &&
+        !isProfileFullScreen &&
+        !(isMessagesFullScreen && isConversationOpen) && (
+        <div className="sticky top-0 z-30 shrink-0">
+          <TopBar
+            activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
+            onSelectTab={onSelectTab}
+            unreadNotifications={unreadBusinessNotifications}
+            unreadMessages={unreadBusinessChats}
+            rightSlot={
+              <BusinessSwitcherMenu
+                profile={profile}
+                align="right"
+                onCreateBusiness={onCreateBusiness}
+              />
+            }
+            searchQuery={searchQuery}
+            onSearchChange={onSearchChange}
+            onSearchFocus={onSearchFocus}
+            onSearchSubmit={onSearchSubmit}
+            hideSearch={isMessagesFullScreen}
+            containerClassName={isMessagesFullScreen ? 'hidden md:block' : ''}
+          />
+          {!isMessagesFullScreen && <OfflineIndicator variant="bar" />}
+        </div>
       )}
 
       {!isViewportLockedFullScreen && (
@@ -143,7 +165,9 @@ export function BusinessPlatformLayout({
             ? 'flex-1 min-h-0 w-full flex flex-col overflow-hidden'
             : isMarketplaceFullScreen || isFullWidthStage
               ? 'w-full flex-1 min-w-0'
-              : 'max-w-7xl mx-auto px-4 md:px-6 pt-5 md:pt-7 flex items-start gap-6'
+              : isProfileFullScreen
+                ? 'max-w-7xl mx-auto px-0 md:px-6 pt-0 flex items-start gap-6'
+                : 'max-w-7xl mx-auto px-4 md:px-6 pt-5 md:pt-7 flex items-start gap-6'
         }
       >
         {!hideWorkspaceRail && (
@@ -193,7 +217,7 @@ export function BusinessPlatformLayout({
                     {businessProfile.followersCount}
                   </span>{' '}
                   <span className="text-slate-500 dark:text-slate-400">
-                    Followers
+                    {businessProfile.followersCount === 1 ? 'Follower' : 'Followers'}
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
@@ -324,7 +348,7 @@ export function BusinessPlatformLayout({
         {!hideWorkspaceRail && rightRail}
       </main>
 
-      {!isCommentsFullScreen && !(isMessagesFullScreen && isConversationOpen) && (
+      {!hideMobileBottomNav && (
         <MobileBottomNav
           activeTab={activeTab === 'business-profile' ? 'profile' : activeTab}
           onSelectTab={onSelectTab}

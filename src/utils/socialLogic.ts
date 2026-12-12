@@ -921,8 +921,10 @@ export function isAuthorizedSession(
   hasFirebaseUser: boolean,
   emailVerified: boolean,
   isLocalAutostart: boolean,
-  hasCachedVerifiedSession: boolean = false
+  hasCachedVerifiedSession: boolean = false,
+  explicitlySignedOut: boolean = false
 ): boolean {
+  if (explicitlySignedOut) return false;
   if (isLocalAutostart || hasCachedVerifiedSession) return true;
   return hasFirebaseUser && emailVerified;
 }

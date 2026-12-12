@@ -599,6 +599,8 @@ test('canUseAutostart and isAuthorizedSession block unauthorized and remote bypa
   assert.equal(isAuthorizedSession(true, false, false), false);
   assert.equal(isAuthorizedSession(true, true, false), true);
   assert.equal(isAuthorizedSession(false, false, true), true);
+  assert.equal(isAuthorizedSession(true, true, false, true, true), false);
+  assert.equal(isAuthorizedSession(false, false, true, false, true), false);
 });
 
 test('parseRichUrl parses internal Cloudflare R2 /api/storage/file/ URLs for image, video, and audio without telemetry labels', () => {

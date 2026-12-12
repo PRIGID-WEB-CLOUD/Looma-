@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Copy,
   CreditCard,
-  Lock,
   Minus,
   Package,
   Plus,
@@ -34,6 +33,7 @@ import type {
 import type { ValidatedCommerceCoupon } from '../services/commerce';
 import { formatCurrencyCents } from '../services/marketplaceCatalogAssets';
 import { COUNTRY_OPTIONS, resolveCountryOption } from '../utils/countries';
+import { validateCheckoutPhone } from '../utils/marketplaceLogic';
 import { evaluateCodEligibility } from '../utils/paymentHardeningLogic';
 import { LoomaMapsProvider, PlacesAddressAutocompleteInput } from './MarketplaceMaps';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -184,6 +184,15 @@ export function MarketplaceCheckoutView({
 }: MarketplaceCheckoutViewProps) {
   const [copiedRecoveryRef, setCopiedRecoveryRef] = useState(false);
   const [paymentDropdownOpen, setPaymentDropdownOpen] = useState(false);
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [storeLogoFailed, setStoreLogoFailed] = useState(false);
+  useEffect(() => {
+    setStoreLogoFailed(false);
+  }, [storeLogoUrl]);
+  const [moreAddressOpen, setMoreAddressOpen] = useState(
+    Boolean(shippingState.trim() || shippingPostalCode.trim() || orderNote.trim())
+  );
   const itemCount = bagItems.reduce((sum, item) => sum + item.quantity, 0);
   const activeProviders = checkoutConfig?.activeProviders || [];
   const canPayOnline = upstreamConfigured && activeProviders.length > 0;
@@ -213,83 +222,94 @@ export function MarketplaceCheckoutView({
     {
       id: 'card',
       title: 'Card & Mobile Money',
-      subtitle: 'Instant encrypted online payment',
-      available: true,
+      subtitle: 'Pay online securely',
+      available: canPayOnline,
       icon: CreditCard,
     },
     {
       id: 'cod',
       title: 'Cash on Delivery',
-      subtitle: `Pay ${formatCurrencyCents(bagTotalCents, bagCurrency)} upon delivery${
-        shippingCents === 0 ? ' · Free shipping applied' : ''
-      }`,
+      subtitle: `Pay ${formatCurrencyCents(bagTotalCents, bagCurrency)} on delivery`,
       available: codEligibility.codAvailable,
       disabledReason: !codEligibility.codAvailable ? codEligibility.reason : null,
       icon: Banknote,
     },
     {
       id: 'wallet',
-      title: 'Direct Invoice & Wallet',
-      subtitle: 'Receive a verified storefront invoice and settle directly with the seller',
+      title: 'Direct Invoice',
+      subtitle: 'Settle directly with the store',
       available: codEligibility.walletAvailable,
       icon: Wallet,
     },
   ];
 
   const availablePaymentOptions = paymentOptions.filter((opt) => opt.available);
+  const availablePaymentKey = availablePaymentOptions.map((opt) => opt.id).join(',');
+  useEffect(() => {
+    if (checkoutConfigLoading || availablePaymentOptions.length === 0) return;
+    if (!availablePaymentOptions.some((opt) => opt.id === paymentMethod)) {
+      onPaymentMethodChange(availablePaymentOptions[0].id);
+    }
+  }, [checkoutConfigLoading, availablePaymentKey, paymentMethod, onPaymentMethodChange]);
+
+  const noPaymentMethodsAvailable =
+    !checkoutConfigLoading && availablePaymentOptions.length === 0;
   const selectedPaymentOption =
     availablePaymentOptions.find((opt) => opt.id === paymentMethod) ||
     availablePaymentOptions[0] ||
-    paymentOptions[0];
-  const SelectedPaymentIcon = selectedPaymentOption.icon;
+    null;
+  const SelectedPaymentIcon = selectedPaymentOption?.icon || CreditCard;
   const codDisabledReason = !codEligibility.codAvailable ? codEligibility.reason : null;
-  const submitBlockedByCod =
-    (paymentMethod === 'cod' && (!codEligibility.codAvailable || !codEligibility.canSubmitCod)) ||
-    (paymentMethod === 'card' && !canPayOnline);
+  const phoneValidationError = validateCheckoutPhone(shippingPhone);
+  const showPhoneValidationError = Boolean((phoneTouched || submitAttempted) && phoneValidationError);
+  const submitDisabled =
+    submittingOrder ||
+    noPaymentMethodsAvailable;
 
   return (
     <LoomaMapsProvider regionCode={shippingCountry}>
       <div
         data-testid="marketplace-checkout-page"
-        className="w-full flex-1 bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+        className="w-full min-h-screen flex-1 bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
       >
-      {/* Top Checkout Header */}
-      <div className="border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={onBack}
-            className="min-h-[40px] px-2 -ml-2 rounded-lg inline-flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>{backLabel}</span>
-          </button>
+      {/* Single Sticky Checkout Header */}
+      <header className="sticky top-0 z-20 looma-safe-top border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={backLabel}
+              className="min-h-[40px] min-w-[40px] -ml-1 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <h1 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+              Checkout
+            </h1>
+          </div>
 
-          <div className="flex items-center gap-2.5 min-w-0">
-            {storeLogoUrl ? (
+          <div className="flex items-center gap-2 min-w-0 max-w-[55%]">
+            {storeLogoUrl && !storeLogoFailed ? (
               <img
                 src={storeLogoUrl}
                 alt={storeName}
                 referrerPolicy="no-referrer"
+                onError={() => setStoreLogoFailed(true)}
                 className="w-6 h-6 rounded-full object-cover bg-slate-100 dark:bg-slate-800 shrink-0"
               />
             ) : (
               <Store className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
             )}
-            <span className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+            <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
               {storeName}
             </span>
             {storeVerified && <VerifiedBadge size={14} />}
           </div>
-
-          <div className="hidden sm:flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Secure checkout</span>
-          </div>
         </div>
-      </div>
+      </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {pendingVerification && !confirmedOrder ? (
           /* ============================================================= */
           /* PAYMENT VERIFICATION RECOVERY VIEW                            */
@@ -533,30 +553,27 @@ export function MarketplaceCheckoutView({
           /* ============================================================= */
           /* 2-COLUMN SPLIT-SCREEN CHECKOUT                                */
           /* ============================================================= */
-          <div className="space-y-6">
-            <div className="space-y-1">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Checkout
-              </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                {itemCount} {itemCount === 1 ? 'item' : 'items'}
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                Fulfilled by {storeName}
-                {accountEmail ? (
-                  <>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    Receipt sent to {accountEmail}
-                  </>
-                ) : null}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          <div className="space-y-6 pb-[calc(6.5rem+var(--looma-safe-bottom,0px))]">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
               {/* LEFT COLUMN: Delivery + Payment Form */}
               <form
                 id="marketplace-checkout-form"
+                noValidate
                 onSubmit={(e) => {
+                  setSubmitAttempted(true);
+                  setPhoneTouched(true);
                   if (submittingOrder || confirmedOrder) {
+                    e.preventDefault();
+                    return;
+                  }
+                  if (phoneValidationError) {
+                    e.preventDefault();
+                    const phoneEl = document.getElementById('checkout-shipping-phone');
+                    phoneEl?.focus();
+                    phoneEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                  }
+                  if (submitDisabled) {
                     e.preventDefault();
                     return;
                   }
@@ -565,11 +582,11 @@ export function MarketplaceCheckoutView({
                 className="lg:col-span-7 space-y-6 order-2 lg:order-1"
               >
                 {/* Section 01: Contact & Delivery */}
-                <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 space-y-5">
-                  <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-7 space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                     <div>
-                      <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                        01. Contact &amp; Delivery
+                      <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
+                        Contact &amp; Delivery
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                         Where {storeName} should deliver your order
@@ -581,7 +598,7 @@ export function MarketplaceCheckoutView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="checkout-shipping-name" className={LABEL_CLASS}>
-                        Recipient full name
+                        Full name
                       </label>
                       <input
                         id="checkout-shipping-name"
@@ -590,31 +607,49 @@ export function MarketplaceCheckoutView({
                         autoComplete="name"
                         value={shippingName}
                         onChange={(e) => onShippingNameChange(e.target.value)}
-                        placeholder="Ama Mensah"
+                        placeholder="Full name"
                         className={INPUT_CLASS}
                       />
                     </div>
                     <div>
                       <label htmlFor="checkout-shipping-phone" className={LABEL_CLASS}>
-                        Phone number
+                        Phone
                       </label>
                       <input
                         id="checkout-shipping-phone"
                         type="tel"
+                        inputMode="tel"
                         required
                         autoComplete="tel"
+                        aria-invalid={showPhoneValidationError}
+                        aria-describedby={showPhoneValidationError ? 'checkout-phone-error' : undefined}
                         value={shippingPhone}
                         onChange={(e) => onShippingPhoneChange(e.target.value)}
-                        placeholder="+233 24 000 0000"
-                        className={INPUT_CLASS}
+                        onBlur={() => setPhoneTouched(true)}
+                        placeholder="Phone number"
+                        className={`${INPUT_CLASS} ${
+                          showPhoneValidationError
+                            ? 'border-rose-500 dark:border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
+                            : ''
+                        }`}
                       />
+                      {showPhoneValidationError && (
+                        <p
+                          id="checkout-phone-error"
+                          data-testid="checkout-phone-error"
+                          role="alert"
+                          className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+                        >
+                          {phoneValidationError}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   {onCustomerEmailChange ? (
                     <div>
                       <label htmlFor="checkout-customer-email" className={LABEL_CLASS}>
-                        Email address (for receipts &amp; payment confirmation)
+                        Email
                       </label>
                       <input
                         id="checkout-customer-email"
@@ -623,7 +658,7 @@ export function MarketplaceCheckoutView({
                         autoComplete="email"
                         value={customerEmail ?? accountEmail ?? ''}
                         onChange={(e) => onCustomerEmailChange(e.target.value)}
-                        placeholder="you@domain.com"
+                        placeholder="Email"
                         className={INPUT_CLASS}
                       />
                     </div>
@@ -631,7 +666,7 @@ export function MarketplaceCheckoutView({
 
                   <div>
                     <label htmlFor="checkout-shipping-address" className={LABEL_CLASS}>
-                      Street address &amp; apartment
+                      Street address
                     </label>
                     <PlacesAddressAutocompleteInput
                       id="checkout-shipping-address"
@@ -662,7 +697,7 @@ export function MarketplaceCheckoutView({
                           onShippingCountryChange(matchedCountry.code);
                         }
                       }}
-                      placeholder="14 Independence Ave, Suite 3B"
+                      placeholder="Street address"
                       className={INPUT_CLASS}
                     />
                   </div>
@@ -670,7 +705,7 @@ export function MarketplaceCheckoutView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="checkout-shipping-city" className={LABEL_CLASS}>
-                        City or town
+                        City
                       </label>
                       <input
                         id="checkout-shipping-city"
@@ -679,13 +714,13 @@ export function MarketplaceCheckoutView({
                         autoComplete="address-level2"
                         value={shippingCity}
                         onChange={(e) => onShippingCityChange(e.target.value)}
-                        placeholder="Accra"
+                        placeholder="City"
                         className={INPUT_CLASS}
                       />
                     </div>
                     <div>
                       <label htmlFor="checkout-shipping-country" className={LABEL_CLASS}>
-                        Country or region
+                        Country
                       </label>
                       <select
                         id="checkout-shipping-country"
@@ -703,49 +738,71 @@ export function MarketplaceCheckoutView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="checkout-shipping-state" className={LABEL_CLASS}>
-                        State or region (optional)
-                      </label>
-                      <input
-                        id="checkout-shipping-state"
-                        type="text"
-                        autoComplete="address-level1"
-                        value={shippingState}
-                        onChange={(e) => onShippingStateChange(e.target.value)}
-                        placeholder="Greater Accra"
-                        className={INPUT_CLASS}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      data-testid="checkout-more-address-toggle"
+                      aria-expanded={moreAddressOpen}
+                      onClick={() => setMoreAddressOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      <span>More address details</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          moreAddressOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
                       />
-                    </div>
-                    <div>
-                      <label htmlFor="checkout-shipping-postal" className={LABEL_CLASS}>
-                        Postal or ZIP code (optional)
-                      </label>
-                      <input
-                        id="checkout-shipping-postal"
-                        type="text"
-                        autoComplete="postal-code"
-                        value={shippingPostalCode}
-                        onChange={(e) => onShippingPostalCodeChange(e.target.value)}
-                        placeholder="GA-183-9021"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
+                    </button>
 
-                  <div>
-                    <label htmlFor="checkout-order-note" className={LABEL_CLASS}>
-                      Delivery instructions (optional)
-                    </label>
-                    <textarea
-                      id="checkout-order-note"
-                      rows={2}
-                      value={orderNote}
-                      onChange={(e) => onOrderNoteChange(e.target.value)}
-                      placeholder="Gate code, preferred drop-off window, or sizing notes"
-                      className="w-full p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:border-blue-600 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-600/15 resize-none"
-                    />
+                    {moreAddressOpen && (
+                      <div className="mt-3 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor="checkout-shipping-state" className={LABEL_CLASS}>
+                              State / region
+                            </label>
+                            <input
+                              id="checkout-shipping-state"
+                              type="text"
+                              autoComplete="address-level1"
+                              value={shippingState}
+                              onChange={(e) => onShippingStateChange(e.target.value)}
+                              placeholder="State or region"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="checkout-shipping-postal" className={LABEL_CLASS}>
+                              Postal code
+                            </label>
+                            <input
+                              id="checkout-shipping-postal"
+                              type="text"
+                              autoComplete="postal-code"
+                              value={shippingPostalCode}
+                              onChange={(e) => onShippingPostalCodeChange(e.target.value)}
+                              placeholder="Postal code"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label htmlFor="checkout-order-note" className={LABEL_CLASS}>
+                            Delivery instructions
+                          </label>
+                          <textarea
+                            id="checkout-order-note"
+                            rows={2}
+                            value={orderNote}
+                            onChange={(e) => onOrderNoteChange(e.target.value)}
+                            placeholder="Delivery instructions"
+                            className="w-full p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:outline-none focus:border-blue-600 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-600/15 resize-none"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -754,10 +811,10 @@ export function MarketplaceCheckoutView({
                   <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
                     <div>
                       <h2 className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
-                        02. Payment Method
+                        Payment Method
                       </h2>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Choose how you would like to settle this order
+                        Choose how you would like to pay
                       </p>
                     </div>
                     <ShieldCheck
@@ -766,36 +823,44 @@ export function MarketplaceCheckoutView({
                     />
                   </div>
 
-                  {/* Small Dropdown Select for Payment Methods */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      data-testid="payment-method-dropdown-trigger"
-                      aria-haspopup="listbox"
-                      aria-expanded={paymentDropdownOpen}
-                      aria-label="Payment method"
-                      onClick={() => setPaymentDropdownOpen((prev) => !prev)}
-                      className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  {noPaymentMethodsAvailable ? (
+                    <div
+                      data-testid="store-not-accepting-orders"
+                      role="status"
+                      className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-3 text-xs font-medium text-amber-800 dark:text-amber-200"
                     >
-                      <span className="inline-flex items-center gap-2 min-w-0">
-                        <SelectedPaymentIcon
-                          className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0"
+                      This store isn&apos;t accepting orders yet
+                    </div>
+                  ) : selectedPaymentOption ? (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        data-testid="payment-method-dropdown-trigger"
+                        aria-haspopup="listbox"
+                        aria-expanded={paymentDropdownOpen}
+                        aria-label="Payment method"
+                        onClick={() => setPaymentDropdownOpen((prev) => !prev)}
+                        className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <SelectedPaymentIcon
+                            className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {selectedPaymentOption.title}
+                          </span>
+                          <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            · {selectedPaymentOption.subtitle}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                            paymentDropdownOpen ? 'rotate-180' : ''
+                          }`}
                           aria-hidden="true"
                         />
-                        <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                          {selectedPaymentOption.title}
-                        </span>
-                        <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          · {selectedPaymentOption.subtitle}
-                        </span>
-                      </span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                          paymentDropdownOpen ? 'rotate-180' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </button>
+                      </button>
 
                     {paymentDropdownOpen && (
                       <div
@@ -856,6 +921,7 @@ export function MarketplaceCheckoutView({
                       </div>
                     )}
                   </div>
+                  ) : null}
 
                   {/* Active Payment Gateways when Card & Mobile Money is selected */}
                   {paymentMethod === 'card' && activeProviders.length > 0 && (
@@ -971,19 +1037,11 @@ export function MarketplaceCheckoutView({
                     </div>
                   )}
 
-                  {codDisabledReason && (
+                  {paymentMethod === 'cod' && codDisabledReason && (
                     <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl px-3.5 py-2.5">
                       {codDisabledReason}
                     </p>
                   )}
-
-                  {paymentMethod === 'card' &&
-                    checkoutConfig &&
-                    checkoutConfig.activeProviders.length === 0 && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl px-3.5 py-2.5">
-                        This storefront has not activated an online payment gateway yet. Select Cash on Delivery or Direct Invoice instead.
-                      </p>
-                    )}
                 </section>
 
                 {checkoutError && (
@@ -1029,34 +1087,10 @@ export function MarketplaceCheckoutView({
                   )
                 )}
 
-                {/* Primary Place Order Action */}
-                <div className="space-y-3">
-                  <button
-                    type="submit"
-                    data-testid="checkout-submit-btn"
-                    disabled={submittingOrder || submitBlockedByCod}
-                    className="w-full min-h-[52px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-xs"
-                  >
-                    <Lock className="w-4 h-4" aria-hidden="true" />
-                    <span className="tabular-nums">
-                      {submittingOrder
-                        ? 'Processing Order...'
-                        : `Complete Order · ${formatCurrencyCents(bagTotalCents, bagCurrency)}`}
-                    </span>
-                  </button>
-                  {submitBlockedByCod && codEligibility.reason && (
-                    <p className="text-xs text-center text-amber-700 dark:text-amber-300 font-medium">
-                      {codEligibility.reason}
-                    </p>
-                  )}
-                  <p className="text-xs text-center text-slate-500 dark:text-slate-400">
-                    Inventory and totals are verified server-side with {storeName} before your order is finalized.
-                  </p>
-                </div>
-              </form>
+                </form>
 
               {/* RIGHT COLUMN: Sticky Order Summary */}
-              <aside className="lg:col-span-5 lg:sticky lg:top-6 space-y-5 order-1 lg:order-2">
+              <aside className="lg:col-span-5 lg:sticky lg:top-20 space-y-5 order-1 lg:order-2">
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
                   <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
                     <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -1252,17 +1286,49 @@ export function MarketplaceCheckoutView({
                   </div>
                 </div>
 
-                {/* Compact Trust Footer inside Summary Column */}
-                <div className="px-1 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {/* Single Short Trust Line */}
+                <div className="px-1 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <ShieldCheck
-                    className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                    className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>
-                    Direct storefront fulfillment with verified stock reservation and encrypted order tracking.
-                  </span>
+                  <span>Verified storefront fulfillment and order tracking.</span>
                 </div>
               </aside>
+            </div>
+
+            {/* Sticky Bottom Checkout Bar */}
+            <div
+              data-testid="checkout-sticky-bar"
+              className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md looma-safe-footer-bar"
+            >
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+                <div className="min-w-0 tabular-nums">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Total
+                  </p>
+                  <p className="font-display text-lg font-bold text-slate-900 dark:text-white leading-tight">
+                    {formatCurrencyCents(bagTotalCents, bagCurrency)}
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  form="marketplace-checkout-form"
+                  data-testid="checkout-submit-btn"
+                  disabled={submitDisabled}
+                  className="min-h-[46px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+                >
+                  {submittingOrder ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <span>Processing...</span>
+                    </>
+                  ) : (
+                    <span>Complete Order</span>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         )}

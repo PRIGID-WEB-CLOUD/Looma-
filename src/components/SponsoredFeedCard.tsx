@@ -203,7 +203,7 @@ export function SponsoredFeedCard({ ad, onHideAd, onReportAd }: SponsoredFeedCar
       ref={cardRef}
       data-testid="sponsored-feed-card"
       data-ad-campaign-id={safeAd.campaignId}
-      className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 transition-colors"
+      className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 px-4 py-4 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-5 transition-colors"
     >
       {/* Header matching native PostCard layout */}
       <div className="flex items-start justify-between gap-3">

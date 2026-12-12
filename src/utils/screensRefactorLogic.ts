@@ -4,7 +4,9 @@ import type {
   ChatMessage,
   ChatReadReceipt,
   ChatThread,
+  ConnectionsTab,
   PostComment,
+  UserProfile,
 } from '../types/social';
 import {
   parseCallMessage,
@@ -411,3 +413,217 @@ export function computePersonalThreadUnreadCount(params: {
   }
   return thread.updatedAtMs > lastReadAtMs ? 1 : 0;
 }
+
+export function getPluralizedNoun(
+  count: number,
+  singular: string,
+  plural: string = `${singular}s`
+): string {
+  return count === 1 ? singular : plural;
+}
+
+export function formatCountWithNoun(
+  count: number,
+  singular: string,
+  plural: string = `${singular}s`
+): string {
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  return `${safeCount} ${getPluralizedNoun(safeCount, singular, plural)}`;
+}
+
+const PLACEHOLDER_LOCATIONS = new Set([
+  'earth',
+  'planet earth',
+  'looma network',
+  'looma community',
+  'global atelier',
+  'world',
+  'global',
+  'everywhere',
+  'the internet',
+  'internet',
+  'nowhere',
+  'location',
+  '-',
+  '--',
+  'n/a',
+  'none',
+  'unknown',
+]);
+
+export function isMeaningfulLocation(location?: string | null): boolean {
+  const clean = (location || '').trim();
+  if (!clean) return false;
+  return !PLACEHOLDER_LOCATIONS.has(clean.toLowerCase());
+}
+
+const PLACEHOLDER_TOPICS = new Set([
+  'none',
+  'n/a',
+  'null',
+  'undefined',
+  '-',
+  '--',
+]);
+
+export function getMeaningfulTopics(topics?: string[] | null): string[] {
+  if (!Array.isArray(topics) || topics.length === 0) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of topics) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (PLACEHOLDER_TOPICS.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
+
+export interface ProfileStatItem {
+  id: 'posts' | 'followers' | 'following' | 'mutual';
+  count: number;
+  label: string;
+  connectionsTab?: ConnectionsTab;
+}
+
+export function getProfileStatItems(params: {
+  postsCount: number;
+  followersCount: number;
+  followingCount: number;
+  mutualCount?: number;
+}): ProfileStatItem[] {
+  const safePosts = Math.max(0, Math.floor(params.postsCount || 0));
+  const safeFollowers = Math.max(0, Math.floor(params.followersCount || 0));
+  const safeFollowing = Math.max(0, Math.floor(params.followingCount || 0));
+  const items: ProfileStatItem[] = [
+    {
+      id: 'posts',
+      count: safePosts,
+      label: getPluralizedNoun(safePosts, 'Post'),
+    },
+    {
+      id: 'followers',
+      count: safeFollowers,
+      label: getPluralizedNoun(safeFollowers, 'Follower'),
+      connectionsTab: 'followers',
+    },
+    {
+      id: 'following',
+      count: safeFollowing,
+      label: 'Following',
+      connectionsTab: 'following',
+    },
+  ];
+  if (typeof params.mutualCount === 'number') {
+    const safeMutual = Math.max(0, Math.floor(params.mutualCount || 0));
+    items.push({
+      id: 'mutual',
+      count: safeMutual,
+      label: 'Mutual',
+      connectionsTab: 'friends',
+    });
+  }
+  return items;
+}
+
+export interface ProfileTabItem {
+  id: 'posts' | 'media' | 'saved';
+  label: 'Posts' | 'Media' | 'Saved';
+}
+
+export function getProfileTabs(isOwner: boolean): ProfileTabItem[] {
+  const tabs: ProfileTabItem[] = [
+    { id: 'posts', label: 'Posts' },
+    { id: 'media', label: 'Media' },
+  ];
+  if (isOwner) {
+    tabs.push({ id: 'saved', label: 'Saved' });
+  }
+  return tabs;
+}
+
+export function shouldShowStickyProfileHeader(
+  headerBottomPx: number,
+  stickyBarHeightPx: number = 52
+): boolean {
+  if (!Number.isFinite(headerBottomPx)) return false;
+  return headerBottomPx <= stickyBarHeightPx;
+}
+
+export interface ConnectionPrimaryAction {
+  kind: 'following' | 'follow_back' | 'follow';
+  label: 'Following' | 'Follow back' | 'Follow';
+  requiresConfirm: boolean;
+}
+
+export function getConnectionPrimaryAction(params: {
+  isFollowing: boolean;
+  isFollower: boolean;
+}): ConnectionPrimaryAction {
+  if (params.isFollowing) {
+    return {
+      kind: 'following',
+      label: 'Following',
+      requiresConfirm: true,
+    };
+  }
+  if (params.isFollower) {
+    return {
+      kind: 'follow_back',
+      label: 'Follow back',
+      requiresConfirm: false,
+    };
+  }
+  return {
+    kind: 'follow',
+    label: 'Follow',
+    requiresConfirm: false,
+  };
+}
+
+export function getConnectionsEmptyState(params: {
+  tab: ConnectionsTab;
+  searchQuery: string;
+  isViewingOther?: boolean;
+  targetDisplayName?: string;
+}): string {
+  const trimmedSearch = params.searchQuery.trim();
+  if (trimmedSearch) {
+    return `No people match "${trimmedSearch}"`;
+  }
+  if (params.tab === 'followers') {
+    return 'No followers yet';
+  }
+  if (params.tab === 'following') {
+    if (params.isViewingOther && params.targetDisplayName) {
+      return `${params.targetDisplayName} isn't following anyone yet`;
+    }
+    return "You're not following anyone yet";
+  }
+  return 'No mutual connections yet';
+}
+
+export function filterConnectionsPeople(
+  users: UserProfile[],
+  searchQuery: string,
+  blockedUserIds: string[] = []
+): UserProfile[] {
+  const blockedSet = new Set(blockedUserIds);
+  const visible = users.filter((u) => !blockedSet.has(u.uid));
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return visible;
+  return visible.filter((u) => {
+    const locationMatch =
+      isMeaningfulLocation(u.location) &&
+      u.location.toLowerCase().includes(q);
+    return (
+      u.displayName.toLowerCase().includes(q) ||
+      u.handle.toLowerCase().includes(q) ||
+      (u.bio || '').toLowerCase().includes(q) ||
+      locationMatch
+    );
+  });
+}
+

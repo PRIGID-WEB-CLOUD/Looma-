@@ -2,10 +2,12 @@ import { Network } from '@capacitor/network';
 import { Preferences } from '@capacitor/preferences';
 import type { User } from 'firebase/auth';
 import type { UserPrivateSettings, UserProfile } from '../types/social';
-import { auth } from './firebase';
+import { auth, waitForAuthReady } from './firebase';
 import {
   buildApiUrl,
   classifySessionError,
+  createSessionLifecycleGuard,
+  isJwtExpiredOrExpiring,
   parseCachedSessionSnapshot,
   retrySessionRequest,
   serializeCachedSessionSnapshot,
@@ -13,23 +15,19 @@ import {
   SESSION_MAX_RETRIES,
   SESSION_REQUEST_TIMEOUT_MS,
   SessionHttpError,
+  verifySessionAttemptWithRefresh,
   type BackgroundSessionState,
   type CachedSessionSnapshot,
   type SessionErrorKind,
   type SessionRetryResult,
+  type SessionVerificationResponsePayload,
 } from '../utils/sessionLogic';
 
 const PREF_SESSION_KEY = 'looma_cached_session_v1';
 const PREF_TOKEN_KEY = 'looma_auth_token_v1';
 const LOCAL_SESSION_ACTIVE_KEY = 'looma_session_active_v1';
 
-export interface SessionVerificationPayload {
-  ok: boolean;
-  authenticated: boolean;
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-}
+export type SessionVerificationPayload = SessionVerificationResponsePayload;
 
 export interface SessionStatusSnapshot {
   status: BackgroundSessionState;
@@ -55,11 +53,29 @@ let currentStatus: SessionStatusSnapshot = {
 };
 
 const statusListeners = new Set<StatusListener>();
+const sessionLifecycle = createSessionLifecycleGuard();
 let activeVerifyPromise: Promise<SessionRetryResult<SessionVerificationPayload>> | null =
   null;
 let activeVerifyController: AbortController | null = null;
 let networkWatchStarted = false;
 let lastTokenForRetry: string | null = null;
+
+export function beginAuthenticatedSession(): number {
+  const epoch = sessionLifecycle.beginSession();
+  if (currentStatus.status === 'unauthorized') {
+    updateStatus({
+      status: 'idle',
+      errorKind: null,
+      statusCode: null,
+      message: null,
+    });
+  }
+  return epoch;
+}
+
+export function isSessionExplicitlySignedOut(): boolean {
+  return sessionLifecycle.isSignedOut();
+}
 
 function emitStatus(): void {
   for (const listener of statusListeners) {
@@ -173,8 +189,17 @@ export async function getCachedAuthToken(): Promise<string | null> {
 }
 
 export async function saveCachedSession(
-  snapshot: CachedSessionSnapshot
-): Promise<void> {
+  snapshot: CachedSessionSnapshot,
+  expectedEpoch?: number
+): Promise<boolean> {
+  if (sessionLifecycle.isSignedOut()) {
+    return false;
+  }
+  const epoch = expectedEpoch ?? sessionLifecycle.captureEpoch();
+  if (!sessionLifecycle.isCurrent(epoch)) {
+    return false;
+  }
+
   lastTokenForRetry = snapshot.token;
   await Promise.all([
     writePreferenceSafe(PREF_TOKEN_KEY, snapshot.token),
@@ -183,6 +208,25 @@ export async function saveCachedSession(
       serializeCachedSessionSnapshot(snapshot)
     ),
   ]);
+
+  // If explicit logout occurred while Preferences/localStorage writes were in flight,
+  // immediately wipe what was just written so the session cannot be resurrected on reload.
+  if (!sessionLifecycle.isCurrent(epoch)) {
+    lastTokenForRetry = null;
+    await Promise.all([
+      removePreferenceSafe(PREF_TOKEN_KEY),
+      removePreferenceSafe(PREF_SESSION_KEY),
+    ]);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LOCAL_SESSION_ACTIVE_KEY, 'false');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return false;
+  }
+
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(LOCAL_SESSION_ACTIVE_KEY, 'true');
@@ -190,6 +234,7 @@ export async function saveCachedSession(
       // Ignore storage quota errors
     }
   }
+  return true;
 }
 
 export async function persistFirebaseUserSession(
@@ -197,9 +242,11 @@ export async function persistFirebaseUserSession(
   profile?: UserProfile,
   privateSettings?: UserPrivateSettings
 ): Promise<CachedSessionSnapshot | null> {
-  if (!user || !user.emailVerified) return null;
+  if (!user || !user.emailVerified || sessionLifecycle.isSignedOut()) return null;
+  const epoch = sessionLifecycle.captureEpoch();
   try {
     const token = await user.getIdToken();
+    if (!sessionLifecycle.isCurrent(epoch)) return null;
     const snapshot: CachedSessionSnapshot = {
       token,
       uid: user.uid,
@@ -209,7 +256,8 @@ export async function persistFirebaseUserSession(
       ...(profile ? { profile } : {}),
       ...(privateSettings ? { privateSettings } : {}),
     };
-    await saveCachedSession(snapshot);
+    const committed = await saveCachedSession(snapshot, epoch);
+    if (!committed || !sessionLifecycle.isCurrent(epoch)) return null;
     return snapshot;
   } catch (err) {
     console.warn('[LoomaSession] Failed persisting Firebase session:', err);
@@ -217,24 +265,61 @@ export async function persistFirebaseUserSession(
   }
 }
 
+export async function syncRefreshedTokenToSessionCache(
+  user: User
+): Promise<string | null> {
+  if (!user || !user.emailVerified || sessionLifecycle.isSignedOut()) return null;
+  const epoch = sessionLifecycle.captureEpoch();
+  try {
+    const token = (await user.getIdToken()).trim();
+    if (!token || !sessionLifecycle.isCurrent(epoch)) return null;
+    const existing = await loadCachedSession();
+    if (!sessionLifecycle.isCurrent(epoch)) return null;
+    const snapshot: CachedSessionSnapshot = existing && existing.uid === user.uid
+      ? {
+          ...existing,
+          token,
+          email: user.email || existing.email,
+          cachedAtMs: Date.now(),
+        }
+      : {
+          token,
+          uid: user.uid,
+          email: user.email || '',
+          emailVerified: true,
+          cachedAtMs: Date.now(),
+        };
+    const committed = await saveCachedSession(snapshot, epoch);
+    return committed && sessionLifecycle.isCurrent(epoch) ? token : null;
+  } catch (err) {
+    console.warn('[LoomaSession] Failed syncing refreshed token:', err);
+    return null;
+  }
+}
+
 export async function clearCachedSession(): Promise<void> {
+  // Synchronously advance session epoch and mark signed out BEFORE any await
+  // so no in-flight persistence or background verification can write back tokens.
+  sessionLifecycle.markSignedOut();
   lastTokenForRetry = null;
   if (activeVerifyController) {
     activeVerifyController.abort();
     activeVerifyController = null;
   }
   activeVerifyPromise = null;
-  await Promise.all([
-    removePreferenceSafe(PREF_TOKEN_KEY),
-    removePreferenceSafe(PREF_SESSION_KEY),
-  ]);
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(LOCAL_SESSION_ACTIVE_KEY, 'false');
+      window.localStorage.removeItem(PREF_TOKEN_KEY);
+      window.localStorage.removeItem(PREF_SESSION_KEY);
     } catch {
       // Ignore storage errors
     }
   }
+  await Promise.all([
+    removePreferenceSafe(PREF_TOKEN_KEY),
+    removePreferenceSafe(PREF_SESSION_KEY),
+  ]);
   updateStatus({
     status: 'idle',
     errorKind: null,
@@ -243,22 +328,63 @@ export async function clearCachedSession(): Promise<void> {
   });
 }
 
-async function resolveCurrentSessionToken(explicitToken?: string): Promise<string | null> {
-  if (explicitToken && explicitToken.trim()) {
-    return explicitToken.trim();
+async function resolveCurrentSessionToken(
+  explicitToken?: string,
+  forceRefresh: boolean = false,
+  expectedEpoch?: number
+): Promise<string | null> {
+  const isStillCurrent = () =>
+    !sessionLifecycle.isSignedOut() &&
+    (expectedEpoch === undefined || sessionLifecycle.isCurrent(expectedEpoch));
+
+  if (!isStillCurrent()) {
+    return null;
   }
+
+  if (!auth.currentUser) {
+    await waitForAuthReady(4_000);
+  }
+
+  if (!isStillCurrent()) {
+    return null;
+  }
+
   try {
     if (auth.currentUser) {
+      let tokenPromise: Promise<string | null>;
+      if (forceRefresh) {
+        tokenPromise = auth.currentUser.getIdToken(true);
+      } else {
+        const candidate = await Promise.race([
+          auth.currentUser.getIdToken(false),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+        ]);
+        if (!isStillCurrent()) return null;
+        if (candidate && candidate.trim() && isJwtExpiredOrExpiring(candidate.trim(), 60)) {
+          tokenPromise = auth.currentUser.getIdToken(true);
+        } else {
+          tokenPromise = Promise.resolve(candidate);
+        }
+      }
+
       const freshToken = await Promise.race([
-        auth.currentUser.getIdToken(),
+        tokenPromise,
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
       ]);
+      if (!isStillCurrent()) return null;
       if (freshToken && freshToken.trim()) {
-        await writePreferenceSafe(PREF_TOKEN_KEY, freshToken.trim());
-        return freshToken.trim();
+        const cleanToken = freshToken.trim();
+        lastTokenForRetry = cleanToken;
+        if (auth.currentUser?.emailVerified) {
+          void syncRefreshedTokenToSessionCache(auth.currentUser);
+        } else if (isStillCurrent()) {
+          await writePreferenceSafe(PREF_TOKEN_KEY, cleanToken);
+        }
+        return cleanToken;
       }
     }
   } catch (err) {
+    if (!isStillCurrent()) return null;
     const kind = classifySessionError({ error: err });
     if (kind === 'unauthorized') {
       throw new SessionHttpError({
@@ -268,8 +394,21 @@ async function resolveCurrentSessionToken(explicitToken?: string): Promise<strin
         code: (err as { code?: string })?.code,
       });
     }
+    if (forceRefresh) {
+      throw new SessionHttpError({
+        message: err instanceof Error ? err.message : 'Unable to refresh session.',
+        kind,
+        code: (err as { code?: string })?.code,
+      });
+    }
   }
 
+  if (!isStillCurrent()) {
+    return null;
+  }
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
   return await getCachedAuthToken();
 }
 
@@ -277,6 +416,15 @@ export async function verifySessionInBackground(options?: {
   token?: string;
   force?: boolean;
 }): Promise<SessionRetryResult<SessionVerificationPayload>> {
+  if (sessionLifecycle.isSignedOut()) {
+    return {
+      ok: false,
+      kind: 'unauthorized',
+      status: 401,
+      message: 'Session signed out.',
+      attempts: 0,
+    };
+  }
   if (!options?.force && activeVerifyPromise) {
     return activeVerifyPromise;
   }
@@ -287,8 +435,12 @@ export async function verifySessionInBackground(options?: {
     activeVerifyPromise = null;
   }
 
+  const epoch = sessionLifecycle.captureEpoch();
   const controller = new AbortController();
   activeVerifyController = controller;
+
+  const isStillCurrent = () =>
+    sessionLifecycle.isCurrent(epoch) && !controller.signal.aborted;
 
   const url = buildApiUrl('/api/auth/session');
 
@@ -296,8 +448,17 @@ export async function verifySessionInBackground(options?: {
     try {
       let token: string | null = null;
       try {
-        token = await resolveCurrentSessionToken(options?.token);
+        token = await resolveCurrentSessionToken(options?.token, false, epoch);
       } catch (tokenErr) {
+        if (!isStillCurrent()) {
+          return {
+            ok: false,
+            kind: 'unauthorized',
+            status: 401,
+            message: 'Session signed out.',
+            attempts: 0,
+          };
+        }
         if (tokenErr instanceof SessionHttpError && tokenErr.kind === 'unauthorized') {
           logSessionRequestFailure({
             url,
@@ -312,7 +473,7 @@ export async function verifySessionInBackground(options?: {
             status: 'unauthorized',
             errorKind: 'unauthorized',
             statusCode: 401,
-            message: tokenErr.message,
+            message: tokenErr.code || tokenErr.message,
             lastAttemptAtMs: Date.now(),
           });
           return {
@@ -323,6 +484,16 @@ export async function verifySessionInBackground(options?: {
             attempts: 1,
           };
         }
+      }
+
+      if (!isStillCurrent()) {
+        return {
+          ok: false,
+          kind: 'unauthorized',
+          status: 401,
+          message: 'Session signed out.',
+          attempts: 0,
+        };
       }
 
       if (!token) {
@@ -346,6 +517,15 @@ export async function verifySessionInBackground(options?: {
       // Fast offline short-circuit if network explicitly reports disconnected
       try {
         const net = await Network.getStatus();
+        if (!isStillCurrent()) {
+          return {
+            ok: false,
+            kind: 'unauthorized',
+            status: 401,
+            message: 'Session signed out.',
+            attempts: 0,
+          };
+        }
         if (net && net.connected === false) {
           logSessionRequestFailure({
             url,
@@ -373,6 +553,15 @@ export async function verifySessionInBackground(options?: {
           };
         }
       } catch {
+        if (!isStillCurrent()) {
+          return {
+            ok: false,
+            kind: 'unauthorized',
+            status: 401,
+            message: 'Session signed out.',
+            attempts: 0,
+          };
+        }
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           updateStatus({
             status: 'offline',
@@ -392,6 +581,16 @@ export async function verifySessionInBackground(options?: {
         }
       }
 
+      if (!isStillCurrent()) {
+        return {
+          ok: false,
+          kind: 'unauthorized',
+          status: 401,
+          message: 'Session signed out.',
+          attempts: 0,
+        };
+      }
+
       updateStatus({
         status: 'verifying',
         isOffline: false,
@@ -402,42 +601,30 @@ export async function verifySessionInBackground(options?: {
 
       const result = await retrySessionRequest<SessionVerificationPayload>(
         async (attemptSignal) => {
-          const activeToken =
-            (await resolveCurrentSessionToken(lastTokenForRetry ?? undefined)) || token;
-          const res = await fetch(url, {
-            method: 'GET',
-            signal: attemptSignal,
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${activeToken}`,
+          return await verifySessionAttemptWithRefresh({
+            resolveToken: async (forceRefresh) => {
+              if (!isStillCurrent()) return null;
+              const resolved = await resolveCurrentSessionToken(
+                forceRefresh ? undefined : (lastTokenForRetry ?? options?.token ?? token),
+                forceRefresh,
+                epoch
+              );
+              if (resolved && isStillCurrent()) {
+                lastTokenForRetry = resolved;
+              }
+              return isStillCurrent() ? resolved : null;
             },
+            fetchSession: async (bearerToken) =>
+              await fetch(url, {
+                method: 'GET',
+                signal: attemptSignal,
+                headers: {
+                  Accept: 'application/json',
+                  Authorization: `Bearer ${bearerToken}`,
+                },
+              }),
+            hasActiveAuthUser: () => Boolean(auth.currentUser) && isStillCurrent(),
           });
-
-          if (!res.ok) {
-            let errText = `HTTP ${res.status}`;
-            try {
-              const payload = (await res.json()) as { error?: string };
-              if (payload?.error) errText = payload.error;
-            } catch {
-              // Ignore non-JSON error body
-            }
-            const kind = classifySessionError({ status: res.status, error: errText });
-            throw new SessionHttpError({
-              message: errText,
-              status: res.status,
-              kind,
-            });
-          }
-
-          const data = (await res.json()) as SessionVerificationPayload;
-          if (!data || data.authenticated !== true) {
-            throw new SessionHttpError({
-              message: 'Session verification returned unauthenticated state.',
-              status: 401,
-              kind: 'unauthorized',
-            });
-          }
-          return data;
         },
         {
           url,
@@ -447,6 +634,7 @@ export async function verifySessionInBackground(options?: {
           backoffMs: SESSION_BACKOFF_MS,
           signal: controller.signal,
           onAttemptError: (info) => {
+            if (!isStillCurrent()) return;
             logSessionRequestFailure(info);
             if (info.kind === 'network') {
               updateStatus({
@@ -462,6 +650,16 @@ export async function verifySessionInBackground(options?: {
           },
         }
       );
+
+      if (!isStillCurrent()) {
+        return {
+          ok: false,
+          kind: 'unauthorized',
+          status: 401,
+          message: 'Session signed out.',
+          attempts: result.attempts,
+        };
+      }
 
       if (result.ok) {
         updateStatus({
@@ -506,6 +704,15 @@ export async function verifySessionInBackground(options?: {
 
       return result;
     } catch (unexpected) {
+      if (!isStillCurrent()) {
+        return {
+          ok: false,
+          kind: 'unauthorized',
+          status: 401,
+          message: 'Session signed out.',
+          attempts: 0,
+        };
+      }
       const msg =
         unexpected instanceof Error ? unexpected.message : 'Session check failed.';
       const kind = classifySessionError({ error: unexpected });
@@ -561,7 +768,10 @@ export function startSessionNetworkMonitor(options?: {
 
   const handleOnline = () => {
     const wasOffline = currentStatus.isOffline || currentStatus.status === 'offline';
-    if (wasOffline) {
+    const hasSessionToVerify =
+      !sessionLifecycle.isSignedOut() &&
+      (lastTokenForRetry !== null || auth.currentUser !== null);
+    if (wasOffline && hasSessionToVerify) {
       updateStatus({
         isOffline: false,
         message: "You're offline. Retrying...",
@@ -569,18 +779,37 @@ export function startSessionNetworkMonitor(options?: {
       options?.onReconnect?.();
       void verifySessionInBackground({ force: true });
     } else {
-      updateStatus({ isOffline: false });
+      updateStatus({
+        isOffline: false,
+        ...(currentStatus.status === 'offline' ? { status: 'idle', message: null } : {}),
+      });
     }
   };
 
   const handleOffline = () => {
+    const hasSession = !sessionLifecycle.isSignedOut() && Boolean(lastTokenForRetry);
     updateStatus({
-      status: lastTokenForRetry ? 'offline' : currentStatus.status,
+      status: hasSession ? 'offline' : currentStatus.status,
       isOffline: true,
-      errorKind: lastTokenForRetry ? 'network' : currentStatus.errorKind,
+      errorKind: hasSession ? 'network' : currentStatus.errorKind,
       message: "You're offline. Retrying...",
     });
   };
+
+  void Network.getStatus()
+    .then((status) => {
+      if (removed) return;
+      if (!status.connected) {
+        handleOffline();
+      } else if (currentStatus.isOffline) {
+        handleOnline();
+      }
+    })
+    .catch(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        handleOffline();
+      }
+    });
 
   void Network.addListener('networkStatusChange', (status) => {
     if (removed) return;
@@ -602,6 +831,9 @@ export function startSessionNetworkMonitor(options?: {
     });
 
   if (typeof window !== 'undefined') {
+    if (window.navigator?.onLine === false) {
+      handleOffline();
+    }
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
   }

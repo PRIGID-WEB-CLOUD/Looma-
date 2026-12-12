@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   buildApiUrl,
   classifySessionError,
+  createSessionLifecycleGuard,
   DEFAULT_API_BASE_URL,
+  isJwtExpiredOrExpiring,
   parseCachedSessionSnapshot,
   resolveApiBaseUrl,
   retrySessionRequest,
@@ -11,7 +13,15 @@ import {
   SESSION_BACKOFF_MS,
   SESSION_REQUEST_TIMEOUT_MS,
   SessionHttpError,
+  shouldForceSignOutOnBackgroundStatus,
+  verifySessionAttemptWithRefresh,
 } from './sessionLogic';
+
+function makeUnsignedJwtWithExp(expSec: number): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: 'u1', exp: expSec })).toString('base64url');
+  return `${header}.${payload}.signature`;
+}
 
 test('resolveApiBaseUrl and buildApiUrl target production Worker URL from Capacitor native origins and keep relative URLs on web', () => {
   assert.equal(
@@ -201,3 +211,123 @@ test('retrySessionRequest enforces 8-10s default timeout, retries 3 times with 1
     assert.equal(timedOut.kind, 'network');
   }
 });
+
+test('isJwtExpiredOrExpiring accurately detects expired and near-expiry JWTs', () => {
+  const nowSec = 1_760_000_000;
+  const expired = makeUnsignedJwtWithExp(nowSec - 120);
+  const nearExpiry = makeUnsignedJwtWithExp(nowSec + 30);
+  const fresh = makeUnsignedJwtWithExp(nowSec + 1800);
+
+  assert.equal(isJwtExpiredOrExpiring(expired, 60, nowSec), true);
+  assert.equal(isJwtExpiredOrExpiring(nearExpiry, 60, nowSec), true);
+  assert.equal(isJwtExpiredOrExpiring(fresh, 60, nowSec), false);
+});
+
+test('verifySessionAttemptWithRefresh silently refreshes expired token on 401 when auth user exists and keeps session alive', async () => {
+  const sentTokens: string[] = [];
+  const verified = await verifySessionAttemptWithRefresh({
+    resolveToken: async (forceRefresh) =>
+      forceRefresh ? 'fresh.jwt.token' : 'stale.jwt.token',
+    hasActiveAuthUser: () => true,
+    fetchSession: async (token) => {
+      sentTokens.push(token);
+      if (token === 'stale.jwt.token') {
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ error: 'Authentication token has expired.' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          authenticated: true,
+          uid: 'user_123',
+          email: 'alex@looma.app',
+          emailVerified: true,
+        }),
+      };
+    },
+  });
+
+  assert.deepEqual(sentTokens, ['stale.jwt.token', 'fresh.jwt.token']);
+  assert.equal(verified.authenticated, true);
+  assert.equal(verified.uid, 'user_123');
+});
+
+test('verifySessionAttemptWithRefresh fails with unauthorized only when refresh is rejected or no active auth user exists, and preserves session on 503', async () => {
+  await assert.rejects(
+    verifySessionAttemptWithRefresh({
+      resolveToken: async () => 'stale.jwt.token',
+      hasActiveAuthUser: () => false,
+      fetchSession: async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({ error: 'Authentication token has expired.' }),
+      }),
+    }),
+    (err: unknown) => err instanceof SessionHttpError && err.kind === 'unauthorized'
+  );
+
+  await assert.rejects(
+    verifySessionAttemptWithRefresh({
+      resolveToken: async (forceRefresh) =>
+        forceRefresh ? 'fresh.jwt.token' : 'stale.jwt.token',
+      hasActiveAuthUser: () => true,
+      fetchSession: async () => ({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: 'Firebase account verification temporarily unavailable.' }),
+      }),
+    }),
+    (err: unknown) => err instanceof SessionHttpError && err.kind === 'server' && err.status === 503
+  );
+});
+
+test('createSessionLifecycleGuard prevents in-flight writes from committing after explicit logout and allows fresh sign-in afterwards', () => {
+  const guard = createSessionLifecycleGuard();
+  assert.equal(guard.isSignedOut(), false);
+
+  const inFlightEpoch = guard.captureEpoch();
+  assert.equal(guard.isCurrent(inFlightEpoch), true);
+
+  // User clicks Log Out while token persistence is in flight
+  const loggedOutEpoch = guard.markSignedOut();
+  assert.equal(guard.isSignedOut(), true);
+  assert.notEqual(loggedOutEpoch, inFlightEpoch);
+  assert.equal(guard.isCurrent(inFlightEpoch), false);
+  assert.equal(guard.isCurrent(loggedOutEpoch), false);
+
+  // User signs back in later -> new epoch is valid, old epoch remains invalid
+  const freshSessionEpoch = guard.beginSession();
+  assert.equal(guard.isSignedOut(), false);
+  assert.equal(guard.isCurrent(inFlightEpoch), false);
+  assert.equal(guard.isCurrent(loggedOutEpoch), false);
+  assert.equal(guard.isCurrent(freshSessionEpoch), true);
+});
+
+test('shouldForceSignOutOnBackgroundStatus keeps users signed in across transient 401/network errors and only forces sign-out on disabled/deleted accounts', () => {
+  assert.equal(
+    shouldForceSignOutOnBackgroundStatus({ message: 'Authentication token has expired.' }),
+    false
+  );
+  assert.equal(
+    shouldForceSignOutOnBackgroundStatus({ errorCode: 'auth/user-token-expired' }),
+    false
+  );
+  assert.equal(
+    shouldForceSignOutOnBackgroundStatus({ message: "You're offline. Retrying..." }),
+    false
+  );
+  assert.equal(
+    shouldForceSignOutOnBackgroundStatus({ errorCode: 'auth/user-disabled' }),
+    true
+  );
+  assert.equal(
+    shouldForceSignOutOnBackgroundStatus({ message: 'Firebase: auth/user-not-found' }),
+    true
+  );
+});
+

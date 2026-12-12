@@ -1,18 +1,13 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  ArrowLeft,
   Building2,
   Check,
   ExternalLink,
   Flag,
   Globe,
-  MapPin,
-  MessageSquare,
+  MoreVertical,
   Phone,
   Store,
-  UserCheck,
-  UserPlus,
-  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -29,11 +24,18 @@ import {
   filterMediaPosts,
   isSafeExternalHttpUrl,
 } from '../utils/socialLogic';
+import {
+  formatCountWithNoun,
+  isMeaningfulLocation,
+} from '../utils/screensRefactorLogic';
 import { Avatar } from './Avatar';
 import { MediaGalleryGrid } from './MediaGalleryGrid';
 import { MediaViewerModal } from './MediaViewerModal';
 import { PostCard } from './PostCard';
-import { RichText } from './RichText';
+import {
+  ProfileHeaderSection,
+  type ProfileSubTab,
+} from './ProfileHeaderSection';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface PublicProfileViewProps {
@@ -57,6 +59,7 @@ interface PublicProfileViewProps {
   shareThreads?: ChatThread[];
   categories?: string[];
   backLabel?: string;
+  onOpenSettings?: () => void;
   onToggleFollow: (uid: string) => void;
   onMessage: (creator: UserProfile) => void;
   onStartCallWithUser?: (creator: UserProfile, isAudioOnly: boolean) => void;
@@ -75,8 +78,16 @@ interface PublicProfileViewProps {
   onShareToChat?: (thread: ChatThread, post: Post) => Promise<void>;
   callsEnabled?: boolean;
   storiesEnabled?: boolean;
-  onReportPost?: (post: Post, category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other', reason: string) => Promise<void>;
-  onReportUser?: (creator: UserProfile, category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other', reason: string) => Promise<void>;
+  onReportPost?: (
+    post: Post,
+    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    reason: string
+  ) => Promise<void>;
+  onReportUser?: (
+    creator: UserProfile,
+    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    reason: string
+  ) => Promise<void>;
   onSelectHashtag?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
   onOpenComments?: (post: Post) => void;
@@ -102,7 +113,8 @@ export function PublicProfileView({
   commentsByPost,
   shareThreads = [],
   categories,
-  backLabel = 'Back to Feed',
+  backLabel = 'Back',
+  onOpenSettings,
   onToggleFollow,
   onMessage,
   onStartCallWithUser,
@@ -124,17 +136,42 @@ export function PublicProfileView({
   onMentionClick,
   onOpenComments,
 }: PublicProfileViewProps) {
-  const [subTab, setSubTab] = useState<'posts' | 'media'>('posts');
+  const [subTab, setSubTab] = useState<ProfileSubTab>('posts');
   const [activeMediaPostId, setActiveMediaPostId] = useState<string | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [reportUserOpen, setReportUserOpen] = useState(false);
-  const [reportCategory, setReportCategory] = useState<'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other'>('harassment');
+  const [reportCategory, setReportCategory] = useState<
+    'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other'
+  >('harassment');
   const [reportReason, setReportReason] = useState('');
   const [reportingUser, setReportingUser] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+
   const isSelf = Boolean(currentUserId) && creator.uid === currentUserId;
-  const creatorPosts = posts.filter((p) => p.authorId === creator.uid);
-  const creatorMediaEntries = useMemo(() => filterMediaPosts(creatorPosts), [creatorPosts]);
+  const effectiveTab: ProfileSubTab =
+    !isSelf && subTab === 'saved' ? 'posts' : subTab;
+
+  const creatorPosts = useMemo(
+    () => posts.filter((p) => p.authorId === creator.uid),
+    [posts, creator.uid]
+  );
+  const creatorMediaEntries = useMemo(
+    () => filterMediaPosts(creatorPosts),
+    [creatorPosts]
+  );
+  const savedPosts = useMemo(
+    () => (isSelf ? posts.filter((p) => bookmarkedPostIds.includes(p.id)) : []),
+    [isSelf, posts, bookmarkedPostIds]
+  );
+  const savedMediaEntries = useMemo(
+    () => filterMediaPosts(savedPosts),
+    [savedPosts]
+  );
+  const activeGalleryEntries =
+    effectiveTab === 'saved' ? savedMediaEntries : creatorMediaEntries;
+  const displayedPosts = effectiveTab === 'saved' ? savedPosts : creatorPosts;
+
   const displayedFollowers =
     typeof followersCount === 'number'
       ? followersCount
@@ -142,381 +179,263 @@ export function PublicProfileView({
   const displayedFollowing =
     typeof followingCount === 'number' ? followingCount : creator.followingCount;
 
-  return (
-    <section
-      aria-label={`${creator.displayName} public profile`}
-      data-testid={fullScreen ? 'public-profile-fullscreen' : undefined}
-      className={fullScreen ? 'w-full max-w-6xl mx-auto space-y-6' : 'space-y-5'}
-    >
-      <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[40px] px-3 -ml-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+  const hasOverflowActions =
+    !isSelf &&
+    Boolean((onStartCallWithUser && callsEnabled) || onReportUser);
+
+  useEffect(() => {
+    setSubTab('posts');
+    setMoreMenuOpen(false);
+  }, [creator.uid]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-public-profile-menu-root="true"]')) return;
+      setMoreMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreMenuOpen]);
+
+  const headerRightExtraSlot = hasOverflowActions ? (
+    <div className="relative" data-public-profile-menu-root="true">
+      <button
+        type="button"
+        onClick={() => setMoreMenuOpen((prev) => !prev)}
+        aria-label={`More options for ${creator.displayName}`}
+        aria-expanded={moreMenuOpen}
+        data-testid="public-profile-more-button"
+        className="w-11 h-11 -mr-2 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+      >
+        <MoreVertical className="w-5 h-5" aria-hidden="true" />
+      </button>
+
+      {moreMenuOpen && (
+        <div
+          role="menu"
+          data-testid="public-profile-more-menu"
+          className="absolute right-0 top-11 z-40 w-44 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1"
         >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>{backLabel}</span>
-        </button>
-
-        <div className="mt-4 flex flex-col sm:flex-row sm:items-start justify-between gap-5">
-          <div className="flex items-start gap-4 min-w-0">
-            <Avatar
-              src={creator.avatarUrl}
-              name={creator.displayName}
-              size="xl"
-            />
-            <div className="min-w-0">
-              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
-                <span className="truncate">{creator.displayName}</span>
-                {creator.isVerified && <VerifiedBadge size={16} />}
-              </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                @{creator.handle}
-                {creator.location && (
-                  <>
-                    {' '}
-                    <span aria-hidden="true">·</span>{' '}
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                      {creator.location}
-                    </span>
-                  </>
-                )}
-              </p>
-              {creator.accountType === 'business' && (
-                <p
-                  data-testid="public-profile-unified-business-meta"
-                  className="text-xs font-medium text-blue-700 dark:text-blue-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"
-                >
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Business Profile</span>
-                  </span>
-                  {creator.businessCategory && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-slate-600 dark:text-slate-300">
-                        {creator.businessCategory}
-                      </span>
-                    </>
-                  )}
-                  {isSafeExternalHttpUrl(creator.businessWebsiteUrl) && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <a
-                        href={creator.businessWebsiteUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
-                      >
-                        <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Website</span>
-                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      </a>
-                    </>
-                  )}
-                </p>
-              )}
-
-              {loading ? (
-                <div className="space-y-2 mt-3 animate-pulse">
-                  <div className="h-4 w-60 rounded bg-slate-200 dark:bg-slate-800" />
-                  <div className="h-3.5 w-36 rounded bg-slate-200 dark:bg-slate-800" />
-                </div>
-              ) : (
-                <>
-                  {creator.bio && (
-                    <div className="text-sm text-slate-700 dark:text-slate-300 mt-2.5 max-w-xl leading-relaxed">
-                      <RichText
-                        text={creator.bio}
-                        onHashtagClick={onSelectHashtag}
-                        onMentionClick={onMentionClick}
-                      />
-                    </div>
-                  )}
-                  {creator.interests.length > 0 && (
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-2.5">
-                      {creator.interests.join(' · ')}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onStartCallWithUser && callsEnabled && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onStartCallWithUser(creator, true);
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+              >
+                <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>Audio call</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onStartCallWithUser(creator, false);
+                }}
+                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+              >
+                <Video className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <span>Video call</span>
+              </button>
+            </>
+          )}
+          {onReportUser && (
             <button
               type="button"
-              onClick={() => onOpenConnections('followers')}
-              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              role="menuitem"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setReportError(null);
+                setReportSuccess(false);
+                setReportUserOpen(true);
+              }}
+              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
             >
-              <Users className="w-4 h-4" aria-hidden="true" />
-              <span>Connections</span>
-            </button>
-
-            {!isSelf && (
-              <>
-                <button
-                  type="button"
-                  aria-pressed={isFollowing}
-                  onClick={() => onToggleFollow(creator.uid)}
-                  className={`min-h-[42px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isFollowing
-                      ? 'border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
-                      : 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white'
-                  }`}
-                >
-                  {isFollowing ? (
-                    <>
-                      <UserCheck className="w-4 h-4" aria-hidden="true" />
-                      <span>Following</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-4 h-4" aria-hidden="true" />
-                      <span>Follow</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onMessage(creator)}
-                  className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <MessageSquare className="w-4 h-4" aria-hidden="true" />
-                  <span>Message</span>
-                </button>
-
-                {onStartCallWithUser && callsEnabled && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onStartCallWithUser(creator, true)}
-                      aria-label={`Audio call with ${creator.displayName}`}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      <span>Audio</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartCallWithUser(creator, false)}
-                      aria-label={`Video call with ${creator.displayName}`}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Video className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                      <span>Video</span>
-                    </button>
-                  </>
-                )}
-
-                {onReportUser && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReportError(null);
-                      setReportSuccess(false);
-                      setReportUserOpen(true);
-                    }}
-                    aria-label={`Report ${creator.displayName}`}
-                    className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Flag className="w-4 h-4" aria-hidden="true" />
-                    <span>Report</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm tabular-nums">
-          <div>
-            <span className="font-bold text-slate-900 dark:text-white">
-              {creatorPosts.length}
-            </span>{' '}
-            <span className="text-slate-500 dark:text-slate-400">
-              {creatorPosts.length === 1 ? 'Post' : 'Posts'}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenConnections('followers')}
-            aria-label={`View ${creator.displayName}'s followers (${displayedFollowers})`}
-            className="text-left hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-          >
-            <span className="font-bold text-slate-900 dark:text-white">
-              {displayedFollowers}
-            </span>{' '}
-            <span className="text-slate-500 dark:text-slate-400">
-              Followers
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenConnections('following')}
-            aria-label={`View who ${creator.displayName} is following (${displayedFollowing})`}
-            className="text-left hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-          >
-            <span className="font-bold text-slate-900 dark:text-white">
-              {displayedFollowing}
-            </span>{' '}
-            <span className="text-slate-500 dark:text-slate-400">
-              Following
-            </span>
-          </button>
-          {typeof friendsCount === 'number' && (
-            <button
-              type="button"
-              onClick={() => onOpenConnections('friends')}
-              aria-label={`View ${creator.displayName}'s mutual friends (${friendsCount})`}
-              className="text-left hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-            >
-              <span className="font-bold text-slate-900 dark:text-white">
-                {friendsCount}
-              </span>{' '}
-              <span className="text-slate-500 dark:text-slate-400">
-                Friends
-              </span>
+              <Flag className="w-4 h-4" aria-hidden="true" />
+              <span>Report user</span>
             </button>
           )}
         </div>
-      </div>
+      )}
+    </div>
+  ) : undefined;
 
-      {/* Business Information (for Unified Business Accounts or Creators with Business Storefronts) */}
-      {(loadingBusinesses ||
-        ownerBusinesses.length > 0 ||
-        creator.accountType === 'business') && (
+  const businessSubMetaSlot =
+    creator.accountType === 'business' ? (
+      <p
+        data-testid="public-profile-unified-business-meta"
+        className="mt-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1"
+      >
+        <span className="inline-flex items-center gap-1 font-semibold">
+          <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Business</span>
+        </span>
+        {creator.businessCategory && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-slate-600 dark:text-slate-300">
+              {creator.businessCategory}
+            </span>
+          </>
+        )}
+        {isSafeExternalHttpUrl(creator.businessWebsiteUrl) && (
+          <>
+            <span aria-hidden="true">·</span>
+            <a
+              href={creator.businessWebsiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Website</span>
+              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+            </a>
+          </>
+        )}
+      </p>
+    ) : undefined;
+
+  return (
+    <section
+      aria-label={`${creator.displayName} public profile`}
+      data-testid={fullScreen ? 'public-profile-fullscreen' : 'public-profile-screen'}
+      className={
+        fullScreen
+          ? 'w-full max-w-2xl mx-auto min-h-full md:min-h-[calc(100vh-2.5rem)] bg-white dark:bg-slate-950 md:border-x md:border-slate-200/80 md:dark:border-slate-800/80'
+          : 'w-full min-h-full md:min-h-[calc(100vh-2.5rem)] bg-white dark:bg-slate-950 md:border-x md:border-slate-200/80 md:dark:border-slate-800/80'
+      }
+    >
+      <ProfileHeaderSection
+        profile={creator}
+        isOwner={isSelf}
+        loadingBio={loading}
+        isFollowing={isFollowing}
+        postsCount={creatorPosts.length}
+        followersCount={displayedFollowers}
+        followingCount={displayedFollowing}
+        mutualCount={friendsCount}
+        activeTab={effectiveTab}
+        onSelectTab={setSubTab}
+        onOpenConnections={onOpenConnections}
+        onEditProfile={isSelf ? onOpenSettings : undefined}
+        onOpenSettings={isSelf ? onOpenSettings : undefined}
+        onBack={onBack}
+        backAriaLabel={backLabel}
+        onToggleFollow={!isSelf ? () => onToggleFollow(creator.uid) : undefined}
+        onMessage={!isSelf ? () => onMessage(creator) : undefined}
+        onSelectHashtag={onSelectHashtag}
+        onMentionClick={onMentionClick}
+        headerRightExtraSlot={headerRightExtraSlot}
+        subMetaSlot={businessSubMetaSlot}
+      />
+
+      {/* Linked Business Storefronts (flat divider section when present) */}
+      {(loadingBusinesses || ownerBusinesses.length > 0) && (
         <div
           data-testid="public-profile-business-info"
-          className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4"
+          className="px-4 py-4 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Business Information
+                Businesses
               </h2>
             </div>
             {!loadingBusinesses && ownerBusinesses.length > 0 && (
               <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 {ownerBusinesses.length}{' '}
-                {ownerBusinesses.length === 1 ? 'Business' : 'Businesses'}
+                {ownerBusinesses.length === 1 ? 'store' : 'stores'}
               </span>
             )}
           </div>
 
-          {creator.accountType === 'business' && (
-            <div
-              data-testid="public-unified-business-card"
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-4 space-y-2.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
-                    {creator.displayName} · Business Account
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    @{creator.handle}
-                    {creator.businessCategory ? ` · ${creator.businessCategory}` : ''}
-                    {creator.location ? ` · ${creator.location}` : ''}
-                  </p>
-                </div>
-                {isSafeExternalHttpUrl(creator.businessWebsiteUrl) && (
-                  <a
-                    href={creator.businessWebsiteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate max-w-[220px]">
-                      {creator.businessWebsiteUrl}
-                    </span>
-                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-              {creator.bio && (
-                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                  {creator.bio}
-                </p>
-              )}
-            </div>
-          )}
-
           {loadingBusinesses && ownerBusinesses.length === 0 ? (
-            <div className="h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
-          ) : ownerBusinesses.length > 0 ? (
-            <div className="space-y-3">
-              {ownerBusinesses.map((biz) => (
-                <div
-                  key={biz.id}
-                  data-testid={`public-business-card-${biz.id}`}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <Avatar src={biz.logoUrl} name={biz.displayName} size="md" shape="business" />
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 dark:text-white inline-flex items-center gap-1.5 max-w-full">
-                          <span className="truncate">{biz.displayName}</span>
-                          {biz.verified && <VerifiedBadge size={14} />}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          /business/{biz.slug} · {biz.category}
-                        </p>
+            <div className="h-16 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {ownerBusinesses.map((biz) => {
+                const bizLocation = isMeaningfulLocation(biz.location)
+                  ? (biz.location || '').trim()
+                  : '';
+                return (
+                  <div
+                    key={biz.id}
+                    data-testid={`public-business-card-${biz.id}`}
+                    className="py-3 first:pt-0 last:pb-0 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar
+                          src={biz.logoUrl}
+                          name={biz.displayName}
+                          size="md"
+                          shape="business"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 dark:text-white inline-flex items-center gap-1.5 max-w-full">
+                            <span className="truncate">{biz.displayName}</span>
+                            {biz.verified && <VerifiedBadge size={14} />}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {biz.category} · {formatCountWithNoun(biz.followersCount, 'follower')}
+                            {bizLocation ? ` · ${bizLocation}` : ''}
+                          </p>
+                        </div>
                       </div>
+
+                      {(onOpenBusinessProfile || onOpenBusinessShop) && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onOpenBusinessShop && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBusinessShop(biz.slug)}
+                              className="min-h-[36px] px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Shop</span>
+                            </button>
+                          )}
+                          {onOpenBusinessProfile && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBusinessProfile(biz.slug)}
+                              className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <span>View page</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    {(onOpenBusinessProfile || onOpenBusinessShop) && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {onOpenBusinessShop && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenBusinessShop(biz.slug)}
-                            className="min-h-[36px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                          >
-                            <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Visit Shop</span>
-                          </button>
-                        )}
-                        {onOpenBusinessProfile && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenBusinessProfile(biz.slug)}
-                            className="min-h-[36px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                          >
-                            <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                            <span>View Business Profile</span>
-                          </button>
-                        )}
-                      </div>
+                    {biz.bio && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
+                        {biz.bio}
+                      </p>
                     )}
-                  </div>
 
-                  {biz.bio && (
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {biz.bio}
-                    </p>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>{biz.followersCount} Followers</span>
-                    <span>Currency: {biz.currency}</span>
-                    {biz.location && (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{biz.location}</span>
-                      </span>
-                    )}
                     {isSafeExternalHttpUrl(biz.websiteUrl) && (
                       <a
                         href={biz.websiteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
                       >
                         <Globe className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Website</span>
@@ -524,53 +443,33 @@ export function PublicProfileView({
                       </a>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
-          ) : null}
+          )}
         </div>
       )}
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
-            <button
-              type="button"
-              onClick={() => setSubTab('posts')}
-              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-                subTab === 'posts'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Posts ({creatorPosts.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('media')}
-              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-                subTab === 'media'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Media ({creatorMediaEntries.length})
-            </button>
-          </div>
-        </div>
-
-        {subTab === 'media' ? (
+      {effectiveTab === 'media' ? (
+        <div className="pt-[2px]">
           <MediaGalleryGrid
             entries={creatorMediaEntries}
             emptyMessage={`${creator.displayName} has not shared any photos, videos, or audio yet.`}
             onSelectEntry={(postId) => setActiveMediaPostId(postId)}
           />
-        ) : creatorPosts.length === 0 ? (
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            No public posts shared yet.
-          </div>
-        ) : (
-          creatorPosts.map((post) => (
+        </div>
+      ) : displayedPosts.length === 0 ? (
+        <div
+          data-testid="public-profile-empty-state"
+          className="px-6 py-14 text-center text-sm text-slate-500 dark:text-slate-400"
+        >
+          {effectiveTab === 'saved'
+            ? 'No saved posts yet. Bookmark posts in your feed to find them here.'
+            : 'No public posts shared yet.'}
+        </div>
+      ) : (
+        <div className="px-3 sm:px-4 py-4 space-y-4 bg-slate-50/70 dark:bg-slate-950">
+          {displayedPosts.map((post) => (
             <PostCard
               key={post.id}
               post={post}
@@ -595,13 +494,13 @@ export function PublicProfileView({
               onOpenMedia={(clickedPost) => setActiveMediaPostId(clickedPost.id)}
               onOpenComments={onOpenComments}
             />
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       <MediaViewerModal
         open={Boolean(activeMediaPostId)}
-        entries={creatorMediaEntries}
+        entries={activeGalleryEntries}
         activePostId={activeMediaPostId}
         currentUserId={currentUserId}
         canManageBusinessIds={canManageBusinessIds}
@@ -660,7 +559,9 @@ export function PublicProfileView({
                     setReportReason('');
                     setReportSuccess(true);
                   } catch (err) {
-                    setReportError(err instanceof Error ? err.message : 'Unable to submit report.');
+                    setReportError(
+                      err instanceof Error ? err.message : 'Unable to submit report.'
+                    );
                   } finally {
                     setReportingUser(false);
                   }
@@ -668,13 +569,18 @@ export function PublicProfileView({
                 className="space-y-3"
               >
                 <div>
-                  <label htmlFor="report-user-cat" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label
+                    htmlFor="report-user-cat"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
                     Category
                   </label>
                   <select
                     id="report-user-cat"
                     value={reportCategory}
-                    onChange={(e) => setReportCategory(e.target.value as typeof reportCategory)}
+                    onChange={(e) =>
+                      setReportCategory(e.target.value as typeof reportCategory)
+                    }
                     className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
                     <option value="harassment">Harassment or abuse</option>
@@ -686,7 +592,10 @@ export function PublicProfileView({
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="report-user-reason" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label
+                    htmlFor="report-user-reason"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
                     Details
                   </label>
                   <textarea
@@ -728,4 +637,3 @@ export function PublicProfileView({
     </section>
   );
 }
-

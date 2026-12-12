@@ -45,6 +45,7 @@ export interface R2Bucket {
 
 import firebaseAppletConfig from '../firebase-applet-config.json' with { type: 'json' };
 import {
+  FirebaseAuthLookupError,
   InMemoryRateLimiter,
   resolveAllowedCorsOrigin,
   signScopedHmacToken,
@@ -574,6 +575,12 @@ export function createWorkerApp() {
         checkAccountActive: Boolean(fb.apiKey),
       });
     } catch (err) {
+      if (err instanceof FirebaseAuthLookupError) {
+        return c.json(
+          { error: err.message },
+          503
+        );
+      }
       return c.json(
         {
           error:

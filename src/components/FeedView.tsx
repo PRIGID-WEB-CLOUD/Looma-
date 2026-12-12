@@ -411,8 +411,8 @@ export function FeedView({
       : profile.displayName;
 
   return (
-    <section aria-label="Community Post Feed" className="space-y-4">
-      {/* Homefeed Header Stories (Personal & Business identities) */}
+    <section aria-label="Community Post Feed" className="space-y-0 md:space-y-4">
+      {/* Homefeed Stories Rail (Personal & Business identities) */}
       {storiesEnabled && (
         <StoriesStrip
           profile={profile}
@@ -426,7 +426,7 @@ export function FeedView({
       )}
 
       {/* Quick Post Prompt */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-3">
+      <div className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800/80 md:rounded-2xl md:border px-4 py-3 flex items-center gap-3">
         <Avatar
           src={activeComposerAvatar}
           name={activeComposerName}
@@ -440,32 +440,32 @@ export function FeedView({
         <button
           type="button"
           onClick={onOpenComposer}
-          className="flex-1 min-w-0 min-h-[44px] px-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-left text-sm text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer truncate"
+          className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-slate-100/80 dark:bg-slate-900 md:bg-slate-50 md:dark:bg-slate-950 md:border md:border-slate-200 md:dark:border-slate-800 text-left text-sm text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer truncate"
         >
           {platformMode === 'business' && activeBusinessProfile
-            ? `Share a brand update, product launch, or note as ${activeBusinessProfile.displayName}...`
-            : `Share a note or photo, ${profile.displayName.split(' ')[0]}...`}
+            ? `Share an update as ${activeBusinessProfile.displayName}...`
+            : `What's on your mind, ${profile.displayName.split(' ')[0]}?`}
         </button>
         <button
           type="button"
           onClick={onOpenComposer}
           aria-label="Upload photo post"
-          className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <ImagePlus className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Feed Filter Controls */}
-      <div className="space-y-2.5">
+      {/* Feed Filter Controls — flat underline tabs + compact sort segmented control */}
+      <div className="bg-white dark:bg-slate-950 md:bg-transparent md:dark:bg-transparent">
         <div
           data-testid="feed-filter-toolbar"
-          className="flex flex-wrap items-center justify-between gap-2"
+          className="flex items-center justify-between gap-2 px-4 md:px-0 border-b border-slate-200/80 dark:border-slate-800/80 md:border-b-0"
         >
           <div
             role="tablist"
             aria-label="Feed streams"
-            className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0"
+            className="flex items-center gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {filterOptions.map((option) => {
               const selected = feedFilter === option.id;
@@ -476,13 +476,19 @@ export function FeedView({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setFeedFilter(option.id)}
-                  className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  className={`relative min-h-[44px] px-0.5 flex items-center text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                      ? 'font-semibold text-slate-900 dark:text-white'
+                      : 'font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  {option.label}
+                  <span>{option.label}</span>
+                  {selected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-slate-900 dark:bg-white"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -491,16 +497,16 @@ export function FeedView({
           <div
             role="group"
             aria-label="Sort feed posts"
-            className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0"
+            className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 md:border md:border-slate-200 md:dark:border-slate-800 shrink-0 my-1.5 md:my-0"
           >
             <button
               type="button"
               aria-pressed={sortOrder === 'latest'}
               onClick={() => setSortOrder('latest')}
-              className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 sortOrder === 'latest'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Latest
@@ -509,10 +515,10 @@ export function FeedView({
               type="button"
               aria-pressed={sortOrder === 'top'}
               onClick={() => setSortOrder('top')}
-              className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 sortOrder === 'top'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Most Liked
@@ -523,7 +529,7 @@ export function FeedView({
         {activeHashtag && (
           <div
             data-testid="active-hashtag-filter"
-            className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/80 dark:bg-blue-950/30 px-3.5 py-2 flex items-center justify-between gap-3 text-xs"
+            className="border-b border-blue-200/80 dark:border-blue-900/60 md:border md:rounded-xl md:mt-2.5 bg-blue-50/80 dark:bg-blue-950/30 px-4 md:px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
           >
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-bold text-blue-700 dark:text-blue-300 truncate">
@@ -544,17 +550,17 @@ export function FeedView({
         )}
       </div>
 
-      {/* One-post-per-screen Vertical Snap Feed Container */}
+      {/* Feed Stream */}
       {items.length === 0 ? (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
-          <p className="text-sm font-semibold">
+        <div className="px-6 py-14 md:rounded-2xl md:bg-white md:dark:bg-slate-900 md:border md:border-slate-200 md:dark:border-slate-800 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white">
             {posts.length === 0
               ? 'No posts yet'
               : feedFilter === 'Following'
                 ? 'No posts from people you follow yet'
                 : 'No matching posts'}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
             {posts.length === 0
               ? 'Be the first to share a note, photo, video, or link with the community.'
               : feedFilter === 'Following'
@@ -565,9 +571,9 @@ export function FeedView({
             <button
               type="button"
               onClick={onOpenComposer}
-              className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
+              className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-sm font-semibold cursor-pointer"
             >
-              Create First Post
+              Create first post
             </button>
           ) : hasActiveFilterOrSearch ? (
             <button
@@ -576,9 +582,9 @@ export function FeedView({
                 setFeedFilter('All');
                 setSearchQuery('');
               }}
-              className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+              className="min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold cursor-pointer"
             >
-              Show All Posts
+              Show all posts
             </button>
           ) : null}
         </div>
@@ -586,7 +592,7 @@ export function FeedView({
         <div
           ref={snapStreamRef}
           data-testid="snap-feed-container"
-          className="space-y-4 sm:space-y-5"
+          className="divide-y divide-slate-200/80 dark:divide-slate-800/80 md:divide-y-0 md:space-y-5"
         >
           {timelineEntries.map((entry) =>
             entry.kind === 'ad' ? (
@@ -646,12 +652,12 @@ export function FeedView({
             <div
               ref={sentinelRef}
               data-testid="feed-infinite-sentinel"
-              className="py-5 text-center"
+              className="py-5 px-4 text-center"
             >
               <button
                 type="button"
                 onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                className="min-h-[42px] px-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer tabular-nums"
+                className="min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer tabular-nums"
               >
                 {loadingMore
                   ? 'Loading more posts...'

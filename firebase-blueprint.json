@@ -696,6 +696,30 @@
       },
       "required": ["followerId", "targetUid", "createdAt"]
     },
+    "BlockedUserRelation": {
+      "title": "BlockedUserRelation",
+      "description": "Blocked user record owned by the blocker user.",
+      "type": "object",
+      "properties": {
+        "blockerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blockedUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["blockerId", "blockedUid", "createdAt"]
+    },
     "UserPresence": {
       "title": "UserPresence",
       "description": "Live online status heartbeat for real-time messenger presence.",
@@ -1543,6 +1567,10 @@
     "/users/{userId}/followers/{followerId}": {
       "schema": { "$ref": "#/entities/FollowRelation" },
       "description": "Users who follow userId."
+    },
+    "/users/{userId}/blockedUsers/{blockedUid}": {
+      "schema": { "$ref": "#/entities/BlockedUserRelation" },
+      "description": "Users blocked by userId."
     },
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },

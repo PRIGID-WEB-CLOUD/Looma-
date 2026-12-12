@@ -1,4 +1,8 @@
-import type { ThemeMode, UserPrivateSettings, UserProfile } from '../types/social';
+import type {
+  ThemePreference,
+  UserPrivateSettings,
+  UserProfile,
+} from '../types/social';
 import {
   normalizeAssetUrl,
   sanitizeHandle,
@@ -141,7 +145,7 @@ export function buildFallbackUserProfile(
     handle: defaultHandle,
     bio: 'Sharing daylight notes, design studies, and field dispatches.',
     avatarUrl: authAvatar,
-    location: 'Earth',
+    location: '',
     interests: [],
     accountType: 'personal',
     businessCategory: '',
@@ -159,7 +163,7 @@ export function buildFallbackPrivateSettings(
   authUser: FirebaseAuthUserLike,
   cachedSettings: UserPrivateSettings | null,
   pushEnabled: boolean,
-  theme: ThemeMode
+  theme: ThemePreference
 ): UserPrivateSettings {
   if (cachedSettings && cachedSettings.uid === authUser.uid) {
     return {

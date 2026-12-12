@@ -124,6 +124,16 @@ export interface VerifyFirebaseTokenOptions {
   fetcher?: typeof fetch;
 }
 
+export class FirebaseAuthLookupError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number = 503) {
+    super(message);
+    this.name = 'FirebaseAuthLookupError';
+    this.status = status;
+  }
+}
+
 export async function verifyFirebaseIdTokenCrypto(
   idToken: string,
   options: VerifyFirebaseTokenOptions
@@ -216,16 +226,30 @@ export async function verifyFirebaseIdTokenCrypto(
 
   if (options.checkAccountActive && options.firebaseApiKey) {
     const fetcher = options.fetcher || fetch;
-    const lookupRes = await fetcher(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
-        options.firebaseApiKey
-      )}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      }
-    );
+    let lookupRes: Response;
+    try {
+      lookupRes = await fetcher(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+          options.firebaseApiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+    } catch {
+      throw new FirebaseAuthLookupError(
+        'Unable to reach Firebase account verification service.',
+        503
+      );
+    }
+    if (lookupRes.status >= 500 || lookupRes.status === 429) {
+      throw new FirebaseAuthLookupError(
+        'Firebase account verification temporarily unavailable.',
+        503
+      );
+    }
     if (!lookupRes.ok) {
       throw new Error('Authentication token rejected by Firebase account check.');
     }

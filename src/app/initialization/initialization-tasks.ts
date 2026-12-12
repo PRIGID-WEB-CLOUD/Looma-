@@ -305,7 +305,7 @@ export function createBrowserInitializationAdapters(): InitializationAdapters {
       try {
         const cached = await loadCachedSession();
         if (cached) {
-          void verifySessionInBackground({ token: cached.token });
+          void verifySessionInBackground();
           return {
             authRestored: true,
             hasAuthenticatedSession: true,
@@ -317,10 +317,7 @@ export function createBrowserInitializationAdapters(): InitializationAdapters {
 
       const hasAuthenticatedSession = await waitForFirebaseAuthNonBlocking(signal);
       if (hasAuthenticatedSession && auth.currentUser) {
-        void auth.currentUser
-          .getIdToken()
-          .then((token) => verifySessionInBackground({ token }))
-          .catch(() => {});
+        void verifySessionInBackground();
       }
       return {
         authRestored: true,

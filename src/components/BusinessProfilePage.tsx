@@ -975,7 +975,9 @@ export function BusinessProfilePage({
               <span className="font-bold text-slate-900 dark:text-white">
                 {businessProfile.followersCount}
               </span>{' '}
-              <span className="text-slate-500 dark:text-slate-400">Followers</span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {businessProfile.followersCount === 1 ? 'Follower' : 'Followers'}
+              </span>
             </div>
             <div>
               <span className="font-bold text-slate-900 dark:text-white">

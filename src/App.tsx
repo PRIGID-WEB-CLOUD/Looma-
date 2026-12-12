@@ -370,6 +370,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activeBusinessChatId, setActiveBusinessChatId] = useState<string | null>(null);
   const [isChatConversationOpen, setIsChatConversationOpen] = useState(false);
+  const [isMarketplaceCheckoutOpen, setIsMarketplaceCheckoutOpen] = useState(false);
 
   const [selectedPublicProfile, setSelectedPublicProfile] =
     useState<UserProfile | null>(null);
@@ -471,6 +472,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     if (activeTab === 'notifications') {
       store.dismissToast();
     }
+    if (activeTab !== 'marketplace' && activeTab !== 'product-detail') {
+      setIsMarketplaceCheckoutOpen(false);
+    }
   }, [activeTab]);
 
   const verifiedUidSet = useMemo(() => {
@@ -507,11 +511,18 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     store.authReady
   );
 
-  const navigateToPath = (rawTargetPath: string, replace = false) => {
+  const navigateToPath = (
+    rawTargetPath: string,
+    replace = false,
+    options?: { preserveAutostart?: boolean }
+  ) => {
     if (typeof window === 'undefined') return;
     const url = new URL(rawTargetPath, window.location.origin);
-    if (store.isLocalAutostart && !url.searchParams.has('autostart')) {
+    const shouldPreserveAutostart = options?.preserveAutostart ?? true;
+    if (shouldPreserveAutostart && store.isLocalAutostart && !url.searchParams.has('autostart')) {
       url.searchParams.set('autostart', '1');
+    } else if (!shouldPreserveAutostart) {
+      url.searchParams.delete('autostart');
     }
     const nextPath = url.pathname || '/';
     const nextSearch = url.search || '';
@@ -605,6 +616,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   // - Unauthenticated visitors hitting protected routes are moved to /auth cleanly
   // - Already signed-in users on /auth (or /) are redirected straight to the feed (/feed)
   useEffect(() => {
+    if (loggingOutRef.current) return;
     if (routeAccess.surface === 'auth' && routeAccess.protectedNotice) {
       pendingProtectedPathRef.current = routeAccess.returnToPath || '/feed';
       setProtectedRedirectNotice(routeAccess.protectedNotice);
@@ -646,14 +658,13 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     (appStage === 'auth' || !store.isAuthorized || routeAccess.surface === 'auth');
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const barTheme = isOnAuthSurface ? 'light' : store.theme;
     const pageBgColor = isOnAuthSurface
-      ? store.theme === 'dark'
-        ? '#020617'
-        : '#FFFFFF'
+      ? '#FFFFFF'
       : store.theme === 'dark'
         ? '#080C14'
         : '#F8F9FC';
-    void syncSystemBarsAndSafeArea(store.theme, pageBgColor);
+    void syncSystemBarsAndSafeArea(barTheme, pageBgColor);
   }, [isOnAuthSurface, store.theme]);
 
   // Keep workspace activeTab & URL sub-params aligned and block personal-only routes/deep links in Business mode
@@ -757,6 +768,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
 
   // Reload workspace cleanly when explicitly switching between Personal and Business identities (Facebook Profile vs Page model)
   const prevSwitchEpochRef = useRef<number>(switchEpoch);
+  const loggingOutRef = useRef<boolean>(false);
   useEffect(() => {
     if (prevSwitchEpochRef.current === switchEpoch) return;
     prevSwitchEpochRef.current = switchEpoch;
@@ -773,6 +785,12 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     setBusinessModalOpen(false);
     store.dismissToast();
 
+    // Never bounce an explicitly logged-out user back to /feed when resetting business identity
+    if (loggingOutRef.current || !store.isAuthorized) {
+      setSelectedBusinessSlug(null);
+      return;
+    }
+
     if (isBusinessMode && activeBusinessProfile) {
       setSelectedBusinessSlug(activeBusinessProfile.slug);
       setActiveTab('feed');
@@ -782,7 +800,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       setActiveTab('feed');
       navigateToPath('/feed', true);
     }
-  }, [activeBusinessProfile, isBusinessMode, switchEpoch]);
+  }, [activeBusinessProfile, isBusinessMode, store.isAuthorized, switchEpoch]);
 
   const openBusinessProfileRoute = (
     slug: string,
@@ -1112,23 +1130,36 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   };
 
   const handleLogout = async () => {
-    void switchToNormal({ immediate: true });
-    await store.logout();
-    pendingProtectedPathRef.current = null;
-    setProtectedRedirectNotice(null);
-    setPreviewOnboarding(false);
-    setAuthMode('signin');
-    setActiveTab('feed');
-    setFeedSearchQuery('');
-    setActiveChatId(null);
-    setActiveBusinessChatId(null);
-    setSelectedPublicProfile(null);
-    setConnectionsOwner(null);
-    setRemoteOtherConnections(null);
-    setComposerOpen(false);
-    setAddStoryOpen(false);
-    setActiveStoryAuthorId(null);
-    navigateToPath('/auth', true);
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    try {
+      pendingProtectedPathRef.current = null;
+      setProtectedRedirectNotice(null);
+      setPreviewOnboarding(false);
+      setAuthMode('signin');
+      setActiveTab('feed');
+      setFeedSearchQuery('');
+      setActiveChatId(null);
+      setActiveBusinessChatId(null);
+      setSelectedPublicProfile(null);
+      setSelectedBusinessSlug(null);
+      setConnectionsOwner(null);
+      setRemoteOtherConnections(null);
+      setComposerOpen(false);
+      setAddStoryOpen(false);
+      setActiveStoryAuthorId(null);
+      setBusinessModalOpen(false);
+      navigateToPath('/auth', true, { preserveAutostart: false });
+      await store.logout();
+      if (isBusinessMode) {
+        void switchToNormal({ immediate: true });
+      }
+      pendingProtectedPathRef.current = null;
+      setProtectedRedirectNotice(null);
+      navigateToPath('/auth', true, { preserveAutostart: false });
+    } finally {
+      loggingOutRef.current = false;
+    }
   };
 
   const handlePullToRefresh = async (tab: TabId, postId?: string) => {
@@ -1249,20 +1280,27 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   };
 
   const getConnectionsForUser = (target: UserProfile) => {
+    const blockedSet = new Set(store.blockedUserIds);
     const remoteMatch =
       remoteOtherConnections?.targetUid === target.uid
         ? remoteOtherConnections
         : null;
-    return computeOtherUserConnections(
+    const raw = computeOtherUserConnections(
       target.uid,
       store.profile,
       store.communityUsers,
       store.followedUserIds,
       store.followerUserIds,
       {},
-      remoteMatch?.followerIds || [],
-      remoteMatch?.followingIds || []
+      (remoteMatch?.followerIds || []).filter((id) => !blockedSet.has(id)),
+      (remoteMatch?.followingIds || []).filter((id) => !blockedSet.has(id))
     );
+    return {
+      ...raw,
+      followers: raw.followers.filter((u) => !blockedSet.has(u.uid)),
+      following: raw.following.filter((u) => !blockedSet.has(u.uid)),
+      friends: raw.friends.filter((u) => !blockedSet.has(u.uid)),
+    };
   };
 
   const handleReplyToStory = async (group: StoryGroup, text: string) => {
@@ -1323,7 +1361,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             }}
           />
         </Suspense>
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </>
     );
   }
@@ -1358,7 +1396,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           snapshot={initSnapshot}
           messageOverride="Restoring your session..."
         />
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </>
     );
   }
@@ -1366,33 +1404,35 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   if (!store.isAuthorized && (routeAccess.surface === 'marketplace' || routeAccess.surface === 'business-profile')) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 looma-stage-enter">
-        <header className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-          <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 md:px-6 flex items-center justify-between gap-4">
-            <div className="flex items-center select-none">
-              <LoomaLogo />
+        {routeAccess.surface === 'business-profile' && (
+          <header className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+            <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 md:px-6 flex items-center justify-between gap-4">
+              <div className="flex items-center select-none">
+                <LoomaLogo />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateToPath('/marketplace')}
+                  className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Marketplace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateToPath('/auth')}
+                  className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Sign In
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => navigateToPath('/marketplace')}
-                className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Marketplace
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateToPath('/auth')}
-                className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                Sign In
-              </button>
-            </div>
-          </div>
-        </header>
+          </header>
+        )}
         <main
           className={
-            routeAccess.surface === 'marketplace' && !routeAccess.productId
-              ? 'w-full min-h-[calc(100dvh-3.5rem)] md:min-h-[calc(100dvh-4rem)]'
+            routeAccess.surface === 'marketplace'
+              ? 'w-full min-h-screen'
               : 'max-w-7xl mx-auto px-4 md:px-6 py-6'
           }
         >
@@ -1478,7 +1518,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             )}
           </Suspense>
         </main>
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </div>
     );
   }
@@ -1535,7 +1575,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           registrationsOpen={store.featureFlags.registrationsOpen}
           maintenanceMode={store.featureFlags.maintenanceMode}
         />
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </div>
     );
   }
@@ -1568,7 +1608,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             }}
           />
         </Suspense>
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </div>
     );
   }
@@ -1701,7 +1741,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             )}
           </section>
         </main>
-        <OfflineIndicator />
+        <OfflineIndicator hasBottomNav={false} />
       </div>
     );
   }
@@ -1930,6 +1970,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           role={role}
           activeTab={effectiveBusinessTab}
           isConversationOpen={isChatConversationOpen}
+          isMarketplaceCheckoutOpen={isMarketplaceCheckoutOpen}
           unreadBusinessNotifications={unreadBusinessNotifications}
           unreadBusinessChats={unreadBusinessChats}
           theme={store.theme}
@@ -2110,7 +2151,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   profile={store.profile}
                   knownUsers={[store.profile, ...store.allKnownChatUsers]}
                   followedUserIds={store.followedUserIds}
-                  threads={[]}
+                  threads={store.threads}
+                  readReceiptsByChat={store.readReceiptsByChat}
+                  messagesByChat={store.messagesByChat}
+                  localReadAtByChat={store.localReadAtByChat}
                   accountEmail={store.firebaseUser?.email || null}
                   isAuthorized={store.isAuthorized}
                   isFirebaseBacked={
@@ -2131,6 +2175,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   onOpenSellerProfile={() => {}}
                   onOpenBusinessProfile={openBusinessProfileRoute}
                   onOpenProductDetail={openProductDetailRoute}
+                  onCheckoutOpenChange={setIsMarketplaceCheckoutOpen}
                   onRequireAuth={() => navigateToPath('/auth')}
                   canUseBusinessSellerTools={
                     accountCapabilities.business.fulfillSellerOrders ||
@@ -2158,6 +2203,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onOpenBusinessProfile={openBusinessProfileRoute}
                 onMessageBusiness={handleMessageBusiness}
                 onMessageSeller={handleMarketplaceMessageSeller}
+                onCheckoutOpenChange={setIsMarketplaceCheckoutOpen}
               />
             </Suspense>
           )}
@@ -2358,6 +2404,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           isUserAdmin={isUserAdmin}
           activeTab={activeTab}
           isConversationOpen={isChatConversationOpen}
+          isMarketplaceCheckoutOpen={isMarketplaceCheckoutOpen}
           publicProfileReturnTab={publicProfileReturnTab}
           unreadNotifications={unreadCount}
           unreadMessages={unreadPersonalMessagesCount}
@@ -2668,6 +2715,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   knownUsers={[store.profile, ...store.allKnownChatUsers]}
                   followedUserIds={store.followedUserIds}
                   threads={store.threads}
+                  readReceiptsByChat={store.readReceiptsByChat}
+                  messagesByChat={store.messagesByChat}
+                  localReadAtByChat={store.localReadAtByChat}
                   accountEmail={store.firebaseUser?.email || null}
                   isAuthorized={store.isAuthorized}
                   isFirebaseBacked={
@@ -2698,6 +2748,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   }
                   onOpenBusinessProfile={openBusinessProfileRoute}
                   onOpenProductDetail={openProductDetailRoute}
+                  onCheckoutOpenChange={setIsMarketplaceCheckoutOpen}
                   onRequireAuth={() => navigateToPath('/auth')}
                   canUseBusinessSellerTools={
                     accountCapabilities.business.fulfillSellerOrders ||
@@ -2725,6 +2776,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onOpenBusinessProfile={openBusinessProfileRoute}
                 onMessageBusiness={handleMessageBusiness}
                 onMessageSeller={handleMarketplaceMessageSeller}
+                onCheckoutOpenChange={setIsMarketplaceCheckoutOpen}
               />
             </Suspense>
           )}
@@ -2772,6 +2824,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                             ? 'Back to Marketplace'
                             : 'Back to Feed'
                   }
+                  onOpenSettings={() => selectWorkspaceTab('settings')}
                   onToggleFollow={store.toggleFollowUser}
                   onMessage={handleOpenDm}
                   onStartCallWithUser={store.startCallWithUser}
@@ -3146,6 +3199,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   friends={activeConnections.friends}
                   followerIds={store.followerUserIds}
                   followedUserIds={store.followedUserIds}
+                  blockedUserIds={store.blockedUserIds}
                   onBack={() => {
                     if (viewingOther) {
                       setSelectedPublicProfile(liveConnectionsOwner);
@@ -3155,7 +3209,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                     }
                   }}
                   onToggleFollow={store.toggleFollowUser}
+                  onRemoveFollower={store.removeFollowerUser}
+                  onBlockUser={store.blockUser}
                   onMessage={handleOpenDm}
+                  onRefresh={() => handlePullToRefresh('connections')}
                   onOpenPublicProfile={(person) => {
                     if (person.uid === store.profile.uid) {
                       selectWorkspaceTab('profile');
@@ -3174,24 +3231,35 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 profile={store.profile}
                 privateSettings={store.privateSettings}
                 accountEmail={store.firebaseUser?.email || null}
+                hasPasswordProvider={store.hasPasswordProvider}
                 theme={store.theme}
+                themePreference={store.themePreference}
                 pushPermission={store.pushPermission}
                 categories={store.categories}
                 onSetTheme={store.setThemeExplicit}
                 onEnablePush={store.enablePushNotifications}
+                onRefreshPushPermission={store.refreshPushPermission}
+                onCheckHandleAvailability={store.checkHandleAvailability}
                 onLogout={handleLogout}
                 onOpenLegal={openLegalDocument}
-                onDeleteAccount={async () => {
-                  await store.deleteAccount();
-                  setPreviewOnboarding(false);
-                  setAuthMode('signin');
-                  setActiveTab('feed');
-                  setFeedSearchQuery('');
-                  setActiveChatId(null);
-                  setSelectedPublicProfile(null);
-                  setConnectionsOwner(null);
-                  setRemoteOtherConnections(null);
-                  navigateToPath('/auth', true);
+                onDeleteAccount={async (options) => {
+                  loggingOutRef.current = true;
+                  try {
+                    await store.deleteAccount(options);
+                    pendingProtectedPathRef.current = null;
+                    setProtectedRedirectNotice(null);
+                    setPreviewOnboarding(false);
+                    setAuthMode('signin');
+                    setActiveTab('feed');
+                    setFeedSearchQuery('');
+                    setActiveChatId(null);
+                    setSelectedPublicProfile(null);
+                    setConnectionsOwner(null);
+                    setRemoteOtherConnections(null);
+                    navigateToPath('/auth', true, { preserveAutostart: false });
+                  } finally {
+                    loggingOutRef.current = false;
+                  }
                 }}
                 onUpdateProfile={store.updateProfile}
                 onUpdatePrivateSettings={store.updatePrivateSettings}
@@ -3432,7 +3500,14 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
         </Suspense>
       )}
 
-      <OfflineIndicator />
+      <OfflineIndicator
+        hasBottomNav={
+          !isMarketplaceCheckoutOpen &&
+          activeTab !== 'product-detail' &&
+          activeTab !== 'post-comments' &&
+          !(activeTab === 'messages' && isChatConversationOpen)
+        }
+      />
       {isTransitioning && <OrbitSyncOverlay />}
     </>
   );

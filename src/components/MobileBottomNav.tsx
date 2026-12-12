@@ -68,7 +68,7 @@ export function MobileBottomNav({
             aria-label={
               hasBadge ? `${item.label} (${item.badge} unread)` : item.label
             }
-            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+            className={`relative min-h-[44px] pt-1 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               active
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 dark:text-slate-400'
@@ -77,7 +77,7 @@ export function MobileBottomNav({
             {active && (
               <span
                 aria-hidden="true"
-                className="absolute top-0 left-4 right-4 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
+                className="absolute top-1 left-4 right-4 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
               />
             )}
             <span className="relative">

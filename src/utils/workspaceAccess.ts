@@ -47,7 +47,7 @@ const TAB_PATH_MAP: Record<ProtectedWorkspaceTab, string> = {
 
 const PROTECTED_TAB_BY_PATH: Record<string, { tab: ProtectedWorkspaceTab; label: string }> = {
   '/feed': { tab: 'feed', label: 'Feed posts' },
-  '/connections': { tab: 'connections', label: 'Friends & connections' },
+  '/connections': { tab: 'connections', label: 'Connections' },
   '/messages': { tab: 'messages', label: 'Messages' },
   '/notifications': { tab: 'notifications', label: 'Notifications' },
   '/profile': { tab: 'profile', label: 'Member profile' },

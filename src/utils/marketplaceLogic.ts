@@ -9,7 +9,13 @@ import type {
   PaymentStatus,
   ProductCondition,
 } from '../types/marketplace';
-import type { ChatThread, UserProfile } from '../types/social';
+import type {
+  ChatMessage,
+  ChatReadReceipt,
+  ChatThread,
+  UserProfile,
+} from '../types/social';
+import { computePersonalThreadUnreadCount } from './screensRefactorLogic';
 
 export type CategoryIconKey =
   | 'car'
@@ -619,7 +625,7 @@ function resolveThreadPartnerUid(thread: ChatThread, currentUid: string): string
   if (thread.partnerUid && thread.partnerUid !== currentUid) {
     return thread.partnerUid;
   }
-  return thread.memberIds.find((id) => id !== currentUid) || '';
+  return (thread.memberIds || []).find((id) => id !== currentUid) || '';
 }
 
 function extractListingBracketInfo(text: string): string | null {
@@ -1115,4 +1121,282 @@ export function saveLocalPreviewOrder(uid: string, order: MarketplaceOrder): Mar
   writeLocalPreviewOrders(uid, next);
   return next;
 }
+
+const MARKETPLACE_PLACEHOLDER_LOCATIONS = new Set([
+  'earth',
+  'looma network',
+  'looma community',
+  'world',
+  'global',
+  'global atelier',
+  'everywhere',
+  'worldwide',
+  'online',
+  'digital',
+  'remote',
+  'anywhere',
+  'n/a',
+  'none',
+  'unknown',
+]);
+
+export function isMeaningfulMarketplaceLocation(location?: string | null): boolean {
+  const clean = (location || '').trim();
+  if (!clean) return false;
+  return !MARKETPLACE_PLACEHOLDER_LOCATIONS.has(clean.toLowerCase());
+}
+
+export function parseProfileLocationForCheckout(
+  location?: string | null,
+  resolveCountry: (value?: string) => { code: string; name: string } | null = () => null
+): { city: string; countryCode: string } {
+  const clean = (location || '').trim();
+  if (!clean || !isMeaningfulMarketplaceLocation(clean)) {
+    return { city: '', countryCode: '' };
+  }
+
+  const directCountry = resolveCountry(clean);
+  if (directCountry) {
+    return { city: '', countryCode: directCountry.code };
+  }
+
+  const parts = clean
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  if (parts.length > 1) {
+    const trailingCountry = resolveCountry(parts[parts.length - 1]);
+    if (trailingCountry) {
+      const cityCandidate = parts.slice(0, -1).join(', ').trim();
+      return {
+        city: isMeaningfulMarketplaceLocation(cityCandidate) ? cityCandidate : '',
+        countryCode: trailingCountry.code,
+      };
+    }
+  }
+
+  return { city: clean, countryCode: '' };
+}
+
+export function resolveCheckoutContactDefaults(params: {
+  profile?: Pick<UserProfile, 'displayName' | 'location'> | null;
+  accountEmail?: string | null;
+  savedPhone?: string | null;
+  fallbackCountryCode?: string;
+  resolveCountry?: (value?: string) => { code: string; name: string } | null;
+}): {
+  shippingName: string;
+  email: string;
+  phone: string;
+  city: string;
+  countryCode: string;
+} {
+  const {
+    profile,
+    accountEmail,
+    savedPhone,
+    fallbackCountryCode = 'GH',
+    resolveCountry,
+  } = params;
+  const parsedLocation = parseProfileLocationForCheckout(
+    profile?.location,
+    resolveCountry
+  );
+  return {
+    shippingName: (profile?.displayName || '').trim(),
+    email: (accountEmail || '').trim(),
+    phone: (savedPhone || '').trim(),
+    city: parsedLocation.city,
+    countryCode: parsedLocation.countryCode || fallbackCountryCode,
+  };
+}
+
+export function validateCheckoutPhone(phone?: string | null): string | null {
+  const clean = (phone || '').trim();
+  if (!clean) {
+    return 'Enter your phone number';
+  }
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length < 7) {
+    return 'Enter a valid phone number';
+  }
+  return null;
+}
+
+export function shouldShowFeaturedStorefronts(
+  storeCount: number,
+  hasActiveFilter: boolean
+): boolean {
+  return !hasActiveFilter && storeCount >= 3;
+}
+
+export function excludeHeroProductsFromCatalog(
+  products: MarketplaceProduct[],
+  heroProductIds: Iterable<string>,
+  hasActiveFilter: boolean
+): MarketplaceProduct[] {
+  if (hasActiveFilter) return products;
+  const hiddenIds = new Set(heroProductIds);
+  if (hiddenIds.size === 0) return products;
+  return products.filter((product) => !hiddenIds.has(product.id));
+}
+
+export function resolveAvailableCheckoutPaymentMethodIds(params: {
+  upstreamConfigured: boolean;
+  activeProvidersCount: number;
+  codAvailable: boolean;
+  walletAvailable: boolean;
+}): Array<'card' | 'cod' | 'wallet'> {
+  const methods: Array<'card' | 'cod' | 'wallet'> = [];
+  if (params.upstreamConfigured && params.activeProvidersCount > 0) {
+    methods.push('card');
+  }
+  if (params.codAvailable) {
+    methods.push('cod');
+  }
+  if (params.walletAvailable) {
+    methods.push('wallet');
+  }
+  return methods;
+}
+
+export type MarketplaceCatalogLoadState = 'idle' | 'loading' | 'succeeded' | 'failed';
+
+export type MarketplaceCatalogUiState =
+  | 'loading'
+  | 'error'
+  | 'error_with_cached'
+  | 'empty_filtered'
+  | 'empty'
+  | 'ready';
+
+export function resolveMarketplaceCatalogUiState(params: {
+  upstreamState: MarketplaceCatalogLoadState;
+  firestoreState: MarketplaceCatalogLoadState;
+  isOffline: boolean;
+  totalProductsCount: number;
+  filteredProductsCount: number;
+  hasActiveFilter: boolean;
+}): MarketplaceCatalogUiState {
+  const {
+    upstreamState,
+    firestoreState,
+    isOffline,
+    totalProductsCount,
+    filteredProductsCount,
+    hasActiveFilter,
+  } = params;
+
+  const anyLoading = upstreamState === 'loading' || firestoreState === 'loading';
+  const anyFailed = upstreamState === 'failed' || firestoreState === 'failed';
+  const anySucceeded = upstreamState === 'succeeded' || firestoreState === 'succeeded';
+  const allActiveSettledSucceeded =
+    anySucceeded &&
+    (upstreamState === 'succeeded' || upstreamState === 'idle') &&
+    (firestoreState === 'succeeded' || firestoreState === 'idle');
+
+  if (anyLoading && totalProductsCount === 0 && !isOffline) {
+    return 'loading';
+  }
+
+  if (filteredProductsCount > 0) {
+    if (anyFailed || (isOffline && !anyLoading)) {
+      return 'error_with_cached';
+    }
+    return 'ready';
+  }
+
+  if (anyFailed || (isOffline && !allActiveSettledSucceeded)) {
+    return totalProductsCount > 0 && hasActiveFilter ? 'error_with_cached' : 'error';
+  }
+
+  if (anyLoading || (!anySucceeded && !anyFailed)) {
+    return 'loading';
+  }
+
+  if (hasActiveFilter) {
+    return 'empty_filtered';
+  }
+
+  if (allActiveSettledSucceeded && totalProductsCount === 0 && !isOffline) {
+    return 'empty';
+  }
+
+  return 'loading';
+}
+
+export function computeMarketplaceInboxUnreadCount(params: {
+  currentUid: string;
+  canUseBusinessSellerTools?: boolean;
+  buyerOrders: MarketplaceOrder[];
+  sellerOrders: MarketplaceOrder[];
+  threads: ChatThread[];
+  products: MarketplaceProduct[];
+  stores: MarketplaceStore[];
+  knownUsers: UserProfile[];
+  threadHints?: TrackedMarketplaceThreadHint[];
+  ownedBusinessIds?: string[];
+  readReceiptsByChat?: Record<string, ChatReadReceipt[]>;
+  messagesByChat?: Record<string, ChatMessage[]>;
+  localReadAtByChat?: Record<string, number>;
+}): number {
+  const {
+    currentUid,
+    canUseBusinessSellerTools = false,
+    buyerOrders,
+    sellerOrders,
+    threads,
+    products,
+    stores,
+    knownUsers,
+    threadHints = [],
+    ownedBusinessIds = [],
+    readReceiptsByChat = {},
+    messagesByChat = {},
+    localReadAtByChat = {},
+  } = params;
+
+  if (!currentUid || threads.length === 0) return 0;
+
+  const roles: MarketplaceInboxRole[] = canUseBusinessSellerTools
+    ? ['buying', 'selling']
+    : ['buying'];
+  const countedThreadIds = new Set<string>();
+  let total = 0;
+
+  for (const role of roles) {
+    const entries = resolveMarketplaceInboxEntries({
+      currentUid,
+      role,
+      filter: 'all',
+      buyerOrders,
+      sellerOrders,
+      threads,
+      products,
+      stores,
+      knownUsers,
+      threadHints,
+      ownedBusinessIds,
+    });
+    for (const entry of entries) {
+      const thread = entry.thread;
+      if (!thread || countedThreadIds.has(thread.id)) continue;
+      countedThreadIds.add(thread.id);
+      const count = computePersonalThreadUnreadCount({
+        thread,
+        currentUid,
+        readReceipts: readReceiptsByChat[thread.id],
+        messages: messagesByChat[thread.id],
+        localLastReadAtMs: localReadAtByChat[thread.id],
+      });
+      if (count > 0) {
+        total += count;
+      }
+    }
+  }
+
+  return total;
+}
+
 

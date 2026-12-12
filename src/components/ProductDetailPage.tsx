@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
   MapPin,
@@ -10,7 +9,6 @@ import {
   Package,
   Plus,
   Share2,
-  ShieldCheck,
   ShoppingBag,
   Store,
   Tag,
@@ -46,9 +44,12 @@ import {
   computeMarketplaceCouponDiscountCents,
   createCheckoutAttemptKey,
   getProductBagQuantity,
+  isMeaningfulMarketplaceLocation,
   readMarketplaceBag,
+  resolveCheckoutContactDefaults,
   resolveListingImages,
   saveLocalPreviewOrder,
+  validateCheckoutPhone,
   writeMarketplaceBag,
 } from '../utils/marketplaceLogic';
 import {
@@ -99,6 +100,7 @@ interface ProductDetailPageProps {
       storeSlug?: string;
     }
   ) => Promise<void> | void;
+  onCheckoutOpenChange?: (open: boolean) => void;
 }
 
 export function ProductDetailPage({
@@ -113,6 +115,7 @@ export function ProductDetailPage({
   onOpenBusinessProfile,
   onMessageSeller,
   onMessageBusiness,
+  onCheckoutOpenChange,
 }: ProductDetailPageProps) {
   const [detail, setDetail] = useState<PublicProductDetailResult | null>(null);
   const [proxyStatus, setProxyStatus] = useState<CommerceProxyStatus | null>(null);
@@ -122,21 +125,65 @@ export function ProductDetailPage({
   const [quantity, setQuantity] = useState(1);
   const [shareCopied, setShareCopied] = useState(false);
   const [showStoreMap, setShowStoreMap] = useState(false);
+  const [storeLogoFailed, setStoreLogoFailed] = useState(false);
+  useEffect(() => {
+    setStoreLogoFailed(false);
+  }, [detail?.businessProfile?.logoUrl, detail?.store?.logoUrl]);
 
   // Dedicated full-page checkout state
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [shippingName, setShippingName] = useState(currentProfile.displayName || '');
-  const [checkoutEmail, setCheckoutEmail] = useState(accountEmail || '');
-  const checkoutEmailTouchedRef = useRef(false);
   useEffect(() => {
-    if (!checkoutEmailTouchedRef.current && accountEmail) {
-      setCheckoutEmail(accountEmail);
-    }
-  }, [accountEmail]);
-  const [shippingPhone, setShippingPhone] = useState('');
+    onCheckoutOpenChange?.(checkoutOpen);
+    return () => onCheckoutOpenChange?.(false);
+  }, [checkoutOpen, onCheckoutOpenChange]);
+
+  const initialContactDefaults = useMemo(
+    () =>
+      resolveCheckoutContactDefaults({
+        profile: isAuthorized ? currentProfile : null,
+        accountEmail,
+        fallbackCountryCode: 'GH',
+        resolveCountry: resolveCountryOption,
+      }),
+    [isAuthorized, currentProfile, accountEmail]
+  );
+  const [shippingName, setShippingName] = useState(initialContactDefaults.shippingName);
+  const shippingNameTouchedRef = useRef(false);
+  const [checkoutEmail, setCheckoutEmail] = useState(initialContactDefaults.email);
+  const checkoutEmailTouchedRef = useRef(false);
+  const [shippingPhone, setShippingPhone] = useState(initialContactDefaults.phone);
+  const shippingPhoneTouchedRef = useRef(false);
   const [shippingAddress, setShippingAddress] = useState('');
-  const [shippingCity, setShippingCity] = useState(currentProfile.location || '');
-  const [shippingCountry, setShippingCountry] = useState('GH');
+  const [shippingCity, setShippingCity] = useState(initialContactDefaults.city);
+  const shippingCityTouchedRef = useRef(false);
+  const [shippingCountry, setShippingCountry] = useState(initialContactDefaults.countryCode);
+  const shippingCountryTouchedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
+    const nextDefaults = resolveCheckoutContactDefaults({
+      profile: currentProfile,
+      accountEmail,
+      fallbackCountryCode: 'GH',
+      resolveCountry: resolveCountryOption,
+    });
+    if (!shippingNameTouchedRef.current && nextDefaults.shippingName) {
+      setShippingName(nextDefaults.shippingName);
+    }
+    if (!checkoutEmailTouchedRef.current && nextDefaults.email) {
+      setCheckoutEmail(nextDefaults.email);
+    }
+    if (!shippingPhoneTouchedRef.current && nextDefaults.phone) {
+      setShippingPhone(nextDefaults.phone);
+    }
+    if (!shippingCityTouchedRef.current && nextDefaults.city) {
+      setShippingCity(nextDefaults.city);
+    }
+    if (!shippingCountryTouchedRef.current && nextDefaults.countryCode) {
+      setShippingCountry(nextDefaults.countryCode);
+    }
+  }, [isAuthorized, currentProfile, accountEmail]);
+
   const [shippingState, setShippingState] = useState('');
   const [shippingPostalCode, setShippingPostalCode] = useState('');
   const [orderNote, setOrderNote] = useState('');
@@ -191,9 +238,6 @@ export function ProductDetailPage({
       if (!active) return;
       setDetail(loadedDetail);
       setProxyStatus(status);
-      if (status.upstreamConfigured && isFirebaseBacked) {
-        setPaymentMethod('card');
-      }
       if (loadedDetail && loadedDetail.variants.length > 0) {
         const firstAvailable =
           loadedDetail.variants.find((v) => v.stock > 0) || loadedDetail.variants[0];
@@ -568,6 +612,12 @@ export function ProductDetailPage({
       return;
     }
 
+    const phoneError = validateCheckoutPhone(shippingPhone);
+    if (phoneError) {
+      setCheckoutError(phoneError);
+      return;
+    }
+
     const resolvedCheckoutEmail = checkoutEmail.trim().toLowerCase();
     if (!resolvedCheckoutEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedCheckoutEmail)) {
       setCheckoutError('Please enter a valid email address for your order and payment receipt.');
@@ -895,9 +945,21 @@ export function ProductDetailPage({
 
   if (loading) {
     return (
-      <div className="max-w-5xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6 animate-pulse">
-        <div className="h-5 w-40 rounded bg-slate-200 dark:bg-slate-800" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="w-full min-h-screen bg-white dark:bg-slate-950">
+        <div className="sticky top-0 z-20 looma-safe-top border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to Marketplace"
+              className="min-h-[40px] min-w-[40px] -ml-2 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <div className="h-4 w-36 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+          </div>
+        </div>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 md:grid-cols-2 gap-6 animate-pulse">
           <div className="aspect-square rounded-2xl bg-slate-100 dark:bg-slate-800" />
           <div className="space-y-4">
             <div className="h-7 w-3/4 rounded bg-slate-200 dark:bg-slate-800" />
@@ -911,24 +973,26 @@ export function ProductDetailPage({
 
   if (!detail) {
     return (
-      <div className="max-w-3xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
-        <Package className="w-10 h-10 mx-auto text-slate-400" aria-hidden="true" />
-        <div className="space-y-1">
-          <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-            Product unavailable
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            This listing may have been unpublished, sold out, or removed by the business.
-          </p>
+      <div className="w-full min-h-screen bg-white dark:bg-slate-950 looma-safe-top">
+        <div className="max-w-3xl mx-auto px-4 py-12 text-center space-y-4">
+          <Package className="w-10 h-10 mx-auto text-slate-400" aria-hidden="true" />
+          <div className="space-y-1">
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+              Product unavailable
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              This listing may have been unpublished, sold out, or removed by the storefront.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[42px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer inline-flex items-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            Back to Marketplace
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[42px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer inline-flex items-center gap-2"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Back to Marketplace
-        </button>
       </div>
     );
   }
@@ -990,20 +1054,32 @@ export function ProductDetailPage({
           couponDiscountCents={couponDiscountCents}
           bagTotalCents={totalCents}
           shippingName={shippingName}
-          onShippingNameChange={setShippingName}
+          onShippingNameChange={(val) => {
+            shippingNameTouchedRef.current = true;
+            setShippingName(val);
+          }}
           customerEmail={checkoutEmail}
           onCustomerEmailChange={(value) => {
             checkoutEmailTouchedRef.current = true;
             setCheckoutEmail(value);
           }}
           shippingPhone={shippingPhone}
-          onShippingPhoneChange={setShippingPhone}
+          onShippingPhoneChange={(val) => {
+            shippingPhoneTouchedRef.current = true;
+            setShippingPhone(val);
+          }}
           shippingAddress={shippingAddress}
           onShippingAddressChange={setShippingAddress}
           shippingCity={shippingCity}
-          onShippingCityChange={setShippingCity}
+          onShippingCityChange={(val) => {
+            shippingCityTouchedRef.current = true;
+            setShippingCity(val);
+          }}
           shippingCountry={shippingCountry}
-          onShippingCountryChange={setShippingCountry}
+          onShippingCountryChange={(val) => {
+            shippingCountryTouchedRef.current = true;
+            setShippingCountry(val);
+          }}
           shippingState={shippingState}
           onShippingStateChange={setShippingState}
           shippingPostalCode={shippingPostalCode}
@@ -1068,38 +1144,56 @@ export function ProductDetailPage({
     );
   }
 
-  const resolvedMapLocation =
-    product.location?.trim() || detail?.store?.location?.trim() || '';
+  const resolvedMapLocation = isMeaningfulMarketplaceLocation(product.location)
+    ? product.location!.trim()
+    : isMeaningfulMarketplaceLocation(detail?.store?.location)
+      ? detail.store.location!.trim()
+      : '';
+  const productBagQty = getProductBagQuantity(bagItems, product.id);
+  const inBag = productBagQty > 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 pb-12">
-      {/* Top Breadcrumb Bar */}
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-2 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Marketplace
-        </button>
+    <div
+      data-testid="product-detail-page"
+      className="w-full min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+    >
+      {/* Single Sticky Header */}
+      <header className="sticky top-0 z-20 looma-safe-top border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to Marketplace"
+            className="min-h-[40px] min-w-[40px] -ml-1 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => void handleShare()}
-          className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Share2 className="w-4 h-4" aria-hidden="true" />
-          {shareCopied ? 'Link copied' : 'Share'}
-        </button>
-      </div>
+          <h1 className="flex-1 min-w-0 font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate text-center sm:text-left">
+            {product.title}
+          </h1>
 
-      {/* Main Product Panel */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
-        <div className="grid grid-cols-1 lg:grid-cols-12">
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            aria-label={shareCopied ? 'Link copied' : 'Share listing'}
+            className="min-h-[40px] min-w-[40px] -mr-1 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            {shareCopied ? (
+              <Check className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Share2 className="w-5 h-5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Flat Open Product Body */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-[calc(6.5rem+var(--looma-safe-bottom,0px))]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
           {/* Gallery */}
-          <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950 p-4 sm:p-6 flex flex-col gap-3">
-            <div className="relative aspect-[4/3] sm:aspect-square rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
+          <div className="lg:col-span-6 space-y-3">
+            <div className="relative aspect-[4/3] sm:aspect-square rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900">
               {gallery[activeImageIndex] ? (
                 <img
                   src={gallery[activeImageIndex]}
@@ -1122,7 +1216,7 @@ export function ProductDetailPage({
             </div>
 
             {gallery.length > 1 && (
-              <div className="grid grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-4 gap-2">
                 {gallery.map((imgUrl, idx) => (
                   <button
                     key={`${imgUrl}_${idx}`}
@@ -1147,67 +1241,28 @@ export function ProductDetailPage({
             )}
           </div>
 
-          {/* Info & Actions */}
-          <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between gap-6">
-            <div className="space-y-5">
-              {/* Business Profile Header Link */}
-              <button
-                type="button"
-                onClick={() => onOpenBusinessProfile(businessSlug)}
-                className="inline-flex items-center gap-2.5 text-left group cursor-pointer"
-              >
-                <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
-                  {businessLogo ? (
-                    <img
-                      src={businessLogo}
-                      alt={businessDisplayName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Store className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 inline-flex items-center gap-1">
-                    <span className="truncate">{businessDisplayName}</span>
-                    {isVerifiedSeller && <VerifiedBadge size={14} />}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    @{businessSlug} · View Business Profile
-                  </p>
-                </div>
-              </button>
-
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="inline-flex items-center gap-1">
-                    <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-                    {product.category}
-                  </span>
-                  {product.condition && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{product.condition}</span>
-                    </>
-                  )}
-                  {product.location && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                        {product.location}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight [text-wrap:balance]">
-                  {product.title}
-                </h1>
+          {/* Info Column */}
+          <div className="lg:col-span-6 space-y-5">
+            {/* Title, Meta & Price */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                  {product.category}
+                </span>
+                {product.condition && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{product.condition}</span>
+                  </>
+                )}
               </div>
 
-              <div className="flex items-baseline gap-3 tabular-nums">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight [text-wrap:balance]">
+                {product.title}
+              </h2>
+
+              <div className="flex items-baseline gap-2.5 tabular-nums pt-0.5">
                 <span className="font-display text-2xl font-bold text-slate-900 dark:text-white">
                   {formatCurrencyCents(effectivePriceCents, product.currency)}
                 </span>
@@ -1227,198 +1282,218 @@ export function ProductDetailPage({
                   {availableStock > 0 ? `${availableStock} in stock` : 'Sold out'}
                 </span>
               </div>
-
-              {/* Variants Selector */}
-              {variants.length > 0 && (
-                <div className="space-y-2 pt-2">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Select option
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {variants.map((variant) => {
-                      const label =
-                        [variant.size, variant.color].filter(Boolean).join(' · ') ||
-                        variant.sku ||
-                        'Standard';
-                      const active = selectedVariant?.id === variant.id;
-                      const soldOut = variant.stock <= 0;
-                      return (
-                        <button
-                          key={variant.id}
-                          type="button"
-                          disabled={soldOut}
-                          onClick={() => setSelectedVariantId(variant.id)}
-                          className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                            active
-                              ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          {label}
-                          {soldOut ? ' (Out)' : ''}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Quantity Stepper */}
-              {availableStock > 0 && (
-                <div className="flex items-center gap-3 pt-1">
-                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Quantity
-                  </span>
-                  <div className="inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
-                    <button
-                      type="button"
-                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      disabled={quantity <= 1}
-                      aria-label="Decrease quantity"
-                      className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <span className="w-9 text-center text-sm font-semibold tabular-nums">
-                      {quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setQuantity((q) => Math.min(availableStock, q + 1))}
-                      disabled={quantity >= availableStock}
-                      aria-label="Increase quantity"
-                      className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Description */}
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Description
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                  {product.description || 'Verified listing from an active Looma Business storefront.'}
-                </p>
-              </div>
             </div>
 
-            {/* CTAs */}
-            <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-              {(() => {
-                const productBagQty = getProductBagQuantity(bagItems, product.id);
-                const inBag = productBagQty > 0;
-                return (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        disabled={availableStock <= 0}
-                        onClick={handleAddToBag}
-                        data-testid="pdp-add-to-bag-button"
-                        className={`min-h-[48px] px-5 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50 ${
-                          inBag
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            : 'bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900'
-                        }`}
-                      >
-                        {availableStock <= 0 ? (
-                          <span>Out of Stock</span>
-                        ) : inBag ? (
-                          <>
-                            <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>In Bag ({productBagQty}) · Add More</span>
-                          </>
-                        ) : (
-                          <>
-                            <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>Add to Bag</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={availableStock <= 0}
-                        onClick={handleOpenCheckout}
-                        className="min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        <span>{isAuthorized ? 'Buy Now & Checkout' : 'Sign in to Buy'}</span>
-                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-
-                    {inBag && (
-                      <div
-                        data-testid="pdp-in-bag-indicator"
-                        className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-300"
-                      >
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          <span>
-                            {bagNotice || `Marked in your bag (${productBagQty})`}
-                          </span>
-                        </span>
-                      </div>
-                    )}
-
-                    {!isOwnListing && (
-                      <button
-                        type="button"
-                        onClick={handleMessageBusiness}
-                        className="w-full min-h-[44px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                        Message Business
-                      </button>
-                    )}
-                  </>
-                );
-              })()}
-
-              <div className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  Orders are fulfilled by{' '}
-                  <button
-                    type="button"
-                    onClick={() => onOpenBusinessProfile(businessSlug)}
-                    className="font-semibold text-slate-800 dark:text-slate-200 hover:underline cursor-pointer"
-                  >
-                    {businessDisplayName}
-                  </button>
-                  . Inventory is verified prior to checkout.
-                </span>
-              </div>
-
-              {resolvedMapLocation && (
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                      <MapPin className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                      <span>Seller area: {resolvedMapLocation}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowStoreMap((prev) => !prev)}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                    >
-                      {showStoreMap ? 'Hide map' : 'View on Google Maps'}
-                    </button>
-                  </div>
-                  {showStoreMap && (
-                    <LoomaMapsProvider>
-                      <ProductStoreLocationMap
-                        storeName={businessDisplayName}
-                        locationText={resolvedMapLocation}
-                      />
-                    </LoomaMapsProvider>
+            {/* Seller Row: Avatar, Name, @handle, and compact Message icon button */}
+            <div className="flex items-center justify-between gap-3 py-3 border-y border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => onOpenBusinessProfile(businessSlug)}
+                className="flex items-center gap-2.5 text-left min-w-0 flex-1 group cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                  {businessLogo && !storeLogoFailed ? (
+                    <img
+                      src={businessLogo}
+                      alt={businessDisplayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setStoreLogoFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Store className="w-4 h-4 text-slate-500" aria-hidden="true" />
                   )}
                 </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 inline-flex items-center gap-1 max-w-full">
+                    <span className="truncate">{businessDisplayName}</span>
+                    {isVerifiedSeller && <VerifiedBadge size={14} />}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    @{businessSlug}
+                  </p>
+                </div>
+              </button>
+
+              {!isOwnListing && (
+                <button
+                  type="button"
+                  onClick={handleMessageBusiness}
+                  aria-label="Message store"
+                  data-testid="pdp-message-store-icon-btn"
+                  className="min-h-[40px] min-w-[40px] rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                </button>
               )}
             </div>
+
+            {/* Variants Selector — hidden when 0 or 1 option */}
+            {variants.length > 1 && (
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Select option
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {variants.map((variant) => {
+                    const label =
+                      [variant.size, variant.color].filter(Boolean).join(' · ') ||
+                      variant.sku ||
+                      'Standard';
+                    const active = selectedVariant?.id === variant.id;
+                    const soldOut = variant.stock <= 0;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={soldOut}
+                        onClick={() => setSelectedVariantId(variant.id)}
+                        className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          active
+                            ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        {label}
+                        {soldOut ? ' (Out)' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Quantity Stepper */}
+            {availableStock > 0 && (
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Quantity
+                </span>
+                <div className="inline-flex items-center rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    disabled={quantity <= 1}
+                    aria-label="Decrease quantity"
+                    className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <span className="w-9 text-center text-sm font-semibold tabular-nums">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuantity((q) => Math.min(availableStock, q + 1))}
+                    disabled={quantity >= availableStock}
+                    aria-label="Increase quantity"
+                    className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {inBag && (
+              <div
+                data-testid="pdp-in-bag-indicator"
+                className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-300 font-semibold"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {bagNotice || `${productBagQty} ${productBagQty === 1 ? 'item' : 'items'} in your bag`}
+                </span>
+              </div>
+            )}
+
+            {/* Description */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Description
+              </h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+                {product.description || 'Verified listing from an active Looma storefront.'}
+              </p>
+            </div>
+
+            {/* Single Meaningful Location Row with Maps Link */}
+            {resolvedMapLocation && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{resolvedMapLocation}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStoreMap((prev) => !prev)}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    {showStoreMap ? 'Hide map' : 'View on Google Maps'}
+                  </button>
+                </div>
+                {showStoreMap && (
+                  <LoomaMapsProvider>
+                    <ProductStoreLocationMap
+                      storeName={businessDisplayName}
+                      locationText={resolvedMapLocation}
+                    />
+                  </LoomaMapsProvider>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Sticky Bottom Action Bar (above gesture bar) */}
+      <div
+        data-testid="pdp-sticky-bottom-bar"
+        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md looma-safe-footer-bar"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
+          <div className="min-w-0 shrink-0 tabular-nums">
+            <p className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white leading-tight">
+              {formatCurrencyCents(effectivePriceCents * quantity, product.currency)}
+            </p>
+            {quantity > 1 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {quantity} × {formatCurrencyCents(effectivePriceCents, product.currency)}
+              </p>
+            )}
+          </div>
+
+          <div className="flex-1 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={availableStock <= 0}
+              onClick={handleAddToBag}
+              data-testid="pdp-add-to-bag-button"
+              className="min-h-[44px] px-3.5 sm:px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 whitespace-nowrap"
+            >
+              {inBag ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>In Bag ({productBagQty})</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Add to Bag</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={availableStock <= 0}
+              onClick={handleOpenCheckout}
+              data-testid="pdp-buy-now-button"
+              className="min-h-[44px] px-4 sm:px-6 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center cursor-pointer transition-colors whitespace-nowrap"
+            >
+              {availableStock <= 0 ? 'Sold out' : isAuthorized ? 'Buy Now' : 'Sign in to Buy'}
+            </button>
           </div>
         </div>
       </div>

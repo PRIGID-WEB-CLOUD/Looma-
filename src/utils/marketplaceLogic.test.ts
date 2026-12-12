@@ -19,6 +19,7 @@ import {
   computeMarketplaceCheckoutTotalCents,
   computeMarketplaceCouponDiscountCents,
   createCheckoutAttemptKey,
+  excludeHeroProductsFromCatalog,
   filterMarketplaceProducts,
   filterVisibleBuyerOrders,
   formatListingTimestamp,
@@ -27,22 +28,29 @@ import {
   getProductBagQuantity,
   getSuggestedStorefronts,
   interpretUpstreamBuyerDeleteResponse,
+  isMeaningfulMarketplaceLocation,
   isPaidOnlineOrderRequiringRefund,
   mergeMarketplaceOrders,
   mergeMarketplaceProducts,
   mergeMarketplaceStores,
+  parseProfileLocationForCheckout,
   readMarketplaceBag,
   removeMarketplaceOrderById,
   removeRecentSearch,
+  resolveAvailableCheckoutPaymentMethodIds,
+  resolveCheckoutContactDefaults,
   resolveListingImages,
   resolveMarketplaceInboxEntries,
   resolveSellerSummary,
   sanitizeBuyerOrderErrorMessage,
   selectHeroShowcaseProducts,
+  shouldShowFeaturedStorefronts,
   toggleStringListItem,
   upsertRecentSearch,
+  validateCheckoutPhone,
   writeMarketplaceBag,
 } from './marketplaceLogic';
+import { resolveCountryOption } from './countries';
 import {
   DEFAULT_MARKETPLACE_MOTHER_CATEGORIES,
   isDefaultMotherCategory,
@@ -1109,3 +1117,302 @@ test('interpretUpstreamBuyerDeleteResponse classifies 404/Order not found cleanl
     "Couldn't delete this order"
   );
 });
+
+test('isMeaningfulMarketplaceLocation hides placeholders such as Global Atelier and Earth', () => {
+  assert.equal(isMeaningfulMarketplaceLocation('Global Atelier'), false);
+  assert.equal(isMeaningfulMarketplaceLocation('Earth'), false);
+  assert.equal(isMeaningfulMarketplaceLocation('Looma Community'), false);
+  assert.equal(isMeaningfulMarketplaceLocation('   '), false);
+  assert.equal(isMeaningfulMarketplaceLocation('Accra, Ghana'), true);
+  assert.equal(isMeaningfulMarketplaceLocation('Asamankese'), true);
+});
+
+test('parseProfileLocationForCheckout maps country names out of city and extracts real city names', () => {
+  assert.deepEqual(parseProfileLocationForCheckout('Ghana', resolveCountryOption), {
+    city: '',
+    countryCode: 'GH',
+  });
+  assert.deepEqual(parseProfileLocationForCheckout('GH', resolveCountryOption), {
+    city: '',
+    countryCode: 'GH',
+  });
+  assert.deepEqual(parseProfileLocationForCheckout('Accra, Ghana', resolveCountryOption), {
+    city: 'Accra',
+    countryCode: 'GH',
+  });
+  assert.deepEqual(parseProfileLocationForCheckout('Earth', resolveCountryOption), {
+    city: '',
+    countryCode: '',
+  });
+  assert.deepEqual(parseProfileLocationForCheckout('Kumasi', resolveCountryOption), {
+    city: 'Kumasi',
+    countryCode: '',
+  });
+
+  const defaults = resolveCheckoutContactDefaults({
+    profile: { displayName: 'Kwaku Mensah', location: 'Ghana' },
+    accountEmail: 'kwaku@example.com',
+    savedPhone: '+233 24 555 0101',
+    resolveCountry: resolveCountryOption,
+  });
+  assert.equal(defaults.shippingName, 'Kwaku Mensah');
+  assert.equal(defaults.email, 'kwaku@example.com');
+  assert.equal(defaults.phone, '+233 24 555 0101');
+  assert.equal(defaults.city, '');
+  assert.equal(defaults.countryCode, 'GH');
+});
+
+test('validateCheckoutPhone reports concise inline validation messages', () => {
+  assert.equal(validateCheckoutPhone(''), 'Enter your phone number');
+  assert.equal(validateCheckoutPhone('12345'), 'Enter a valid phone number');
+  assert.equal(validateCheckoutPhone('+233 24 000 1234'), null);
+});
+
+test('Explore visibility helpers enforce 3+ storefronts rule and exclude hero items from Today picks', () => {
+  assert.equal(shouldShowFeaturedStorefronts(0, false), false);
+  assert.equal(shouldShowFeaturedStorefronts(2, false), false);
+  assert.equal(shouldShowFeaturedStorefronts(3, false), true);
+  assert.equal(shouldShowFeaturedStorefronts(5, true), false);
+
+  const filtered = excludeHeroProductsFromCatalog(PRODUCTS, ['p1'], false);
+  assert.deepEqual(
+    filtered.map((p) => p.id),
+    ['p2']
+  );
+  // Active filter keeps matching products visible
+  const filteredWithActive = excludeHeroProductsFromCatalog(PRODUCTS, ['p1'], true);
+  assert.equal(filteredWithActive.length, 2);
+});
+
+test('resolveAvailableCheckoutPaymentMethodIds hides Card & Mobile Money unless active gateway exists', () => {
+  assert.deepEqual(
+    resolveAvailableCheckoutPaymentMethodIds({
+      upstreamConfigured: true,
+      activeProvidersCount: 0,
+      codAvailable: true,
+      walletAvailable: false,
+    }),
+    ['cod']
+  );
+  assert.deepEqual(
+    resolveAvailableCheckoutPaymentMethodIds({
+      upstreamConfigured: false,
+      activeProvidersCount: 2,
+      codAvailable: true,
+      walletAvailable: true,
+    }),
+    ['cod', 'wallet']
+  );
+  assert.deepEqual(
+    resolveAvailableCheckoutPaymentMethodIds({
+      upstreamConfigured: true,
+      activeProvidersCount: 1,
+      codAvailable: false,
+      walletAvailable: false,
+    }),
+    ['card']
+  );
+  assert.deepEqual(
+    resolveAvailableCheckoutPaymentMethodIds({
+      upstreamConfigured: true,
+      activeProvidersCount: 0,
+      codAvailable: false,
+      walletAvailable: false,
+    }),
+    []
+  );
+});
+
+test('resolveMarketplaceCatalogUiState shows skeleton while loading and only shows empty on succeeded 0 results', async () => {
+  const { resolveMarketplaceCatalogUiState } = await import('./marketplaceLogic');
+
+  // Initial loading never flashes empty state
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'loading',
+      firestoreState: 'idle',
+      isOffline: false,
+      totalProductsCount: 0,
+      filteredProductsCount: 0,
+      hasActiveFilter: false,
+    }),
+    'loading'
+  );
+
+  // If one source succeeded with 0 while the other is still loading, stay loading
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'loading',
+      firestoreState: 'succeeded',
+      isOffline: false,
+      totalProductsCount: 0,
+      filteredProductsCount: 0,
+      hasActiveFilter: false,
+    }),
+    'loading'
+  );
+
+  // Request failed with no cached items -> error (never "No listings available yet")
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'failed',
+      firestoreState: 'succeeded',
+      isOffline: false,
+      totalProductsCount: 0,
+      filteredProductsCount: 0,
+      hasActiveFilter: false,
+    }),
+    'error'
+  );
+
+  // Offline with no cached items -> error
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'idle',
+      firestoreState: 'idle',
+      isOffline: true,
+      totalProductsCount: 0,
+      filteredProductsCount: 0,
+      hasActiveFilter: false,
+    }),
+    'error'
+  );
+
+  // Request failed or offline while cached products exist -> error_with_cached so listings stay visible
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'failed',
+      firestoreState: 'succeeded',
+      isOffline: false,
+      totalProductsCount: 2,
+      filteredProductsCount: 2,
+      hasActiveFilter: false,
+    }),
+    'error_with_cached'
+  );
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'idle',
+      firestoreState: 'succeeded',
+      isOffline: true,
+      totalProductsCount: 2,
+      filteredProductsCount: 2,
+      hasActiveFilter: false,
+    }),
+    'error_with_cached'
+  );
+
+  // Active filter narrowing results to 0 while succeeded -> empty_filtered
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'succeeded',
+      firestoreState: 'succeeded',
+      isOffline: false,
+      totalProductsCount: 2,
+      filteredProductsCount: 0,
+      hasActiveFilter: true,
+    }),
+    'empty_filtered'
+  );
+
+  // Succeeded cleanly with 0 results while online -> empty
+  assert.equal(
+    resolveMarketplaceCatalogUiState({
+      upstreamState: 'succeeded',
+      firestoreState: 'succeeded',
+      isOffline: false,
+      totalProductsCount: 0,
+      filteredProductsCount: 0,
+      hasActiveFilter: false,
+    }),
+    'empty'
+  );
+});
+
+test('computeMarketplaceInboxUnreadCount counts unread messages across marketplace buying and selling threads without double counting', async () => {
+  const { computeMarketplaceInboxUnreadCount } = await import('./marketplaceLogic');
+
+  const count = computeMarketplaceInboxUnreadCount({
+    currentUid: BASE_USER.uid,
+    canUseBusinessSellerTools: true,
+    buyerOrders: [],
+    sellerOrders: [],
+    threads: [
+      {
+        id: 't_buy',
+        memberIds: [BASE_USER.uid, 'seller_1'],
+        isGroup: false,
+        lastMessageText: '[Looma Vase] Yes it ships tomorrow!',
+        lastMessageSenderId: 'seller_1',
+        updatedAtMs: 5000,
+      },
+      {
+        id: 't_sell',
+        memberIds: [BASE_USER.uid, 'buyer_1'],
+        isGroup: false,
+        lastMessageText: 'Is this still available?',
+        lastMessageSenderId: 'buyer_1',
+        updatedAtMs: 6000,
+      },
+      {
+        id: 't_read',
+        memberIds: [BASE_USER.uid, 'seller_2'],
+        isGroup: false,
+        lastMessageText: 'Thanks!',
+        lastMessageSenderId: 'seller_2',
+        updatedAtMs: 4000,
+      },
+    ] as never,
+    products: PRODUCTS,
+    stores: [STORE_A],
+    knownUsers: [BASE_USER],
+    threadHints: [
+      { partnerUid: 'seller_1', role: 'buying', listingTitle: 'Looma Vase', updatedAtMs: 5000 },
+      { partnerUid: 'seller_2', role: 'buying', listingTitle: 'Looma Vase', updatedAtMs: 4000 },
+      { partnerUid: 'buyer_1', role: 'selling', listingTitle: 'Kente Scarf', updatedAtMs: 6000 },
+    ],
+    localReadAtByChat: {
+      t_read: 4500,
+    },
+    messagesByChat: {
+      t_buy: [
+        {
+          id: 'm1',
+          chatId: 't_buy',
+          memberIds: [BASE_USER.uid, 'seller_1'],
+          senderId: 'seller_1',
+          senderName: 'Seller',
+          senderAvatar: '',
+          text: 'Yes',
+          createdAtMs: 4800,
+        },
+        {
+          id: 'm2',
+          chatId: 't_buy',
+          memberIds: [BASE_USER.uid, 'seller_1'],
+          senderId: 'seller_1',
+          senderName: 'Seller',
+          senderAvatar: '',
+          text: 'Ships tomorrow',
+          createdAtMs: 5000,
+        },
+      ],
+      t_sell: [
+        {
+          id: 'm3',
+          chatId: 't_sell',
+          memberIds: [BASE_USER.uid, 'buyer_1'],
+          senderId: 'buyer_1',
+          senderName: 'Buyer',
+          senderAvatar: '',
+          text: 'Available?',
+          createdAtMs: 6000,
+        },
+      ],
+    },
+  });
+
+  assert.equal(count, 3);
+});
+
+

@@ -15,7 +15,7 @@ export function FeedPostSkeleton() {
     <div
       data-testid="feed-post-skeleton"
       aria-hidden="true"
-      className={`rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 ${PULSE}`}
+      className={`bg-white dark:bg-slate-950 md:dark:bg-slate-900 px-4 py-4 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-5 space-y-4 ${PULSE}`}
     >
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
@@ -49,11 +49,11 @@ export function FeedSkeleton() {
       role="status"
       aria-label="Loading feed"
       data-testid="skeleton-feed"
-      className="space-y-4"
+      className="divide-y divide-slate-200/80 dark:divide-slate-800/80 md:divide-y-0 md:space-y-4"
     >
       {/* Stories strip skeleton */}
       <div
-        className={`rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-3.5 overflow-hidden ${PULSE}`}
+        className={`bg-white dark:bg-slate-950 md:dark:bg-slate-900 px-4 py-3 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-4 flex items-center gap-3.5 overflow-hidden ${PULSE}`}
       >
         {[1, 2, 3, 4, 5, 6].map((n) => (
           <div key={n} className="flex flex-col items-center gap-1.5 shrink-0">

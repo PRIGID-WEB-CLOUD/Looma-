@@ -10,6 +10,7 @@ export interface PostCategoryRecord {
 }
 
 export type ThemeMode = 'light' | 'dark';
+export type ThemePreference = 'light' | 'dark' | 'system';
 
 export type TabId =
   | 'feed'
@@ -56,7 +57,7 @@ export interface UserPrivateSettings {
   uid: string;
   email: string;
   pushEnabled: boolean;
-  themePreference: ThemeMode;
+  themePreference: ThemePreference;
   notifyLikes: boolean;
   notifyComments: boolean;
   notifyMessages: boolean;

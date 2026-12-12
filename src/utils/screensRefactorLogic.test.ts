@@ -3,12 +3,21 @@ import test from 'node:test';
 import type { ChatThread, PostComment, UserProfile } from '../types/social';
 import {
   computePersonalThreadUnreadCount,
+  filterConnectionsPeople,
   formatActivityNotificationDisplay,
   formatConversationListPreview,
+  formatCountWithNoun,
   getCommentThreadReplyDisplay,
+  getConnectionPrimaryAction,
+  getConnectionsEmptyState,
+  getMeaningfulTopics,
+  getProfileStatItems,
+  getProfileTabs,
   groupNotificationsByTime,
+  isMeaningfulLocation,
   isUnresolvedDirectThread,
   isViewerOwnComment,
+  shouldShowStickyProfileHeader,
 } from './screensRefactorLogic';
 import { formatMissedCallMessage } from './socialLogic';
 import { buildUnifiedConversationList } from './unifiedMessaging';
@@ -300,3 +309,161 @@ test('Unresolved DM threads are hidden and pinned chats sort to top with unread 
   });
   assert.equal(unreadCount, 1);
 });
+
+test('Connections plurals format singular and plural follower counts cleanly', () => {
+  assert.equal(formatCountWithNoun(0, 'follower'), '0 followers');
+  assert.equal(formatCountWithNoun(1, 'follower'), '1 follower');
+  assert.equal(formatCountWithNoun(2, 'follower'), '2 followers');
+  assert.equal(formatCountWithNoun(1, 'Follower'), '1 Follower');
+  assert.equal(formatCountWithNoun(5, 'Follower'), '5 Followers');
+});
+
+test('Connections placeholder location filtering hides empty or placeholder locations like Earth', () => {
+  assert.equal(isMeaningfulLocation(''), false);
+  assert.equal(isMeaningfulLocation('   '), false);
+  assert.equal(isMeaningfulLocation('Earth'), false);
+  assert.equal(isMeaningfulLocation('earth'), false);
+  assert.equal(isMeaningfulLocation('Looma Network'), false);
+  assert.equal(isMeaningfulLocation('San Francisco, CA'), true);
+});
+
+test('Connections primary action resolves Follow back, Following (confirm), and Follow correctly', () => {
+  assert.deepEqual(
+    getConnectionPrimaryAction({ isFollowing: true, isFollower: false }),
+    { kind: 'following', label: 'Following', requiresConfirm: true }
+  );
+  assert.deepEqual(
+    getConnectionPrimaryAction({ isFollowing: true, isFollower: true }),
+    { kind: 'following', label: 'Following', requiresConfirm: true }
+  );
+  assert.deepEqual(
+    getConnectionPrimaryAction({ isFollowing: false, isFollower: true }),
+    { kind: 'follow_back', label: 'Follow back', requiresConfirm: false }
+  );
+  assert.deepEqual(
+    getConnectionPrimaryAction({ isFollowing: false, isFollower: false }),
+    { kind: 'follow', label: 'Follow', requiresConfirm: false }
+  );
+});
+
+test('Connections empty states and search filter respect blocked users and exact labels', () => {
+  assert.equal(
+    getConnectionsEmptyState({ tab: 'followers', searchQuery: '' }),
+    'No followers yet'
+  );
+  assert.equal(
+    getConnectionsEmptyState({ tab: 'following', searchQuery: '' }),
+    "You're not following anyone yet"
+  );
+  assert.equal(
+    getConnectionsEmptyState({ tab: 'friends', searchQuery: '' }),
+    'No mutual connections yet'
+  );
+
+  const users: UserProfile[] = [
+    {
+      uid: 'u1',
+      displayName: 'Maya Lin',
+      handle: 'maya',
+      bio: 'Architect in studio',
+      avatarUrl: '',
+      location: 'Earth',
+      interests: ['SecretTopic'],
+      onboardingCompleted: true,
+      followersCount: 1,
+      followingCount: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      uid: 'u2',
+      displayName: 'Blocked Person',
+      handle: 'blocked',
+      bio: 'Should be hidden',
+      avatarUrl: '',
+      location: 'Seattle, WA',
+      interests: [],
+      onboardingCompleted: true,
+      followersCount: 0,
+      followingCount: 0,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+  ];
+
+  // Blocked users excluded
+  assert.deepEqual(
+    filterConnectionsPeople(users, '', ['u2']).map((u) => u.uid),
+    ['u1']
+  );
+  // Placeholder location ("Earth") and removed topics are not matched
+  assert.equal(filterConnectionsPeople(users, 'Earth', ['u2']).length, 0);
+  assert.equal(filterConnectionsPeople(users, 'SecretTopic', ['u2']).length, 0);
+  // Real name/handle/bio matches work
+  assert.deepEqual(
+    filterConnectionsPeople(users, 'maya', ['u2']).map((u) => u.uid),
+    ['u1']
+  );
+});
+
+test('Profile topics filter removes empty and placeholder values while preserving real user topics', () => {
+  assert.deepEqual(getMeaningfulTopics([]), []);
+  assert.deepEqual(getMeaningfulTopics(undefined), []);
+  assert.deepEqual(getMeaningfulTopics(['', '  ', 'none', 'N/A', '-']), []);
+  assert.deepEqual(
+    getMeaningfulTopics(['Design', '  Architecture ', 'design', '']),
+    ['Design', 'Architecture']
+  );
+});
+
+test('Profile placeholder locations also hide Global Atelier and similar defaults', () => {
+  assert.equal(isMeaningfulLocation('Global Atelier'), false);
+  assert.equal(isMeaningfulLocation('Planet Earth'), false);
+  assert.equal(isMeaningfulLocation('Accra, Ghana'), true);
+});
+
+test('Profile stats row formats Posts, Followers, Following, Mutual with correct plurals and Connections tab mapping', () => {
+  const singular = getProfileStatItems({
+    postsCount: 1,
+    followersCount: 1,
+    followingCount: 1,
+    mutualCount: 1,
+  });
+  assert.deepEqual(singular, [
+    { id: 'posts', count: 1, label: 'Post' },
+    { id: 'followers', count: 1, label: 'Follower', connectionsTab: 'followers' },
+    { id: 'following', count: 1, label: 'Following', connectionsTab: 'following' },
+    { id: 'mutual', count: 1, label: 'Mutual', connectionsTab: 'friends' },
+  ]);
+
+  const plural = getProfileStatItems({
+    postsCount: 0,
+    followersCount: 12,
+    followingCount: 4,
+    mutualCount: 3,
+  });
+  assert.equal(plural[0].label, 'Posts');
+  assert.equal(plural[1].label, 'Followers');
+  assert.equal(plural[2].label, 'Following');
+  assert.equal(plural[3].label, 'Mutual');
+});
+
+test('Profile tabs omit counts and show Saved only for owner profile', () => {
+  assert.deepEqual(getProfileTabs(true), [
+    { id: 'posts', label: 'Posts' },
+    { id: 'media', label: 'Media' },
+    { id: 'saved', label: 'Saved' },
+  ]);
+  assert.deepEqual(getProfileTabs(false), [
+    { id: 'posts', label: 'Posts' },
+    { id: 'media', label: 'Media' },
+  ]);
+});
+
+test('Sticky profile header activates once the profile header scrolls past the sticky bar', () => {
+  assert.equal(shouldShowStickyProfileHeader(220, 52), false);
+  assert.equal(shouldShowStickyProfileHeader(53, 52), false);
+  assert.equal(shouldShowStickyProfileHeader(52, 52), true);
+  assert.equal(shouldShowStickyProfileHeader(-10, 52), true);
+});
+

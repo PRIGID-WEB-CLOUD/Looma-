@@ -3,13 +3,20 @@ import { PushNotifications, type Token, type PushNotificationSchema } from '@cap
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import {
+  checkPermission,
   clearNativeIncomingCallNotification,
   isNativePlatformRuntime,
+  openPermissionSettings,
   requestPermission,
   triggerNativeIncomingCallNotification,
 } from '../utils/permissions';
 
-export type PushPermissionState = 'default' | 'granted' | 'denied' | 'unsupported';
+export type PushPermissionState =
+  | 'default'
+  | 'granted'
+  | 'denied'
+  | 'blocked'
+  | 'unsupported';
 
 let cachedNativeNotificationState: PushPermissionState | null = null;
 let pushListenersInitialized = false;
@@ -26,6 +33,9 @@ export function getPushPermissionState(): PushPermissionState {
   if (!('Notification' in window)) {
     return isNativePlatformRuntime() ? 'default' : 'unsupported';
   }
+  if (window.Notification.permission === 'denied') {
+    return 'blocked';
+  }
   return window.Notification.permission;
 }
 
@@ -37,6 +47,15 @@ export async function syncNativePushPermissionState(): Promise<PushPermissionSta
     return getPushPermissionState();
   }
   try {
+    const nativeRes = await checkPermission('notifications');
+    if (nativeRes === 'granted') {
+      cachedNativeNotificationState = 'granted';
+      return 'granted';
+    }
+    if (nativeRes === 'blocked') {
+      cachedNativeNotificationState = 'blocked';
+      return 'blocked';
+    }
     const status = await PushNotifications.checkPermissions();
     const state: PushPermissionState =
       status.receive === 'granted'
@@ -59,7 +78,11 @@ export async function requestPushPermission(): Promise<PushPermissionState> {
   if (isNativePlatformRuntime()) {
     const res = await requestPermission('notifications');
     const state: PushPermissionState =
-      res === 'granted' ? 'granted' : res === 'denied' || res === 'blocked' ? 'denied' : 'default';
+      res === 'granted'
+        ? 'granted'
+        : res === 'blocked'
+          ? 'blocked'
+          : 'denied';
     cachedNativeNotificationState = state;
     return state;
   }
@@ -70,7 +93,12 @@ export async function requestPushPermission(): Promise<PushPermissionState> {
 
   const res = await requestPermission('notifications');
   if (res === 'granted') return 'granted';
+  if (res === 'blocked') return 'blocked';
   return 'denied';
+}
+
+export async function openNotificationAppSettings(): Promise<boolean> {
+  return openPermissionSettings();
 }
 
 function makeTokenDocId(token: string): string {

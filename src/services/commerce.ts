@@ -94,6 +94,7 @@ export async function fetchCommerceProxyStatus(): Promise<CommerceProxyStatus> {
         upstreamConfigured: false,
         ssoConfigured: false,
         adminDashboardUrl: null,
+        reachabilityError: res.status >= 500 || res.status === 0,
       };
     }
     return (await res.json()) as CommerceProxyStatus;
@@ -103,6 +104,7 @@ export async function fetchCommerceProxyStatus(): Promise<CommerceProxyStatus> {
       upstreamConfigured: false,
       ssoConfigured: false,
       adminDashboardUrl: null,
+      reachabilityError: true,
     };
   }
 }
@@ -145,6 +147,53 @@ export function invalidateCommerceCache(prefix: string = 'commerce:'): void {
   loomaClientCache.invalidatePrefix(prefix);
 }
 
+const MARKETPLACE_CATALOG_SNAPSHOT_KEY = 'looma_marketplace_catalog_cache_v1';
+
+export function readCachedMarketplaceCatalog(): {
+  stores: MarketplaceStore[];
+  products: MarketplaceProduct[];
+} | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(MARKETPLACE_CATALOG_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      stores?: unknown;
+      products?: unknown;
+    } | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const stores = Array.isArray(parsed.stores)
+      ? (parsed.stores as MarketplaceStore[])
+      : [];
+    const products = Array.isArray(parsed.products)
+      ? (parsed.products as MarketplaceProduct[])
+      : [];
+    if (stores.length === 0 && products.length === 0) return null;
+    return { stores, products };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedMarketplaceCatalog(
+  stores: MarketplaceStore[],
+  products: MarketplaceProduct[]
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      MARKETPLACE_CATALOG_SNAPSHOT_KEY,
+      JSON.stringify({
+        stores: stores.slice(0, 60),
+        products: products.slice(0, 160),
+        cachedAtMs: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export async function fetchUpstreamMarketplaceCatalog(
   storeIdOrSlug?: string,
   options?: { forceRefresh?: boolean }
@@ -152,25 +201,31 @@ export async function fetchUpstreamMarketplaceCatalog(
   ok: boolean;
   stores?: MarketplaceStore[];
   products?: MarketplaceProduct[];
+  error?: string;
+  isNetworkError?: boolean;
 }> {
   const cleanStore = (storeIdOrSlug || '').trim();
   const cacheKey = `commerce:catalog:${cleanStore || 'all'}`;
-  return loomaClientCache.getOrFetch(
-    cacheKey,
-    async () => {
-      try {
-        const productsUrl = cleanStore
-          ? `/api/marketplace/products?store=${encodeURIComponent(cleanStore)}`
-          : '/api/marketplace/products';
-        const headers = await buildAuthHeaders();
-        const [storesRes, productsRes] = await Promise.all([
-          fetch('/api/marketplace/stores', { method: 'GET', headers }),
-          fetch(productsUrl, { method: 'GET', headers }),
-        ]);
-
-    if (!storesRes.ok && !productsRes.ok) {
-      return { ok: false };
+  if (!options?.forceRefresh) {
+    const cached = loomaClientCache.get<{
+      ok: boolean;
+      stores?: MarketplaceStore[];
+      products?: MarketplaceProduct[];
+    }>(cacheKey, { persist: true });
+    if (cached?.ok) {
+      return cached;
     }
+  }
+
+  try {
+    const productsUrl = cleanStore
+      ? `/api/marketplace/products?store=${encodeURIComponent(cleanStore)}`
+      : '/api/marketplace/products';
+    const headers = await buildAuthHeaders();
+    const [storesRes, productsRes] = await Promise.all([
+      fetch('/api/marketplace/stores', { method: 'GET', headers }),
+      fetch(productsUrl, { method: 'GET', headers }),
+    ]);
 
     let mappedStores: MarketplaceStore[] | undefined;
     if (storesRes.ok) {
@@ -193,45 +248,67 @@ export async function fetchUpstreamMarketplaceCatalog(
       }
     }
 
-    let mappedProducts: MarketplaceProduct[] | undefined;
-    if (productsRes.ok) {
-      const prodPayload = (await productsRes.json().catch(() => null)) as
-        | { products?: Array<Record<string, unknown>> }
-        | Array<Record<string, unknown>>
-        | null;
-      const rawProducts = Array.isArray(prodPayload)
-        ? prodPayload
-        : Array.isArray(prodPayload?.products)
-          ? prodPayload.products
-          : [];
-      mappedProducts = rawProducts
-        .map((raw) => {
-          const id = typeof raw.id === 'string' ? raw.id : '';
-          if (!id) return null;
-          return mapProductDoc(id, {
-            ...raw,
-            status: typeof raw.status === 'string' ? raw.status : 'ACTIVE',
-          });
-        })
-        .filter((item): item is MarketplaceProduct => Boolean(item));
+    if (!productsRes.ok) {
+      return {
+        ok: false,
+        ...(mappedStores ? { stores: mappedStores } : {}),
+        error: "Can't load listings",
+        isNetworkError: productsRes.status >= 500 || productsRes.status === 0,
+      };
     }
 
-        return {
-          ok: true,
-          stores: mappedStores,
-          products: mappedProducts,
-        };
-      } catch {
-        return { ok: false };
-      }
-    },
-    {
+    const prodPayload = (await productsRes.json().catch(() => null)) as
+      | { products?: Array<Record<string, unknown>> }
+      | Array<Record<string, unknown>>
+      | null;
+    const rawProducts = Array.isArray(prodPayload)
+      ? prodPayload
+      : Array.isArray(prodPayload?.products)
+        ? prodPayload.products
+        : null;
+
+    if (!rawProducts) {
+      return {
+        ok: false,
+        ...(mappedStores ? { stores: mappedStores } : {}),
+        error: "Can't load listings",
+      };
+    }
+
+    const mappedProducts = rawProducts
+      .map((raw) => {
+        const id = typeof raw.id === 'string' ? raw.id : '';
+        if (!id) return null;
+        return mapProductDoc(id, {
+          ...raw,
+          status: typeof raw.status === 'string' ? raw.status : 'ACTIVE',
+        });
+      })
+      .filter((item): item is MarketplaceProduct => Boolean(item));
+
+    const result = {
+      ok: true,
+      stores: mappedStores,
+      products: mappedProducts,
+    };
+
+    loomaClientCache.set(cacheKey, result, {
       ttlMs: 45_000,
       staleWhileRevalidateMs: 5 * 60_000,
       persist: true,
-      forceRefresh: options?.forceRefresh,
+    });
+    if (!cleanStore) {
+      writeCachedMarketplaceCatalog(mappedStores || [], mappedProducts);
     }
-  );
+
+    return result;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Can't load listings",
+      isNetworkError: true,
+    };
+  }
 }
 
 export async function fetchBusinessShopProducts(input: {

@@ -1,22 +1,35 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
+import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
+import {
+  AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  Bell,
+  BellOff,
   Camera,
   Check,
-  Lock,
+  Loader2,
   LogOut,
+  Monitor,
   Moon,
-  ShieldCheck,
   Sun,
-  Trash2,
 } from 'lucide-react';
-import type { PushPermissionState } from '../services/notifications';
+import {
+  openNotificationAppSettings,
+  type PushPermissionState,
+} from '../services/notifications';
 import type {
   MessagePrivacy,
   ProfileVisibility,
   ThemeMode,
+  ThemePreference,
   UserPrivateSettings,
   UserProfile,
   VerificationRequest,
@@ -27,6 +40,18 @@ import {
   uploadMediaToCloudflareR2,
 } from '../services/storage';
 import { validateProfileInput } from '../utils/socialLogic';
+import { isNativePlatformRuntime } from '../utils/permissions';
+import {
+  canSubmitAccountDeletion,
+  hasUnsavedProfileChanges,
+  isBareCountryLocation,
+  normalizeHandleDraft,
+  resolveNotificationSectionState,
+  sanitizeCityNeighborhoodLocation,
+  validateHandleDraft,
+  type DeleteConfirmationMethod,
+  type HandleAvailabilityStatus,
+} from '../utils/settingsLogic';
 import { Avatar } from './Avatar';
 import { VerifiedBadge } from './VerifiedBadge';
 import type { LegalDocId } from '../utils/legalLogic';
@@ -35,13 +60,17 @@ interface ProfileSettingsViewProps {
   profile: UserProfile;
   privateSettings: UserPrivateSettings;
   accountEmail?: string | null;
+  hasPasswordProvider?: boolean;
   theme: ThemeMode;
+  themePreference: ThemePreference;
   pushPermission: PushPermissionState;
   categories?: string[];
-  onSetTheme: (theme: ThemeMode) => void;
+  onSetTheme: (theme: ThemePreference) => void;
   onEnablePush: () => Promise<PushPermissionState>;
+  onRefreshPushPermission?: () => Promise<PushPermissionState>;
+  onCheckHandleAvailability?: (handle: string) => Promise<'available' | 'taken'>;
   onLogout: () => Promise<void>;
-  onDeleteAccount?: () => Promise<void>;
+  onDeleteAccount?: (options?: { password?: string }) => Promise<void>;
   onOpenLegal?: (docId: LegalDocId) => void;
   onUpdateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   onUpdatePrivateSettings: (
@@ -67,6 +96,7 @@ interface SwitchRowProps {
   label: string;
   description: string;
   checked: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }
 
@@ -75,18 +105,25 @@ function SwitchRow({
   label,
   description,
   checked,
+  disabled = false,
   onToggle,
 }: SwitchRowProps) {
   return (
-    <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+    <div
+      className={`flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0 transition-opacity ${
+        disabled ? 'opacity-45' : ''
+      }`}
+    >
       <div className="min-w-0">
         <label
           htmlFor={id}
-          className="block text-sm font-medium text-slate-900 dark:text-slate-100 cursor-pointer"
+          className={`block text-sm font-medium text-slate-900 dark:text-slate-100 ${
+            disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+          }`}
         >
           {label}
         </label>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
           {description}
         </p>
       </div>
@@ -95,15 +132,18 @@ function SwitchRow({
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={onToggle}
-        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+        } ${
           checked
             ? 'bg-blue-600 dark:bg-blue-500'
             : 'bg-slate-300 dark:bg-slate-700'
         }`}
       >
         <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
             checked ? 'translate-x-6' : 'translate-x-1'
           }`}
         />
@@ -112,15 +152,83 @@ function SwitchRow({
   );
 }
 
+interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: ReactNode;
+}
+
+interface SegmentedControlProps<T extends string> {
+  ariaLabel: string;
+  value: T;
+  options: SegmentedOption<T>[];
+  onChange: (value: T) => void;
+  testId?: string;
+}
+
+function SegmentedControl<T extends string>({
+  ariaLabel,
+  value,
+  options,
+  onChange,
+  testId,
+}: SegmentedControlProps<T>) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      data-testid={testId}
+      className="grid bg-slate-100 dark:bg-slate-900 p-1 rounded-xl gap-1"
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.value)}
+            className={`min-h-[40px] px-2.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              active
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {option.icon}
+            <span className="truncate">{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+async function dataUrlToImageFile(
+  dataUrl: string,
+  format: string = 'jpeg'
+): Promise<File> {
+  const response = await fetch(dataUrl);
+  const blob = await response.blob();
+  const safeExt = format.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+  const mime = blob.type || `image/${safeExt === 'jpg' ? 'jpeg' : safeExt}`;
+  return new File([blob], `avatar_${Date.now()}.${safeExt}`, { type: mime });
+}
+
 export function ProfileSettingsView({
   profile,
   privateSettings,
   accountEmail,
+  hasPasswordProvider = false,
   theme,
+  themePreference,
   pushPermission,
   categories = [],
   onSetTheme,
   onEnablePush,
+  onRefreshPushPermission,
+  onCheckHandleAvailability,
   onLogout,
   onDeleteAccount,
   onOpenLegal,
@@ -131,66 +239,201 @@ export function ProfileSettingsView({
   onSubmitVerificationRequest,
   onResubmitVerificationRequest,
 }: ProfileSettingsViewProps) {
+  const savedCleanLocation = useMemo(
+    () => sanitizeCityNeighborhoodLocation(profile.location),
+    [profile.location]
+  );
+
   const [displayName, setDisplayName] = useState(profile.displayName);
-  const [handle, setHandle] = useState(profile.handle);
-  const [location, setLocation] = useState(profile.location);
+  const [handle, setHandle] = useState(normalizeHandleDraft(profile.handle));
+  const [location, setLocation] = useState(savedCleanLocation);
   const [bio, setBio] = useState(profile.bio);
   const [avatarUrl, setAvatarUrl] = useState(profile.avatarUrl);
   const [interests, setInterests] = useState<string[]>(profile.interests);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
 
-  const [pushEnabled, setPushEnabled] = useState(privateSettings.pushEnabled);
-  const [notifyLikes, setNotifyLikes] = useState(privateSettings.notifyLikes);
-  const [notifyComments, setNotifyComments] = useState(
-    privateSettings.notifyComments
+  const [handleStatus, setHandleStatus] =
+    useState<HandleAvailabilityStatus>('unchanged');
+  const [handleStatusMessage, setHandleStatusMessage] = useState<string | null>(
+    null
   );
-  const [notifyMessages, setNotifyMessages] = useState(
-    privateSettings.notifyMessages
-  );
-  const [profileVisibility, setProfileVisibility] = useState<ProfileVisibility>(
-    privateSettings.profileVisibility
-  );
-  const [messagePrivacy, setMessagePrivacy] = useState<MessagePrivacy>(
-    privateSettings.messagePrivacy
-  );
+  const handleCheckSeqRef = useRef(0);
 
   const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [showDeletePanel, setShowDeletePanel] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
-  const avatarInputRef = useRef<HTMLInputElement | null>(null);
-  const syncedUidRef = useRef<string>(profile.uid);
-  const isDirtyRef = useRef<boolean>(false);
+  const [notificationHint, setNotificationHint] = useState<string | null>(null);
+  const [requestingPush, setRequestingPush] = useState(false);
 
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [showDeletePanel, setShowDeletePanel] = useState(false);
+  const [deleteMethod, setDeleteMethod] = useState<DeleteConfirmationMethod>(
+    hasPasswordProvider ? 'password' : 'keyword'
+  );
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(
+    null
+  );
+
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const bioTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const deletePanelRef = useRef<HTMLDivElement | null>(null);
+  const syncedUidRef = useRef<string>(profile.uid);
+  const saveSuccessTimerRef = useRef<number | null>(null);
+
+  const isDirty = useMemo(
+    () =>
+      hasUnsavedProfileChanges(
+        { displayName, handle, location, bio, interests },
+        {
+          displayName: profile.displayName,
+          handle: profile.handle,
+          location: profile.location,
+          bio: profile.bio,
+          interests: profile.interests,
+        }
+      ),
+    [
+      bio,
+      displayName,
+      handle,
+      interests,
+      location,
+      profile.bio,
+      profile.displayName,
+      profile.handle,
+      profile.interests,
+      profile.location,
+    ]
+  );
+
+  // Keep local draft synced when user changes or profile updates externally while clean
   useEffect(() => {
     const uidChanged = syncedUidRef.current !== profile.uid;
-    if (uidChanged || !isDirtyRef.current) {
+    if (uidChanged) {
       syncedUidRef.current = profile.uid;
-      isDirtyRef.current = false;
       setDisplayName(profile.displayName);
-      setHandle(profile.handle);
-      setLocation(profile.location);
+      setHandle(normalizeHandleDraft(profile.handle));
+      setLocation(sanitizeCityNeighborhoodLocation(profile.location));
       setBio(profile.bio);
       setAvatarUrl(profile.avatarUrl);
       setInterests(profile.interests);
-      setPushEnabled(privateSettings.pushEnabled);
-      setNotifyLikes(privateSettings.notifyLikes);
-      setNotifyComments(privateSettings.notifyComments);
-      setNotifyMessages(privateSettings.notifyMessages);
-      setProfileVisibility(privateSettings.profileVisibility);
-      setMessagePrivacy(privateSettings.messagePrivacy);
+      setHandleStatus('unchanged');
+      setHandleStatusMessage(null);
+      return;
     }
-  }, [profile, privateSettings]);
+    setAvatarUrl(profile.avatarUrl);
+  }, [
+    profile.avatarUrl,
+    profile.bio,
+    profile.displayName,
+    profile.handle,
+    profile.interests,
+    profile.location,
+    profile.uid,
+  ]);
 
-  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  useEffect(() => {
+    setDeleteMethod(hasPasswordProvider ? 'password' : 'keyword');
+  }, [hasPasswordProvider]);
+
+  // Refresh OS notification permission on mount
+  useEffect(() => {
+    if (onRefreshPushPermission) {
+      void onRefreshPushPermission();
+    }
+  }, [onRefreshPushPermission]);
+
+  // Auto-grow bio textarea
+  useEffect(() => {
+    const el = bioTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(el.scrollHeight, 80)}px`;
+  }, [bio]);
+
+  // Keep delete confirmation panel visible when expanded
+  useEffect(() => {
+    if (showDeletePanel && deletePanelRef.current) {
+      deletePanelRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    }
+  }, [showDeletePanel]);
+
+  // Clean up save success timer
+  useEffect(() => {
+    return () => {
+      if (saveSuccessTimerRef.current !== null) {
+        window.clearTimeout(saveSuccessTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Live handle availability check while typing
+  useEffect(() => {
+    const cleanDraft = normalizeHandleDraft(handle);
+    const cleanSaved = normalizeHandleDraft(profile.handle);
+
+    if (cleanDraft === cleanSaved) {
+      handleCheckSeqRef.current += 1;
+      setHandleStatus('unchanged');
+      setHandleStatusMessage(null);
+      return;
+    }
+
+    const formatCheck = validateHandleDraft(cleanDraft);
+    if (!formatCheck.valid) {
+      handleCheckSeqRef.current += 1;
+      setHandleStatus('invalid');
+      setHandleStatusMessage(formatCheck.error || 'Invalid handle.');
+      return;
+    }
+
+    if (!onCheckHandleAvailability) {
+      setHandleStatus('available');
+      setHandleStatusMessage(null);
+      return;
+    }
+
+    const seq = ++handleCheckSeqRef.current;
+    setHandleStatus('checking');
+    setHandleStatusMessage('Checking availability...');
+
+    const timer = window.setTimeout(() => {
+      void onCheckHandleAvailability(cleanDraft)
+        .then((result) => {
+          if (handleCheckSeqRef.current !== seq) return;
+          if (result === 'taken') {
+            setHandleStatus('taken');
+            setHandleStatusMessage(`@${cleanDraft} is already taken.`);
+          } else {
+            setHandleStatus('available');
+            setHandleStatusMessage(`@${cleanDraft} is available.`);
+          }
+        })
+        .catch(() => {
+          if (handleCheckSeqRef.current !== seq) return;
+          setHandleStatus('idle');
+          setHandleStatusMessage(null);
+        });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [handle, onCheckHandleAvailability, profile.handle]);
+
+  const locationIsBareCountry = isBareCountryLocation(location);
+
+  const uploadAvatarFile = async (file: File) => {
     setError(null);
-    setSavedNotice(null);
+    setAvatarNotice(null);
     setAvatarUploading(true);
     try {
       const previousUnsavedUrl = avatarUrl;
@@ -200,7 +443,7 @@ export function ProfileSettingsView({
         void deleteUploadedMedia(uploaded.url, { ignoreNotFound: true }).catch(
           () => {}
         );
-        setError('Please select a valid image file (PNG, JPG, WebP, GIF, or AVIF).');
+        setError('Please select a valid image file (PNG, JPG, WebP, or AVIF).');
         return;
       }
       setAvatarUrl(uploaded.url);
@@ -210,22 +453,64 @@ export function ProfileSettingsView({
           () => {}
         );
       }
-      setSavedNotice('Profile photo updated');
+      setAvatarNotice('Photo updated');
+      window.setTimeout(() => setAvatarNotice(null), 2600);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to upload avatar to Cloudflare R2.'
+        err instanceof Error ? err.message : 'Unable to upload profile photo.'
       );
     } finally {
       setAvatarUploading(false);
-      e.target.value = '';
     }
   };
 
+  const handleFileInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadAvatarFile(file);
+  };
+
+  const handlePickPhoto = async () => {
+    if (avatarUploading) return;
+    setError(null);
+
+    if (isNativePlatformRuntime()) {
+      try {
+        const photo = await CapacitorCamera.getPhoto({
+          quality: 85,
+          allowEditing: true,
+          resultType: CameraResultType.DataUrl,
+          source: CameraSource.Prompt,
+          promptLabelHeader: 'Profile photo',
+          promptLabelPhoto: 'Choose from library',
+          promptLabelPicture: 'Take photo',
+        });
+        if (!photo.dataUrl) return;
+        const file = await dataUrlToImageFile(
+          photo.dataUrl,
+          photo.format || 'jpeg'
+        );
+        await uploadAvatarFile(file);
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (
+          msg.includes('cancel') ||
+          msg.includes('no image picked') ||
+          msg.includes('user denied')
+        ) {
+          return;
+        }
+        // If Capacitor Camera plugin is unavailable in a webview fallback, trigger file input
+      }
+    }
+
+    avatarInputRef.current?.click();
+  };
+
   const toggleInterest = (topic: string) => {
-    isDirtyRef.current = true;
-    setSavedNotice(null);
+    setSaveSuccess(false);
     setInterests((prev) => {
       if (prev.includes(topic)) {
         return prev.filter((t) => t !== topic);
@@ -235,161 +520,318 @@ export function ProfileSettingsView({
     });
   };
 
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault();
-    const check = validateProfileInput(displayName, handle, bio);
+  const handleSaveProfile = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!isDirty || saving) return;
+
+    const cleanHandle = normalizeHandleDraft(handle);
+    const check = validateProfileInput(displayName, cleanHandle, bio);
     if (!check.valid) {
       setError(check.error || 'Please review your profile details.');
-      setSavedNotice(null);
+      return;
+    }
+    if (handleStatus === 'taken') {
+      setError(`@${cleanHandle} is already taken. Choose another handle.`);
+      return;
+    }
+    if (handleStatus === 'checking') {
+      setError('Checking handle availability. Please wait a moment.');
+      return;
+    }
+    if (locationIsBareCountry) {
+      setError('Enter a city or neighborhood instead of a country name.');
       return;
     }
 
     setError(null);
     setSaving(true);
     try {
-      const cleanHandle = handle.trim().replace(/^@+/, '');
+      const cleanLocation = sanitizeCityNeighborhoodLocation(location);
       await onUpdateProfile({
         displayName: displayName.trim(),
         handle: cleanHandle,
-        location: location.trim() || 'Earth',
+        location: cleanLocation,
         bio: bio.trim(),
-        avatarUrl,
         interests,
       });
-      await onUpdatePrivateSettings({
-        pushEnabled,
-        themePreference: theme,
-        notifyLikes,
-        notifyComments,
-        notifyMessages,
-        profileVisibility,
-        messagePrivacy,
-      });
-      isDirtyRef.current = false;
-      setSavedNotice('Settings saved');
+      setHandle(cleanHandle);
+      setLocation(cleanLocation);
+      setHandleStatus('unchanged');
+      setHandleStatusMessage(null);
+      setSaveSuccess(true);
+      if (saveSuccessTimerRef.current !== null) {
+        window.clearTimeout(saveSuccessTimerRef.current);
+      }
+      saveSuccessTimerRef.current = window.setTimeout(() => {
+        setSaveSuccess(false);
+      }, 2600);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to save settings.'
-      );
+      setError(err instanceof Error ? err.message : 'Unable to save changes.');
     } finally {
       setSaving(false);
     }
   };
 
-  const permissionLabel =
-    pushPermission === 'granted'
-      ? 'Notifications allowed'
-      : pushPermission === 'denied'
-        ? 'Blocked in device settings'
-        : pushPermission === 'unsupported'
-          ? 'In-app banners active'
-          : 'Not yet authorized';
+  const notifState = resolveNotificationSectionState({
+    pushEnabled: privateSettings.pushEnabled,
+    permissionState: pushPermission,
+  });
+
+  const handleMasterNotificationToggle = async () => {
+    setNotificationHint(null);
+    if (notifState.masterChecked) {
+      await onUpdatePrivateSettings({ pushEnabled: false });
+      return;
+    }
+
+    if (pushPermission === 'blocked') {
+      const opened = await openNotificationAppSettings();
+      if (!opened) {
+        setNotificationHint(
+          'Notifications are blocked by your browser. Enable them in your site settings.'
+        );
+      }
+      return;
+    }
+
+    if (pushPermission === 'denied' || pushPermission === 'default') {
+      setRequestingPush(true);
+      try {
+        const nextPerm = await onEnablePush();
+        if (nextPerm === 'blocked') {
+          setNotificationHint(
+            'Permission is blocked. Tap Open Settings to enable notifications.'
+          );
+        }
+      } finally {
+        setRequestingPush(false);
+      }
+      return;
+    }
+
+    await onUpdatePrivateSettings({ pushEnabled: true });
+  };
+
+  const handleNotificationBannerAction = async () => {
+    setNotificationHint(null);
+    if (notifState.bannerAction === 'open_settings') {
+      const opened = await openNotificationAppSettings();
+      if (!opened) {
+        setNotificationHint(
+          'Open your browser or device settings to allow notifications for Looma.'
+        );
+      }
+      return;
+    }
+
+    setRequestingPush(true);
+    try {
+      if (pushPermission === 'granted' || pushPermission === 'unsupported') {
+        await onUpdatePrivateSettings({ pushEnabled: true });
+      } else {
+        const nextPerm = await onEnablePush();
+        if (nextPerm === 'blocked') {
+          setNotificationHint(
+            'Permission is blocked. Tap Open Settings to enable notifications.'
+          );
+        }
+      }
+    } finally {
+      setRequestingPush(false);
+    }
+  };
+
+  const handleInstantSubToggle = (
+    key: 'notifyLikes' | 'notifyComments' | 'notifyMessages',
+    nextValue: boolean
+  ) => {
+    if (notifState.subTogglesDisabled) return;
+    void onUpdatePrivateSettings({ [key]: nextValue });
+  };
+
+  const handleVisibilityChange = (next: ProfileVisibility) => {
+    if (next === privateSettings.profileVisibility) return;
+    void onUpdatePrivateSettings({ profileVisibility: next });
+  };
+
+  const handleMessagePrivacyChange = (next: MessagePrivacy) => {
+    if (next === privateSettings.messagePrivacy) return;
+    void onUpdatePrivateSettings({ messagePrivacy: next });
+  };
 
   const verificationStatus = userVerificationRequest?.status;
   const isVerificationInReview =
     verificationStatus === 'pending' || verificationStatus === 'under_review';
   const canResubmitVerification =
-    verificationStatus === 'rejected' || verificationStatus === 'more_info_required';
+    verificationStatus === 'rejected' ||
+    verificationStatus === 'more_info_required';
+
+  const canDelete = canSubmitAccountDeletion({
+    method: deleteMethod,
+    confirmText: deleteConfirmText,
+    password: deletePassword,
+    hasPasswordProvider,
+  });
+
+  const canSaveProfile =
+    isDirty &&
+    !saving &&
+    !locationIsBareCountry &&
+    handleStatus !== 'taken' &&
+    handleStatus !== 'invalid' &&
+    handleStatus !== 'checking';
+
+  const showSaveBar = isDirty || saving || saveSuccess;
+
+  const displayEmail = accountEmail || privateSettings.email || '';
 
   return (
-    <section aria-label="Personal Profile Settings" className="space-y-5">
-      {/* Header Bar */}
-      <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
-        <button
-          type="button"
-          onClick={onBack}
-          className="min-h-[40px] px-3 -ml-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+    <div
+      data-testid="settings-screen"
+      className="min-h-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+    >
+      {/* Single Sticky Header */}
+      <header
+        data-testid="settings-header"
+        className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-[var(--looma-safe-top,0px)]"
+      >
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to Profile"
+            data-testid="settings-back-button"
+            className="w-10 h-10 -ml-2 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
+          <h1 className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            Settings
+          </h1>
+        </div>
+      </header>
+
+      <form
+        onSubmit={handleSaveProfile}
+        className="flex-1 flex flex-col"
+      >
+        <div
+          className={`max-w-xl w-full mx-auto px-4 sm:px-6 divide-y divide-slate-200 dark:divide-slate-800 ${
+            showSaveBar
+              ? 'pb-8'
+              : 'pb-[calc(2.5rem+var(--looma-safe-bottom,0px))]'
+          }`}
         >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back to Profile</span>
-        </button>
+          {error && (
+            <div
+              role="alert"
+              className="py-4 border-b border-slate-200 dark:border-slate-800"
+            >
+              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            </div>
+          )}
 
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-2">
-          Personal Settings
-        </h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Manage your personal identity, appearance, notifications, privacy, and mother account security.
-        </p>
-      </div>
-
-      <form onSubmit={handleSave} className="space-y-5">
-        {error && (
-          <div
-            role="alert"
-            className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300"
-          >
-            {error}
-          </div>
-        )}
-
-        {savedNotice && (
-          <div
-            role="status"
-            className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-sm text-emerald-800 dark:text-emerald-300 flex items-center gap-2"
-          >
-            <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{savedNotice}</span>
-          </div>
-        )}
-
-        {/* 01 · Personal Identity */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 tabular-nums">
-              01 · Identity
-            </p>
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white mt-0.5">
-              Personal Profile Details
+          {/* Profile */}
+          <section aria-labelledby="settings-heading-profile" className="py-6 space-y-5">
+            <h2
+              id="settings-heading-profile"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Profile
             </h2>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <Avatar src={avatarUrl} name={displayName || profile.displayName} size="xl" />
-            <div className="space-y-1.5">
+            {/* Centered 88px Avatar + Change photo */}
+            <div className="flex flex-col items-center text-center pt-1">
               <input
                 ref={avatarInputRef}
                 type="file"
                 accept="image/*"
-                onChange={handleAvatarUpload}
+                onChange={handleFileInputChange}
                 className="hidden"
               />
               <button
                 type="button"
+                data-testid="settings-avatar-button"
                 disabled={avatarUploading}
-                onClick={() => avatarInputRef.current?.click()}
-                className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                onClick={() => void handlePickPhoto()}
+                aria-label="Change profile photo"
+                className="relative group rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 cursor-pointer disabled:opacity-70"
               >
-                <Camera className="w-4 h-4" aria-hidden="true" />
-                <span>{avatarUploading ? 'Uploading...' : 'Upload New Avatar'}</span>
+                <Avatar
+                  src={avatarUrl}
+                  name={displayName || profile.displayName}
+                  size="2xl"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-slate-900/85 dark:bg-slate-100 text-white dark:text-slate-900 ring-2 ring-white dark:ring-slate-950 flex items-center justify-center"
+                >
+                  {avatarUploading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                </span>
               </button>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Stored in your Cloudflare R2 bucket for fast feed and chat loading.
-              </p>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                data-testid="settings-change-photo-link"
+                disabled={avatarUploading}
+                onClick={() => void handlePickPhoto()}
+                className="mt-2.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer disabled:opacity-60"
+              >
+                {avatarUploading ? 'Uploading photo...' : 'Change photo'}
+              </button>
+
+              {avatarNotice && (
+                <p
+                  role="status"
+                  className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+                >
+                  {avatarNotice}
+                </p>
+              )}
+            </div>
+
+            {/* Display Name */}
             <div>
               <label
                 htmlFor="settings-display-name"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
               >
-                Display Name
+                Display name
               </label>
-              <input
-                id="settings-display-name"
-                type="text"
-                value={displayName}
-                onChange={(e) => {
-                  isDirtyRef.current = true;
-                  setDisplayName(e.target.value);
-                  setSavedNotice(null);
-                }}
-                maxLength={60}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
-              />
+              <div className="relative flex items-center">
+                <input
+                  id="settings-display-name"
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => {
+                    setDisplayName(e.target.value);
+                    setSaveSuccess(false);
+                    setError(null);
+                  }}
+                  maxLength={60}
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 ${
+                    profile.isVerified ? 'pr-10' : ''
+                  }`}
+                />
+                {profile.isVerified && (
+                  <span
+                    className="absolute right-3 inline-flex items-center"
+                    data-testid="settings-name-verified-badge"
+                  >
+                    <VerifiedBadge size={16} />
+                  </span>
+                )}
+              </div>
             </div>
 
+            {/* Handle with @ prefix and live availability */}
             <div>
               <label
                 htmlFor="settings-handle"
@@ -397,554 +839,650 @@ export function ProfileSettingsView({
               >
                 Handle
               </label>
-              <input
-                id="settings-handle"
-                type="text"
-                value={handle}
-                onChange={(e) => {
-                  isDirtyRef.current = true;
-                  setHandle(e.target.value);
-                  setSavedNotice(null);
-                }}
-                maxLength={32}
-                placeholder="maya.lin"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="settings-location"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              City or Neighborhood
-            </label>
-            <input
-              id="settings-location"
-              type="text"
-              value={location}
-              onChange={(e) => {
-                isDirtyRef.current = true;
-                setLocation(e.target.value);
-                setSavedNotice(null);
-              }}
-              maxLength={80}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label
-                htmlFor="settings-bio"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+              <div
+                className={`flex items-center min-h-[44px] rounded-xl border bg-slate-50/70 dark:bg-slate-900 transition-colors focus-within:ring-2 focus-within:ring-blue-500/30 ${
+                  handleStatus === 'taken' || handleStatus === 'invalid'
+                    ? 'border-red-400 dark:border-red-700 focus-within:border-red-500'
+                    : handleStatus === 'available'
+                      ? 'border-emerald-400 dark:border-emerald-700 focus-within:border-emerald-500'
+                      : 'border-slate-200 dark:border-slate-800 focus-within:border-blue-500'
+                }`}
               >
-                Bio
-              </label>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {bio.trim().length}/280
-              </span>
-            </div>
-            <textarea
-              id="settings-bio"
-              rows={3}
-              value={bio}
-              onChange={(e) => {
-                isDirtyRef.current = true;
-                setBio(e.target.value);
-                setSavedNotice(null);
-              }}
-              maxLength={280}
-              className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 resize-none"
-            />
-          </div>
-
-          {categories.length > 0 && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Topics &amp; Interests
-                </span>
-                <span className="text-xs text-slate-400 tabular-nums">
-                  {interests.length}/6 selected
-                </span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {categories.map((topic) => {
-                  const selected = interests.includes(topic);
-                  return (
-                    <button
-                      key={topic}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => toggleInterest(topic)}
-                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {topic}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
-                  <span>Account Verification Badge</span>
-                  {profile.isVerified && <VerifiedBadge size={14} />}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {profile.isVerified
-                    ? 'Your personal account is officially verified.'
-                    : verificationStatus === 'pending'
-                      ? 'Your verification request is currently pending admin review.'
-                      : verificationStatus === 'under_review'
-                        ? 'Your verification request is currently under review by an administrator.'
-                        : verificationStatus === 'more_info_required'
-                          ? 'Additional information is required. Update and resubmit your verification request.'
-                          : verificationStatus === 'rejected'
-                            ? 'Your previous verification request was not approved. You may submit an updated request.'
-                            : 'Request an official verification badge by providing a reason and reference links.'}
-                </p>
-                {!profile.isVerified &&
-                  canResubmitVerification &&
-                  userVerificationRequest?.reviewerNote && (
-                    <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
-                      Reviewer note: {userVerificationRequest.reviewerNote}
-                    </p>
-                  )}
-              </div>
-              {!profile.isVerified && !isVerificationInReview && (
-                <button
-                  type="button"
-                  onClick={() => setVerifyModalOpen(true)}
-                  className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                <span
+                  aria-hidden="true"
+                  className="pl-3.5 pr-1 text-sm font-medium text-slate-400 dark:text-slate-500 select-none"
                 >
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {canResubmitVerification ? 'Resubmit Verification' : 'Request Verification'}
-                  </span>
-                </button>
-              )}
-              {profile.isVerified && (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs font-semibold">
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  Verified Member
+                  @
                 </span>
-              )}
-              {!profile.isVerified && isVerificationInReview && (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-semibold">
-                  {verificationStatus === 'under_review' ? 'Under Review' : 'Pending Review'}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 02 · Appearance & Display */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 tabular-nums">
-              02 · Appearance
-            </p>
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white mt-0.5">
-              Theme &amp; Display
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              aria-pressed={theme === 'light'}
-              onClick={() => {
-                onSetTheme('light');
-                setSavedNotice(null);
-              }}
-              className={`min-h-[48px] px-4 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                theme === 'light'
-                  ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Sun className="w-4 h-4" aria-hidden="true" />
-              <span>Light Mode</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={theme === 'dark'}
-              onClick={() => {
-                onSetTheme('dark');
-                setSavedNotice(null);
-              }}
-              className={`min-h-[48px] px-4 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                theme === 'dark'
-                  ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Moon className="w-4 h-4" aria-hidden="true" />
-              <span>Dark Mode</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 03 · Notifications & Engagement */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 tabular-nums">
-                03 · Notifications
-              </p>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                Push &amp; Activity Preferences
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {permissionLabel}
-              </p>
-            </div>
-
-            {pushPermission !== 'granted' && pushPermission !== 'unsupported' && (
-              <button
-                type="button"
-                onClick={onEnablePush}
-                className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Bell className="w-4 h-4" aria-hidden="true" />
-                <span>Turn on notifications</span>
-              </button>
-            )}
-          </div>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 pt-1">
-            <SwitchRow
-              id="switch-push-enabled"
-              label="In-app & push alerts"
-              description="Show real-time toast banners when new events arrive."
-              checked={pushEnabled}
-              onToggle={() => {
-                setPushEnabled((prev) => !prev);
-                setSavedNotice(null);
-              }}
-            />
-            <SwitchRow
-              id="switch-notify-likes"
-              label="Likes & reactions"
-              description="Notify when members appreciate one of your posts."
-              checked={notifyLikes}
-              onToggle={() => {
-                setNotifyLikes((prev) => !prev);
-                setSavedNotice(null);
-              }}
-            />
-            <SwitchRow
-              id="switch-notify-comments"
-              label="Replies & comments"
-              description="Notify when someone leaves a comment on your post."
-              checked={notifyComments}
-              onToggle={() => {
-                setNotifyComments((prev) => !prev);
-                setSavedNotice(null);
-              }}
-            />
-            <SwitchRow
-              id="switch-notify-messages"
-              label="Direct messages"
-              description="Notify immediately when someone sends you a personal chat message."
-              checked={notifyMessages}
-              onToggle={() => {
-                setNotifyMessages((prev) => !prev);
-                setSavedNotice(null);
-              }}
-            />
-          </div>
-        </div>
-
-        {/* 04 · Privacy & Messaging */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 tabular-nums">
-                04 · Privacy
-              </p>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                Visibility &amp; Direct Messages
-              </h2>
-            </div>
-            <Lock className="w-4 h-4 text-slate-400 mt-1" aria-hidden="true" />
-          </div>
-
-          <div className="space-y-2">
-            <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-              Profile visibility
-            </span>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                aria-pressed={profileVisibility === 'public'}
-                onClick={() => {
-                  setProfileVisibility('public');
-                  setSavedNotice(null);
-                }}
-                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                  profileVisibility === 'public'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                Public profile
-              </button>
-              <button
-                type="button"
-                aria-pressed={profileVisibility === 'followers'}
-                onClick={() => {
-                  setProfileVisibility('followers');
-                  setSavedNotice(null);
-                }}
-                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                  profileVisibility === 'followers'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                Followers only
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <span className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-              Who can message you
-            </span>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                aria-pressed={messagePrivacy === 'everyone'}
-                onClick={() => {
-                  setMessagePrivacy('everyone');
-                  setSavedNotice(null);
-                }}
-                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                  messagePrivacy === 'everyone'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                Everyone
-              </button>
-              <button
-                type="button"
-                aria-pressed={messagePrivacy === 'following'}
-                onClick={() => {
-                  setMessagePrivacy('following');
-                  setSavedNotice(null);
-                }}
-                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                  messagePrivacy === 'following'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                People you follow
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 05 · Mother Account Session */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 tabular-nums">
-              05 · Account
-            </p>
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white mt-0.5">
-              Account Session
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100 inline-flex items-center gap-1 max-w-full min-w-0">
-                <span className="truncate">{profile.displayName}</span>
-                {profile.isVerified && <VerifiedBadge size={14} />}
-                <span className="text-slate-500 dark:text-slate-400 shrink-0">(@{profile.handle})</span>
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {accountEmail
-                  ? `Signed in as ${accountEmail}`
-                  : 'Signed in to your Looma account'}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="min-h-[42px] px-4 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-              <span>Log Out</span>
-            </button>
-          </div>
-
-          {onOpenLegal && (
-            <div className="pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Legal &amp; Policies
-                </span>
-                {privateSettings.termsAcceptedVersion && (
-                  <span className="ml-2 tabular-nums">
-                    · Accepted v{privateSettings.termsAcceptedVersion}
-                  </span>
+                <input
+                  id="settings-handle"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={handle}
+                  onChange={(e) => {
+                    const nextVal = e.target.value.replace(/^@+/, '');
+                    setHandle(nextVal);
+                    setSaveSuccess(false);
+                    setError(null);
+                  }}
+                  maxLength={32}
+                  placeholder="username"
+                  className="flex-1 min-w-0 py-2.5 pr-3 bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+                {handleStatus === 'checking' && (
+                  <Loader2
+                    className="w-4 h-4 mr-3 text-slate-400 animate-spin shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                {handleStatus === 'available' && (
+                  <Check
+                    className="w-4 h-4 mr-3 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                {(handleStatus === 'taken' || handleStatus === 'invalid') && (
+                  <AlertCircle
+                    className="w-4 h-4 mr-3 text-red-500 shrink-0"
+                    aria-hidden="true"
+                  />
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-blue-600 dark:text-blue-400">
+              {handleStatusMessage && (
+                <p
+                  data-testid="settings-handle-status"
+                  className={`mt-1.5 text-xs ${
+                    handleStatus === 'taken' || handleStatus === 'invalid'
+                      ? 'text-red-600 dark:text-red-400'
+                      : handleStatus === 'available'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {handleStatusMessage}
+                </p>
+              )}
+            </div>
+
+            {/* City or Neighborhood */}
+            <div>
+              <label
+                htmlFor="settings-location"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              >
+                City or Neighborhood
+              </label>
+              <input
+                id="settings-location"
+                type="text"
+                value={location}
+                onChange={(e) => {
+                  setLocation(e.target.value);
+                  setSaveSuccess(false);
+                  setError(null);
+                }}
+                maxLength={80}
+                placeholder="e.g. Accra, Brooklyn, Shoreditch"
+                className={`w-full min-h-[44px] px-3.5 rounded-xl border bg-slate-50/70 dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
+                  locationIsBareCountry
+                    ? 'border-red-400 dark:border-red-700 focus:border-red-500'
+                    : 'border-slate-200 dark:border-slate-800 focus:border-blue-500'
+                }`}
+              />
+              {locationIsBareCountry && (
+                <p
+                  data-testid="settings-location-error"
+                  className="mt-1.5 text-xs text-red-600 dark:text-red-400"
+                >
+                  Enter a city or neighborhood instead of a country name.
+                </p>
+              )}
+            </div>
+
+            {/* Auto-grow Bio with 280 char counter */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="settings-bio"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Bio
+                </label>
+                <span
+                  data-testid="settings-bio-counter"
+                  className={`text-xs tabular-nums ${
+                    bio.length >= 260
+                      ? 'text-amber-600 dark:text-amber-400 font-medium'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {bio.length}/280
+                </span>
+              </div>
+              <textarea
+                ref={bioTextareaRef}
+                id="settings-bio"
+                rows={2}
+                value={bio}
+                onChange={(e) => {
+                  setBio(e.target.value);
+                  setSaveSuccess(false);
+                  setError(null);
+                }}
+                maxLength={280}
+                placeholder="Tell people a little about yourself"
+                className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 resize-none overflow-hidden focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 leading-relaxed"
+              />
+            </div>
+
+            {/* Optional Topics */}
+            {categories.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Topics
+                  </span>
+                  <span className="text-xs text-slate-400 tabular-nums">
+                    {interests.length}/6
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {categories.map((topic) => {
+                    const selected = interests.includes(topic);
+                    return (
+                      <button
+                        key={topic}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleInterest(topic)}
+                        className={`min-h-[40px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300'
+                            : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        {topic}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Verification request link only when unverified (no pill badges) */}
+            {!profile.isVerified && onSubmitVerificationRequest && (
+              <div className="pt-1 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isVerificationInReview
+                      ? 'Verification request is under review.'
+                      : canResubmitVerification && userVerificationRequest?.reviewerNote
+                        ? `Verification note: ${userVerificationRequest.reviewerNote}`
+                        : 'Want a verified badge next to your name?'}
+                  </p>
+                </div>
+                {!isVerificationInReview && (
+                  <button
+                    type="button"
+                    onClick={() => setVerifyModalOpen(true)}
+                    className="shrink-0 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    {canResubmitVerification ? 'Resubmit' : 'Request verification'}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Appearance */}
+          <section aria-labelledby="settings-heading-appearance" className="py-6 space-y-3.5">
+            <h2
+              id="settings-heading-appearance"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Appearance
+            </h2>
+
+            <SegmentedControl<ThemePreference>
+              ariaLabel="Theme preference"
+              testId="settings-appearance-control"
+              value={themePreference}
+              onChange={(next) => onSetTheme(next)}
+              options={[
+                {
+                  value: 'light',
+                  label: 'Light',
+                  icon: <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />,
+                },
+                {
+                  value: 'dark',
+                  label: 'Dark',
+                  icon: <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />,
+                },
+                {
+                  value: 'system',
+                  label: 'System',
+                  icon: <Monitor className="w-4 h-4 shrink-0" aria-hidden="true" />,
+                },
+              ]}
+            />
+          </section>
+
+          {/* Notifications */}
+          <section aria-labelledby="settings-heading-notifications" className="py-6 space-y-4">
+            <h2
+              id="settings-heading-notifications"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Notifications
+            </h2>
+
+            <SwitchRow
+              id="switch-notifications-master"
+              label="Notifications"
+              description="Show alerts while using the app."
+              checked={notifState.masterChecked}
+              disabled={requestingPush}
+              onToggle={() => void handleMasterNotificationToggle()}
+            />
+
+            {notifState.showTurnOnBanner && (
+              <div
+                data-testid="notifications-turn-on-banner"
+                className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3.5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <BellOff
+                    className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {notifState.bannerTitle}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      {notifState.bannerDescription}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="notifications-banner-action"
+                  disabled={requestingPush}
+                  onClick={() => void handleNotificationBannerAction()}
+                  className="shrink-0 min-h-[34px] px-3 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60"
+                >
+                  {requestingPush ? 'Please wait...' : notifState.bannerButtonLabel}
+                </button>
+              </div>
+            )}
+
+            {notificationHint && (
+              <p
+                role="status"
+                className="text-xs text-amber-700 dark:text-amber-300"
+              >
+                {notificationHint}
+              </p>
+            )}
+
+            <div
+              data-testid="notifications-sub-toggles"
+              className="divide-y divide-slate-100 dark:divide-slate-800/80 pt-1"
+            >
+              <SwitchRow
+                id="switch-notify-likes"
+                label="Likes"
+                description="When someone likes your posts or comments."
+                checked={privateSettings.notifyLikes}
+                disabled={notifState.subTogglesDisabled}
+                onToggle={() =>
+                  handleInstantSubToggle('notifyLikes', !privateSettings.notifyLikes)
+                }
+              />
+              <SwitchRow
+                id="switch-notify-comments"
+                label="Comments"
+                description="When someone comments on your post or replies to you."
+                checked={privateSettings.notifyComments}
+                disabled={notifState.subTogglesDisabled}
+                onToggle={() =>
+                  handleInstantSubToggle(
+                    'notifyComments',
+                    !privateSettings.notifyComments
+                  )
+                }
+              />
+              <SwitchRow
+                id="switch-notify-messages"
+                label="Direct messages"
+                description="When someone sends you a direct message."
+                checked={privateSettings.notifyMessages}
+                disabled={notifState.subTogglesDisabled}
+                onToggle={() =>
+                  handleInstantSubToggle(
+                    'notifyMessages',
+                    !privateSettings.notifyMessages
+                  )
+                }
+              />
+            </div>
+          </section>
+
+          {/* Privacy */}
+          <section aria-labelledby="settings-heading-privacy" className="py-6 space-y-5">
+            <h2
+              id="settings-heading-privacy"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Privacy
+            </h2>
+
+            <div className="space-y-2">
+              <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">
+                Profile visibility
+              </span>
+              <SegmentedControl<ProfileVisibility>
+                ariaLabel="Profile visibility"
+                testId="settings-visibility-control"
+                value={privateSettings.profileVisibility}
+                onChange={handleVisibilityChange}
+                options={[
+                  { value: 'public', label: 'Public' },
+                  { value: 'followers', label: 'Followers only' },
+                ]}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">
+                Who can message you
+              </span>
+              <SegmentedControl<MessagePrivacy>
+                ariaLabel="Who can message you"
+                testId="settings-message-privacy-control"
+                value={privateSettings.messagePrivacy}
+                onChange={handleMessagePrivacyChange}
+                options={[
+                  { value: 'everyone', label: 'Everyone' },
+                  { value: 'following', label: 'People you follow' },
+                ]}
+              />
+            </div>
+          </section>
+
+          {/* Account */}
+          <section aria-labelledby="settings-heading-account" className="py-6 space-y-5">
+            <h2
+              id="settings-heading-account"
+              className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Account
+            </h2>
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5 max-w-full">
+                  <span className="truncate">{profile.displayName}</span>
+                  {profile.isVerified && <VerifiedBadge size={14} />}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  @{profile.handle}
+                </p>
+                {displayEmail && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {displayEmail}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                data-testid="settings-logout-button"
+                disabled={loggingOut}
+                onClick={async () => {
+                  if (loggingOut) return;
+                  setLoggingOut(true);
+                  try {
+                    await onLogout();
+                  } finally {
+                    setLoggingOut(false);
+                  }
+                }}
+                className="shrink-0 min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 disabled:opacity-60 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{loggingOut ? 'Logging out...' : 'Log out'}</span>
+              </button>
+            </div>
+
+            {onOpenLegal && (
+              <div
+                data-testid="settings-legal-row"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 pt-1"
+              >
                 <button
                   type="button"
                   onClick={() => onOpenLegal('terms')}
-                  className="min-h-[36px] hover:underline cursor-pointer"
+                  className="hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
                 >
-                  Terms &amp; Conditions
+                  Terms
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenLegal('privacy')}
-                  className="min-h-[36px] hover:underline cursor-pointer"
+                  className="hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
                 >
                   Privacy Policy
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenLegal('guidelines')}
-                  className="min-h-[36px] hover:underline cursor-pointer"
+                  className="hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
                 >
                   Community Guidelines
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {onDeleteAccount && (
-            <div className="pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-red-600 dark:text-red-400">
-                    Danger Zone · Delete Account
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Permanently remove your Looma profile, private settings, presence, and Firebase Auth account.
-                  </p>
-                </div>
-                {!showDeletePanel && (
+            {onDeleteAccount && (
+              <div className="pt-2">
+                {!showDeletePanel ? (
                   <button
                     type="button"
+                    data-testid="settings-delete-account-link"
                     onClick={() => {
                       setShowDeletePanel(true);
                       setDeleteConfirmText('');
+                      setDeletePassword('');
                       setDeleteAccountError(null);
                     }}
-                    className="min-h-[38px] px-3.5 rounded-xl border border-red-300 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="text-xs font-medium text-red-600 dark:text-red-400 hover:underline cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Delete Account</span>
+                    Delete account
                   </button>
+                ) : (
+                  <div
+                    ref={deletePanelRef}
+                    data-testid="settings-delete-confirm-panel"
+                    className="rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50/60 dark:bg-red-950/25 p-4 space-y-3"
+                  >
+                    <div className="flex items-start gap-2.5 text-xs text-red-800 dark:text-red-200 leading-relaxed">
+                      <AlertTriangle
+                        className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400"
+                        aria-hidden="true"
+                      />
+                      <p>
+                        This permanently deletes your account and all your data.
+                        This action cannot be undone.
+                      </p>
+                    </div>
+
+                    {hasPasswordProvider && (
+                      <SegmentedControl<DeleteConfirmationMethod>
+                        ariaLabel="Delete confirmation method"
+                        value={deleteMethod}
+                        onChange={(next) => {
+                          setDeleteMethod(next);
+                          setDeleteAccountError(null);
+                        }}
+                        options={[
+                          { value: 'password', label: 'Enter password' },
+                          { value: 'keyword', label: 'Type DELETE' },
+                        ]}
+                      />
+                    )}
+
+                    {deleteAccountError && (
+                      <p
+                        role="alert"
+                        className="text-xs font-medium text-red-700 dark:text-red-300"
+                      >
+                        {deleteAccountError}
+                      </p>
+                    )}
+
+                    {deleteMethod === 'password' && hasPasswordProvider ? (
+                      <div>
+                        <label
+                          htmlFor="delete-account-password"
+                          className="sr-only"
+                        >
+                          Enter your password to confirm account deletion
+                        </label>
+                        <input
+                          id="delete-account-password"
+                          type="password"
+                          autoComplete="current-password"
+                          value={deletePassword}
+                          onChange={(e) => setDeletePassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500/30"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label
+                          htmlFor="delete-account-confirm"
+                          className="sr-only"
+                        >
+                          Type DELETE to confirm account deletion
+                        </label>
+                        <input
+                          id="delete-account-confirm"
+                          type="text"
+                          value={deleteConfirmText}
+                          onChange={(e) => setDeleteConfirmText(e.target.value)}
+                          placeholder="Type DELETE to confirm"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500/30"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="settings-confirm-delete-button"
+                        disabled={deletingAccount || !canDelete}
+                        onClick={async () => {
+                          setDeleteAccountError(null);
+                          setDeletingAccount(true);
+                          try {
+                            await onDeleteAccount(
+                              deleteMethod === 'password' && hasPasswordProvider
+                                ? { password: deletePassword }
+                                : undefined
+                            );
+                          } catch (err) {
+                            setDeleteAccountError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to delete your account.'
+                            );
+                            setDeletingAccount(false);
+                          }
+                        }}
+                        className="flex-1 min-h-[42px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer transition-colors"
+                      >
+                        {deletingAccount ? 'Deleting...' : 'Delete account'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingAccount}
+                        onClick={() => {
+                          setShowDeletePanel(false);
+                          setDeleteConfirmText('');
+                          setDeletePassword('');
+                          setDeleteAccountError(null);
+                        }}
+                        className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
+            )}
+          </section>
+        </div>
 
-              {showDeletePanel && (
-                <div className="rounded-2xl border border-red-200 dark:border-red-900/70 bg-red-50/60 dark:bg-red-950/25 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5 text-xs text-red-800 dark:text-red-200">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" aria-hidden="true" />
-                    <p>
-                      This action cannot be undone. Type <span className="font-bold">DELETE</span> below to permanently delete your account.
-                    </p>
-                  </div>
-
-                  {deleteAccountError && (
-                    <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
-                      {deleteAccountError}
-                    </p>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label htmlFor="delete-account-confirm" className="sr-only">
-                      Type DELETE to confirm account deletion
-                    </label>
-                    <input
-                      id="delete-account-confirm"
-                      type="text"
-                      value={deleteConfirmText}
-                      onChange={(e) => setDeleteConfirmText(e.target.value)}
-                      placeholder="Type DELETE to confirm"
-                      className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-xl border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      disabled={deletingAccount || deleteConfirmText.trim() !== 'DELETE'}
-                      onClick={async () => {
-                        setDeleteAccountError(null);
-                        setDeletingAccount(true);
-                        try {
-                          await onDeleteAccount();
-                        } catch (err) {
-                          setDeleteAccountError(
-                            err instanceof Error ? err.message : 'Unable to delete account.'
-                          );
-                          setDeletingAccount(false);
-                        }
-                      }}
-                      className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      {deletingAccount ? 'Deleting...' : 'Permanently Delete Account'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingAccount}
-                      onClick={() => {
-                        setShowDeletePanel(false);
-                        setDeleteConfirmText('');
-                        setDeleteAccountError(null);
-                      }}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
+        {/* Sticky Full-Width Save Bar (only when unsaved changes exist, saving, or brief success confirmation) */}
+        {showSaveBar && (
+          <div
+            data-testid="settings-sticky-save-bar"
+            className="sticky bottom-0 z-30 mt-auto w-full bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 pt-3 pb-[calc(0.75rem+var(--looma-safe-bottom,0px))]"
+          >
+            <div className="max-w-xl mx-auto">
+              {saveSuccess && !isDirty && !saving ? (
+                <div
+                  role="status"
+                  data-testid="settings-save-success"
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm font-semibold flex items-center justify-center gap-2"
+                >
+                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Changes saved</span>
                 </div>
+              ) : (
+                <button
+                  type="submit"
+                  data-testid="settings-save-button"
+                  disabled={!canSaveProfile}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+                >
+                  {saving && (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  )}
+                  <span>{saving ? 'Saving changes...' : 'Save changes'}</span>
+                </button>
               )}
             </div>
-          )}
-        </div>
-
-        {/* Bottom Action Bar */}
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={saving}
-            className="min-h-[44px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
-          >
-            {saving ? 'Saving...' : 'Save Settings'}
-          </button>
-        </div>
+          </div>
+        )}
       </form>
 
       <RequestVerificationModal
         isOpen={verifyModalOpen}
         onClose={() => setVerifyModalOpen(false)}
-        initialReason={canResubmitVerification ? userVerificationRequest?.reason || '' : ''}
-        initialLinks={canResubmitVerification ? userVerificationRequest?.links || [] : []}
+        initialReason={
+          canResubmitVerification ? userVerificationRequest?.reason || '' : ''
+        }
+        initialLinks={
+          canResubmitVerification ? userVerificationRequest?.links || [] : []
+        }
         initialDocumentUrls={
-          canResubmitVerification ? userVerificationRequest?.documentUrls || [] : []
+          canResubmitVerification
+            ? userVerificationRequest?.documentUrls || []
+            : []
         }
         onSubmit={async (reason, links, documentUrls) => {
-          if (canResubmitVerification && userVerificationRequest && onResubmitVerificationRequest) {
+          if (
+            canResubmitVerification &&
+            userVerificationRequest &&
+            onResubmitVerificationRequest
+          ) {
             return onResubmitVerificationRequest(
               userVerificationRequest.id,
               reason,
@@ -959,6 +1497,6 @@ export function ProfileSettingsView({
         }}
         theme={theme}
       />
-    </section>
+    </div>
   );
 }

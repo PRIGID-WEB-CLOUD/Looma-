@@ -428,7 +428,7 @@ export function AuthView({
     isBusy || (mode === 'signup' && (!isConsentReady || !registrationsOpen));
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#0f172a] text-slate-100 flex flex-col justify-between transition-colors">
+    <div className="min-h-[100dvh] w-full bg-white text-slate-900 flex flex-col justify-between transition-colors">
       <main
         aria-label={mode === 'signin' ? 'Sign in form' : 'Create account form'}
         className="w-full max-w-md mx-auto px-5 pt-[calc(1rem+var(--looma-safe-top,0px))] pb-6 flex-1 flex flex-col justify-center"
@@ -436,14 +436,18 @@ export function AuthView({
         <div className="w-full space-y-5">
           {/* Brand Logo & Heading (centered top) */}
           <div className="space-y-3 text-center flex flex-col items-center">
-            <div className="inline-flex items-center justify-center gap-2.5">
-              <LoomaLogoMark size="md" />
-              <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            <div className="flex flex-col items-center justify-center gap-2">
+              <LoomaLogoMark
+                size="md"
+                forceLight
+                className="w-12 h-12 rounded-2xl shadow-sm"
+              />
+              <span className="font-display text-lg font-bold tracking-tight text-slate-900">
                 Looma
               </span>
             </div>
             {!isSignedIn && (
-              <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold tracking-tight text-slate-900 dark:text-white text-center">
+              <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold tracking-tight text-slate-900 text-center">
                 {mode === 'signin'
                   ? 'Welcome back to Looma'
                   : 'Create your Looma account'}
@@ -455,10 +459,10 @@ export function AuthView({
             <div
               role="status"
               data-testid="auth-maintenance-banner"
-              className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5"
+              className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 flex items-start gap-2.5"
             >
               <AlertCircle
-                className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <span>
@@ -471,10 +475,10 @@ export function AuthView({
             <div
               role="status"
               data-testid="registrations-paused-banner"
-              className="p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5"
+              className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900 flex items-start gap-2.5"
             >
               <Lock
-                className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <span>
@@ -487,10 +491,10 @@ export function AuthView({
             <div
               role="status"
               data-testid="protected-workspace-redirect-banner"
-              className="p-3 rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/80 dark:bg-blue-950/40 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5"
+              className="p-3 rounded-xl border border-blue-200 bg-blue-50 text-xs text-blue-900 flex items-start gap-2.5"
             >
               <Lock
-                className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                className="w-4 h-4 text-blue-600 shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <span>{protectedRedirectNotice}</span>
@@ -500,7 +504,7 @@ export function AuthView({
           {displayGeneralError && (
             <div
               role="alert"
-              className="p-3 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300"
+              className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-700"
             >
               {displayGeneralError}
             </div>
@@ -510,18 +514,18 @@ export function AuthView({
             !firebaseUser.emailVerified ? (
               <div
                 data-testid="email-verification-gate"
-                className="p-4 sm:p-5 rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 space-y-4"
+                className="p-4 sm:p-5 rounded-2xl border border-amber-300 bg-amber-50/80 space-y-4"
               >
                 <div className="flex items-start gap-3">
                   <AlertCircle
-                    className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                    className="w-5 h-5 text-amber-600 shrink-0 mt-0.5"
                     aria-hidden="true"
                   />
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    <p className="text-sm font-bold text-slate-900">
                       Email Verification Required
                     </p>
-                    <p className="text-xs text-slate-700 dark:text-slate-300 mt-1 leading-relaxed">
+                    <p className="text-xs text-slate-700 mt-1 leading-relaxed">
                       We sent a verification link to{' '}
                       <span className="font-semibold">
                         {firebaseUser.email || 'your email'}
@@ -534,7 +538,7 @@ export function AuthView({
                 {verificationNotice && (
                   <p
                     role="status"
-                    className="text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-2"
+                    className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2"
                   >
                     {verificationNotice}
                   </p>
@@ -551,7 +555,7 @@ export function AuthView({
                         const ok = await onCheckVerified();
                         if (ok) onContinueAuthenticated();
                       }}
-                      className="flex-1 min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      className="flex-1 min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                     >
                       <RefreshCw
                         className={`w-4 h-4 ${authLoading ? 'animate-spin' : ''}`}
@@ -577,7 +581,7 @@ export function AuthView({
                           // authError updated in store
                         }
                       }}
-                      className="min-h-[44px] px-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/60 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-amber-800 hover:bg-amber-50 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                     >
                       Resend Verification Email
                     </button>
@@ -586,7 +590,7 @@ export function AuthView({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <LogOut className="w-4 h-4" aria-hidden="true" />
                     <span>Sign out</span>
@@ -596,7 +600,7 @@ export function AuthView({
             ) : (
               <div
                 data-testid="authenticated-account-card"
-                className="p-4 sm:p-5 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-4"
+                className="p-4 sm:p-5 rounded-2xl border border-emerald-200 bg-emerald-50/70 space-y-4"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -610,16 +614,16 @@ export function AuthView({
                       size="md"
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
                         {profile.displayName || firebaseUser.displayName}
                       </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                      <p className="text-xs text-slate-600 truncate">
                         {firebaseUser.email}
                       </p>
                     </div>
                   </div>
                   <Check
-                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    className="w-5 h-5 text-emerald-600 shrink-0"
                     aria-hidden="true"
                   />
                 </div>
@@ -628,7 +632,7 @@ export function AuthView({
                   <button
                     type="button"
                     onClick={onContinueAuthenticated}
-                    className="flex-1 min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                    className="flex-1 min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                   >
                     <span>Continue</span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -636,7 +640,7 @@ export function AuthView({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="min-h-[48px] px-4 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <LogOut className="w-4 h-4" aria-hidden="true" />
                     <span>Sign out</span>
@@ -653,14 +657,14 @@ export function AuthView({
             >
               <div className="flex items-start gap-2.5">
                 <KeyRound
-                  className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5"
+                  className="w-4 h-4 text-blue-600 shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  <p className="text-sm font-bold text-slate-900">
                     Reset your password
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Enter your account email and we will send you a password reset link.
                   </p>
                 </div>
@@ -682,17 +686,15 @@ export function AuthView({
                   required
                   aria-invalid={Boolean(resetError)}
                   aria-describedby={resetError ? 'auth-reset-email-error' : undefined}
-                  className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 dark:bg-slate-900 border text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
-                    resetError
-                      ? 'border-red-500 dark:border-red-500'
-                      : 'border-slate-200 dark:border-slate-800'
+                  className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
+                    resetError ? 'border-red-500' : 'border-slate-200'
                   }`}
                 />
                 {resetError && (
                   <p
                     id="auth-reset-email-error"
                     role="alert"
-                    className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400"
+                    className="mt-1.5 text-xs font-medium text-red-600"
                   >
                     {resetError}
                   </p>
@@ -702,7 +704,7 @@ export function AuthView({
               {resetNotice && (
                 <p
                   role="status"
-                  className="text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3.5 py-2.5"
+                  className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5"
                 >
                   {resetNotice}
                 </p>
@@ -727,7 +729,7 @@ export function AuthView({
                       setResetNotice(null);
                       setShowPasswordReset(false);
                     }}
-                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
                   >
                     Back to Log in
                   </button>
@@ -742,7 +744,7 @@ export function AuthView({
                   <div>
                     <label
                       htmlFor="auth-display-name"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
                     >
                       Name
                     </label>
@@ -758,17 +760,15 @@ export function AuthView({
                       placeholder="Full name"
                       aria-invalid={Boolean(nameFieldError)}
                       aria-describedby={nameFieldError ? 'auth-name-error' : undefined}
-                      className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 dark:bg-slate-900 border text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
-                        nameFieldError
-                          ? 'border-red-500 dark:border-red-500'
-                          : 'border-slate-200 dark:border-slate-800'
+                      className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
+                        nameFieldError ? 'border-red-500' : 'border-slate-200'
                       }`}
                     />
                     {nameFieldError && (
                       <p
                         id="auth-name-error"
                         role="alert"
-                        className="mt-1 text-xs font-medium text-red-600 dark:text-red-400"
+                        className="mt-1 text-xs font-medium text-red-600"
                       >
                         {nameFieldError}
                       </p>
@@ -779,7 +779,7 @@ export function AuthView({
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
                   >
                     Email
                   </label>
@@ -796,17 +796,15 @@ export function AuthView({
                     placeholder="Email address"
                     aria-invalid={Boolean(activeEmailError)}
                     aria-describedby={activeEmailError ? 'auth-email-error' : undefined}
-                    className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 dark:bg-slate-900 border text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
-                      activeEmailError
-                        ? 'border-red-500 dark:border-red-500'
-                        : 'border-slate-200 dark:border-slate-800'
+                    className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
+                      activeEmailError ? 'border-red-500' : 'border-slate-200'
                     }`}
                   />
                   {activeEmailError && (
                     <p
                       id="auth-email-error"
                       role="alert"
-                      className="mt-1 text-xs font-medium text-red-600 dark:text-red-400"
+                      className="mt-1 text-xs font-medium text-red-600"
                     >
                       {activeEmailError}
                     </p>
@@ -816,7 +814,7 @@ export function AuthView({
                 <div>
                   <label
                     htmlFor="auth-password"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
                   >
                     Password
                   </label>
@@ -836,17 +834,15 @@ export function AuthView({
                       aria-describedby={
                         activePasswordError ? 'auth-password-error' : undefined
                       }
-                      className={`w-full min-h-[48px] pl-4 pr-11 rounded-xl bg-slate-50 dark:bg-slate-900 border text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
-                        activePasswordError
-                          ? 'border-red-500 dark:border-red-500'
-                          : 'border-slate-200 dark:border-slate-800'
+                      className={`w-full min-h-[48px] pl-4 pr-11 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
+                        activePasswordError ? 'border-red-500' : 'border-slate-200'
                       }`}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute inset-y-0 right-0 px-3.5 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                      className="absolute inset-y-0 right-0 px-3.5 flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
                     >
                       {showPassword ? (
                         <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -859,7 +855,7 @@ export function AuthView({
                     <p
                       id="auth-password-error"
                       role="alert"
-                      className="mt-1 text-xs font-medium text-red-600 dark:text-red-400"
+                      className="mt-1 text-xs font-medium text-red-600"
                     >
                       {activePasswordError}
                     </p>
@@ -877,9 +873,9 @@ export function AuthView({
                       type="checkbox"
                       checked={isConsentReady}
                       onChange={(e) => setSingleCheckboxConsent(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 shrink-0 cursor-pointer"
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600 shrink-0 cursor-pointer"
                     />
-                    <span className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    <span className="text-xs text-slate-600 leading-relaxed">
                       I agree to the{' '}
                       <a
                         href="/terms"
@@ -888,7 +884,7 @@ export function AuthView({
                           e.stopPropagation();
                           openLegal('terms');
                         }}
-                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                        className="font-semibold text-blue-600 hover:underline"
                       >
                         Terms
                       </a>
@@ -900,7 +896,7 @@ export function AuthView({
                           e.stopPropagation();
                           openLegal('privacy');
                         }}
-                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                        className="font-semibold text-blue-600 hover:underline"
                       >
                         Privacy Policy
                       </a>{' '}
@@ -912,7 +908,7 @@ export function AuthView({
                           e.stopPropagation();
                           openLegal('guidelines');
                         }}
-                        className="font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                        className="font-semibold text-blue-600 hover:underline"
                       >
                         Community Guidelines
                       </a>
@@ -926,7 +922,7 @@ export function AuthView({
                   disabled={
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
-                  className="w-full min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                  className="w-full min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {isBusy && (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
@@ -953,7 +949,7 @@ export function AuthView({
                         setResetEmail(email);
                         setShowPasswordReset(true);
                       }}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
                     >
                       Forgot password?
                     </button>
@@ -963,11 +959,11 @@ export function AuthView({
 
               {/* Thin Divider: "or continue with" */}
               <div className="relative flex items-center gap-3" aria-hidden="true">
-                <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
-                <span className="text-xs text-slate-400 dark:text-slate-500 font-medium">
+                <div className="flex-1 h-px bg-slate-200" />
+                <span className="text-xs text-slate-400 font-medium">
                   or continue with
                 </span>
-                <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                <div className="flex-1 h-px bg-slate-200" />
               </div>
 
               {/* Google and Apple: Two round icon-only buttons (~48px, centered side by side) */}
@@ -979,7 +975,7 @@ export function AuthView({
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
                   onClick={handleGoogleAction}
-                  className="w-12 h-12 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="w-12 h-12 rounded-full border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs"
                 >
                   <GoogleMark />
                 </button>
@@ -991,44 +987,43 @@ export function AuthView({
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
                   onClick={handleAppleAction}
-                  className="w-12 h-12 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="w-12 h-12 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs"
                 >
                   <AppleMark />
                 </button>
               </div>
-
             </div>
           )}
         </div>
       </main>
 
       {/* Footer: Mode switch link above Terms, Privacy and Guidelines */}
-      <footer className="w-full px-5 pt-3 pb-[calc(1rem+var(--looma-safe-bottom,0px))] border-t border-slate-800 bg-[#0f172a] text-xs text-slate-400">
+      <footer className="w-full px-5 pt-3 pb-[calc(1rem+var(--looma-safe-bottom,0px))] border-t border-slate-200 bg-white text-xs text-slate-500">
         <div className="w-full max-w-md mx-auto flex flex-col items-center gap-2 text-center">
           {!isSignedIn && (
             <p
               data-testid="auth-footer-mode-switch"
-              className="text-xs sm:text-sm text-slate-600 dark:text-slate-300"
+              className="text-xs sm:text-sm text-slate-600"
             >
               {mode === 'signin' ? 'New to Looma?' : 'Already have an account?'}{' '}
               <button
                 type="button"
                 onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
-                className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                className="font-semibold text-blue-600 hover:underline cursor-pointer"
               >
                 {mode === 'signin' ? 'Create an account' : 'Sign in'}
               </button>
             </p>
           )}
 
-          <div className="flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
             <a
               href="/terms"
               onClick={(e) => {
                 e.preventDefault();
                 openLegal('terms');
               }}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-slate-900 transition-colors"
             >
               Terms
             </a>
@@ -1039,7 +1034,7 @@ export function AuthView({
                 e.preventDefault();
                 openLegal('privacy');
               }}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-slate-900 transition-colors"
             >
               Privacy
             </a>
@@ -1050,7 +1045,7 @@ export function AuthView({
                 e.preventDefault();
                 openLegal('guidelines');
               }}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors"
+              className="hover:text-slate-900 transition-colors"
             >
               Guidelines
             </a>

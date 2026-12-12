@@ -113,6 +113,35 @@ export function isValidJwtShape(token: string): boolean {
   return parts.length === 3 && parts.every((part) => part.length > 0);
 }
 
+export function readJwtExpirationSec(token: string): number | null {
+  if (!isValidJwtShape(token)) return null;
+  try {
+    const payloadSegment = token.trim().split('.')[1] || '';
+    const base64 = payloadSegment.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const jsonText =
+      typeof atob === 'function'
+        ? atob(padded)
+        : Buffer.from(padded, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonText) as { exp?: unknown };
+    return typeof payload?.exp === 'number' && Number.isFinite(payload.exp)
+      ? payload.exp
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isJwtExpiredOrExpiring(
+  token: string,
+  bufferSec: number = 60,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): boolean {
+  const exp = readJwtExpirationSec(token);
+  if (exp === null) return false;
+  return exp <= nowSec + Math.max(0, bufferSec);
+}
+
 export function parseCachedSessionSnapshot(
   raw: string | null | undefined,
   tokenOverride?: string | null
@@ -505,3 +534,129 @@ export async function retrySessionRequest<T>(
     attempts: maxAttempts,
   };
 }
+
+export interface SessionVerificationResponsePayload {
+  ok: boolean;
+  authenticated: boolean;
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+export async function verifySessionAttemptWithRefresh(params: {
+  resolveToken: (forceRefresh: boolean) => Promise<string | null>;
+  fetchSession: (token: string) => Promise<{
+    ok: boolean;
+    status: number;
+    json: () => Promise<unknown>;
+  }>;
+  hasActiveAuthUser: () => boolean;
+}): Promise<SessionVerificationResponsePayload> {
+  const initialToken = await params.resolveToken(false);
+  if (!initialToken || !initialToken.trim()) {
+    throw new SessionHttpError({
+      message: 'No cached session token available.',
+      status: 401,
+      kind: 'unauthorized',
+    });
+  }
+
+  let res = await params.fetchSession(initialToken.trim());
+
+  if (res.status === 401 && params.hasActiveAuthUser()) {
+    const refreshedToken = await params.resolveToken(true);
+    if (refreshedToken && refreshedToken.trim() && refreshedToken.trim() !== initialToken.trim()) {
+      res = await params.fetchSession(refreshedToken.trim());
+    }
+  }
+
+  if (!res.ok) {
+    let errText = `HTTP ${res.status}`;
+    try {
+      const payload = (await res.json()) as { error?: string };
+      if (payload?.error) errText = payload.error;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    const kind = classifySessionError({ status: res.status, error: errText });
+    throw new SessionHttpError({
+      message: errText,
+      status: res.status,
+      kind,
+    });
+  }
+
+  const data = (await res.json()) as SessionVerificationResponsePayload;
+  if (!data || data.authenticated !== true) {
+    throw new SessionHttpError({
+      message: 'Session verification returned unauthenticated state.',
+      status: 401,
+      kind: 'unauthorized',
+    });
+  }
+
+  return data;
+}
+
+export interface SessionLifecycleGuard {
+  getEpoch: () => number;
+  captureEpoch: () => number;
+  isCurrent: (epoch: number) => boolean;
+  isSignedOut: () => boolean;
+  markSignedOut: () => number;
+  beginSession: () => number;
+}
+
+/**
+ * Tracks monotonic session epochs so in-flight async token writes or
+ * background session verifications can never resurrect a cleared session
+ * after an explicit user logout.
+ */
+export function createSessionLifecycleGuard(): SessionLifecycleGuard {
+  let epoch = 1;
+  let signedOut = false;
+
+  return {
+    getEpoch: () => epoch,
+    captureEpoch: () => epoch,
+    isCurrent: (capturedEpoch: number) => !signedOut && capturedEpoch === epoch,
+    isSignedOut: () => signedOut,
+    markSignedOut: () => {
+      signedOut = true;
+      epoch += 1;
+      return epoch;
+    },
+    beginSession: () => {
+      signedOut = false;
+      epoch += 1;
+      return epoch;
+    },
+  };
+}
+
+const DEFINITIVE_ACCOUNT_REVOKED_CODES = new Set([
+  'auth/user-disabled',
+  'auth/user-not-found',
+]);
+
+/**
+ * Users remain logged in until they explicitly log out themselves.
+ * Only definitive Firebase account disablement/deletion should terminate
+ * an active session automatically; transient network, 5xx, or stale cached
+ * JWT 401 responses must not auto-logout the user.
+ */
+export function shouldForceSignOutOnBackgroundStatus(input: {
+  errorCode?: string | null;
+  message?: string | null;
+}): boolean {
+  const code = (input.errorCode || '').trim().toLowerCase();
+  if (code && DEFINITIVE_ACCOUNT_REVOKED_CODES.has(code)) {
+    return true;
+  }
+  const msg = (input.message || '').trim().toLowerCase();
+  return (
+    msg.includes('auth/user-disabled') ||
+    msg.includes('auth/user-not-found')
+  );
+}
+

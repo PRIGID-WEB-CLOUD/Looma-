@@ -823,7 +823,7 @@ export function OnboardingFlow({
                   {followersCount}
                 </span>{' '}
                 <span className="text-slate-500 dark:text-slate-400">
-                  Followers
+                  {followersCount === 1 ? 'Follower' : 'Followers'}
                 </span>
               </div>
               <div>

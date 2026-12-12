@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearJwkCacheForTests,
+  FirebaseAuthLookupError,
   InMemoryRateLimiter,
   resolveAllowedCorsOrigin,
   signScopedHmacToken,
@@ -182,6 +183,22 @@ test('verifyFirebaseIdTokenCrypto verifies valid RS256 signatures and rejects fo
       fetcher: disabledFetcher,
     }),
     /disabled/
+  );
+
+  // Transient upstream Google outage (503/429/network) preserves session with FirebaseAuthLookupError instead of 401
+  const upstreamUnavailableFetcher = (async () =>
+    new Response('Service Unavailable', { status: 503 })) as typeof fetch;
+
+  await assert.rejects(
+    verifyFirebaseIdTokenCrypto(validJwt, {
+      expectedProjectId: projectId,
+      firebaseApiKey: 'test-api-key',
+      checkAccountActive: true,
+      nowSec,
+      jwkResolver: async () => publicJwk,
+      fetcher: upstreamUnavailableFetcher,
+    }),
+    (err: unknown) => err instanceof FirebaseAuthLookupError && err.status === 503
   );
 });
 

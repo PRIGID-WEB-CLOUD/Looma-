@@ -101,15 +101,19 @@ export function MobileAuthBridgeView() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-5">
-      <main className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 space-y-5">
-        <div className="flex items-center gap-3">
-          <LoomaLogoMark size="md" />
+    <div className="min-h-[100dvh] bg-white text-slate-900 flex items-center justify-center p-5">
+      <main className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-5">
+        <div className="flex flex-col items-center text-center gap-2.5">
+          <LoomaLogoMark
+            size="md"
+            forceLight
+            className="w-11 h-11 rounded-2xl shadow-sm"
+          />
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900">
               Sign in to Looma
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500">
               Secure Android app handoff
             </p>
           </div>
@@ -118,15 +122,15 @@ export function MobileAuthBridgeView() {
         {!valid ? (
           <div
             role="alert"
-            className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 p-4 text-sm text-rose-700 dark:text-rose-300"
+            className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700"
           >
             This sign-in link is missing required verification details. Return to the Looma app and tap Continue with {providerLabel} again.
           </div>
         ) : returnUrl ? (
           <div className="space-y-4">
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 p-4 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div className="text-sm text-emerald-800 dark:text-emerald-200">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="text-sm text-emerald-800">
                 Signed in with {providerLabel}. Returning you to the Looma app now.
               </div>
             </div>
@@ -140,14 +144,14 @@ export function MobileAuthBridgeView() {
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p className="text-sm text-slate-600 leading-relaxed text-center">
               Tap below to continue signing in with {providerLabel} and return directly to the Looma app.
             </p>
 
             {error && (
               <div
                 role="alert"
-                className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300"
+                className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700"
               >
                 {error}
               </div>
@@ -169,7 +173,7 @@ export function MobileAuthBridgeView() {
               )}
             </button>
 
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1">
+            <div className="flex items-center justify-center gap-2 text-xs text-slate-500 pt-1">
               <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
               <span>Encrypted one-time handoff back to Looma</span>
             </div>

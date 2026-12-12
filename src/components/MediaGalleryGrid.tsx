@@ -48,7 +48,7 @@ export function MediaGalleryGrid({
 
   if (entries.length === 0) {
     return (
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="px-6 py-14 text-center text-sm text-slate-500 dark:text-slate-400">
         {emptyMessage}
       </div>
     );
@@ -58,9 +58,9 @@ export function MediaGalleryGrid({
     <div className="space-y-4">
       <div
         data-testid="media-gallery-grid"
-        className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3"
+        className="grid grid-cols-3 gap-[2px]"
       >
-        {items.map(({ post, media }, index) => {
+        {items.map(({ post, media }) => {
           const isVideo =
             media.kind === 'video' ||
             media.kind === 'youtube' ||
@@ -73,15 +73,15 @@ export function MediaGalleryGrid({
               type="button"
               onClick={() => onSelectEntry(post.id)}
               aria-label={`Open ${media.kind} from ${post.authorName}: ${media.title}`}
-              className="group relative aspect-square rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-left focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+              className="group relative aspect-square overflow-hidden bg-slate-100 dark:bg-slate-900 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 cursor-pointer"
             >
               {media.kind === 'image' && (
                 <ProgressiveImage
                   src={media.url}
                   alt={media.title}
-                  priority={index < 3}
+                  priority={false}
                   containerClassName="relative w-full h-full overflow-hidden bg-slate-100 dark:bg-slate-900"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 block"
+                  className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300 block"
                 />
               )}
 
@@ -89,9 +89,9 @@ export function MediaGalleryGrid({
                 <ProgressiveImage
                   src={media.thumbnailUrl}
                   alt={media.title}
-                  priority={index < 3}
+                  priority={false}
                   containerClassName="relative w-full h-full overflow-hidden bg-slate-100 dark:bg-slate-900"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 block"
+                  className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300 block"
                 />
               )}
 
@@ -100,34 +100,34 @@ export function MediaGalleryGrid({
                   src={media.url}
                   muted
                   playsInline
-                  preload={index < 3 ? 'metadata' : 'none'}
-                  className="w-full h-full object-cover bg-black block"
+                  preload="none"
+                  className="w-full h-full object-cover object-center bg-black block"
                 />
               )}
 
               {media.kind === 'vimeo' && !media.thumbnailUrl && (
-                <div className="w-full h-full bg-slate-900 flex flex-col items-center justify-center gap-2 p-3 text-slate-200">
-                  <Film className="w-7 h-7 text-blue-400" aria-hidden="true" />
-                  <span className="text-xs font-semibold text-center line-clamp-2">
+                <div className="w-full h-full bg-slate-900 flex flex-col items-center justify-center gap-1.5 p-2 text-slate-200">
+                  <Film className="w-6 h-6 text-blue-400" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold text-center line-clamp-2">
                     {media.title}
                   </span>
                 </div>
               )}
 
               {isAudio && (
-                <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 flex flex-col items-center justify-center gap-2.5 p-4 text-white">
-                  <div className="w-11 h-11 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300">
-                    <Music className="w-5 h-5" aria-hidden="true" />
+                <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 flex flex-col items-center justify-center gap-2 p-2.5 text-white">
+                  <div className="w-9 h-9 rounded-full bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300">
+                    <Music className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <span className="text-xs font-semibold text-center line-clamp-2 text-slate-100">
+                  <span className="text-[11px] font-semibold text-center line-clamp-2 text-slate-100">
                     {media.title}
                   </span>
                 </div>
               )}
 
               {/* Hover overlay */}
-              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center">
-                <span className="opacity-0 group-hover:opacity-100 transition-opacity w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center">
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center pointer-events-none">
+                <span className="opacity-0 group-hover:opacity-100 transition-opacity w-9 h-9 rounded-full bg-black/65 text-white flex items-center justify-center">
                   {isVideo || isAudio ? (
                     <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
                   ) : (
@@ -136,19 +136,16 @@ export function MediaGalleryGrid({
                 </span>
               </div>
 
-              {/* Kind corner indicator */}
+              {/* Compact kind indicator for video/audio */}
               {(isVideo || isAudio) && (
-                <span className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/70 text-white text-[10px] font-semibold uppercase tracking-wide flex items-center gap-1">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/65 text-white flex items-center justify-center"
+                >
                   {isVideo ? (
-                    <>
-                      <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                      <span>Video</span>
-                    </>
+                    <Play className="w-3 h-3 fill-current ml-0.5" />
                   ) : (
-                    <>
-                      <Music className="w-2.5 h-2.5" aria-hidden="true" />
-                      <span>Audio</span>
-                    </>
+                    <Music className="w-3 h-3" />
                   )}
                 </span>
               )}

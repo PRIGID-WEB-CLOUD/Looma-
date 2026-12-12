@@ -3,7 +3,7 @@ import { useState } from 'react';
 interface AvatarProps {
   src?: string;
   name: string;
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   shape?: 'circle' | 'business';
   online?: boolean;
 }
@@ -14,6 +14,7 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
   md: 'w-10 h-10 text-sm',
   lg: 'w-14 h-14 text-base',
   xl: 'w-20 h-20 text-xl',
+  '2xl': 'w-[88px] h-[88px] text-2xl',
 };
 
 const BUSINESS_RADIUS_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -22,6 +23,7 @@ const BUSINESS_RADIUS_CLASSES: Record<NonNullable<AvatarProps['size']>, string> 
   md: 'rounded-xl',
   lg: 'rounded-2xl',
   xl: 'rounded-2xl',
+  '2xl': 'rounded-3xl',
 };
 
 const DOT_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -30,6 +32,7 @@ const DOT_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
   md: 'w-3 h-3',
   lg: 'w-3.5 h-3.5',
   xl: 'w-4 h-4',
+  '2xl': 'w-4 h-4',
 };
 
 export function Avatar({

@@ -209,6 +209,7 @@ export interface CommerceProxyStatus {
   upstreamConfigured: boolean;
   ssoConfigured?: boolean;
   adminDashboardUrl: string | null;
+  reachabilityError?: boolean;
 }
 
 export interface UpstreamAdminStats {

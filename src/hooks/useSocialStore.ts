@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, onIdTokenChanged, type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -24,11 +24,15 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  checkHandleAvailabilityInFirestore,
+  clearPendingMobileAuthState,
   completePendingNativeMobileAuth,
   db,
   deleteCurrentAuthUser,
   handleFirestoreError,
+  hasPasswordAuthProvider,
   OperationType,
+  reauthenticateCurrentUserWithPassword,
   reloadCurrentUser,
   resendVerificationEmail,
   sendPasswordReset,
@@ -39,18 +43,24 @@ import {
   signOutAccount,
   testFirestoreConnection,
   updateAuthUserProfile,
+  waitForAuthReady,
 } from '../services/firebase';
 import { deleteUploadedMedia } from '../services/storage';
 import { getActiveProfileHeaderContext } from '../services/activeProfileHeaders';
 import {
+  beginAuthenticatedSession,
   clearCachedSession,
   loadCachedSession,
   persistFirebaseUserSession,
   startSessionNetworkMonitor,
   subscribeSessionStatus,
+  syncRefreshedTokenToSessionCache,
   verifySessionInBackground,
 } from '../services/sessionManager';
-import type { CachedSessionSnapshot } from '../utils/sessionLogic';
+import {
+  shouldForceSignOutOnBackgroundStatus,
+  type CachedSessionSnapshot,
+} from '../utils/sessionLogic';
 import { preacquireCallMediaStream } from '../utils/mediaPermissions';
 import { shouldDeliverRealtimeNotificationInMode } from '../utils/profileIsolation';
 import {
@@ -137,10 +147,15 @@ import type {
   StoryItem,
   TabId,
   ThemeMode,
+  ThemePreference,
   UserPrivateSettings,
   UserProfile,
   VerificationRequest,
 } from '../types/social';
+import {
+  normalizeThemePreference,
+  resolveEffectiveTheme,
+} from '../utils/settingsLogic';
 import {
   addGroupParticipantsState,
   buildStoryFromPost,
@@ -217,6 +232,7 @@ const STORAGE_KEYS = {
   BOOKMARK_IDS: 'looma_bookmark_ids_v1',
   FOLLOWED_IDS: 'looma_followed_ids_v1',
   FOLLOWER_IDS: 'looma_follower_ids_v1',
+  BLOCKED_IDS: 'looma_blocked_ids_v1',
   CHATS: 'looma_chats_v1',
   MESSAGES: 'looma_messages_v1',
   MUTED_CHATS: 'looma_muted_chats_v1',
@@ -308,21 +324,46 @@ export function useSocialStore() {
   const [cachedSession, setCachedSession] = useState<CachedSessionSnapshot | null>(null);
   const cachedSessionRef = useRef<CachedSessionSnapshot | null>(null);
   const explicitSignOutRef = useRef(false);
+  const [explicitlySignedOut, setExplicitlySignedOut] = useState(false);
+  const authEpochRef = useRef(0);
   const [authReady, setAuthReady] = useState(() => autostart);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = readStorage<ThemeMode | null>(STORAGE_KEYS.THEME, null);
-    if (saved === 'light' || saved === 'dark') return saved;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-color-scheme: dark)').matches
-    ) {
-      return 'dark';
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(
+    () => {
+      const saved = readStorage<ThemePreference | null>(STORAGE_KEYS.THEME, null);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        return saved;
+      }
+      return 'system';
     }
-    return 'light';
+  );
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemPrefersDark(event.matches);
+    };
+    setSystemPrefersDark(mediaQuery.matches);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  const theme: ThemeMode = resolveEffectiveTheme(
+    themePreference,
+    systemPrefersDark
+  );
 
   const [pushPermission, setPushPermission] = useState<PushPermissionState>(() =>
     getPushPermissionState()
@@ -331,13 +372,31 @@ export function useSocialStore() {
     readStorage<boolean>(STORAGE_KEYS.PUSH_ENABLED, true)
   );
 
+  const refreshPushPermission = useCallback(async () => {
+    const state = await syncNativePushPermissionState();
+    setPushPermission(state);
+    return state;
+  }, []);
+
   useEffect(() => {
     let active = true;
-    void syncNativePushPermissionState().then((state) => {
-      if (active) setPushPermission(state);
-    });
+    const syncPermission = () => {
+      void syncNativePushPermissionState().then((state) => {
+        if (active) setPushPermission(state);
+      });
+    };
+    syncPermission();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncPermission();
+      }
+    };
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       active = false;
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -382,7 +441,7 @@ export function useSocialStore() {
       uid: 'member_alex',
       email: '',
       pushEnabled: true,
-      themePreference: 'light',
+      themePreference,
       notifyLikes: true,
       notifyComments: true,
       notifyMessages: true,
@@ -507,6 +566,12 @@ export function useSocialStore() {
     return autostart ? ['creator_sophia'] : [];
   });
   const hasRemoteFollowingRef = useRef(false);
+  const hasRemoteFollowersRef = useRef(false);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.BLOCKED_IDS, []).filter(
+      (id) => !isDemoUserId(id) && id !== profile.uid
+    )
+  );
   const [communityUsers, setCommunityUsers] = useState<UserProfile[]>(() => {
     if (autostart) {
       return [
@@ -975,7 +1040,7 @@ export function useSocialStore() {
     )
   );
   const broadcastRef = useRef<BroadcastChannel | null>(null);
-  const themeRef = useRef<ThemeMode>(theme);
+  const themePreferenceRef = useRef<ThemePreference>(themePreference);
   const pushEnabledRef = useRef<boolean>(pushEnabled);
   const profileRef = useRef<UserProfile>(profile);
   const privateSettingsRef = useRef<UserPrivateSettings>(privateSettings);
@@ -1042,8 +1107,9 @@ export function useSocialStore() {
   const ringingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
-    themeRef.current = theme;
-  }, [theme]);
+    themePreferenceRef.current = themePreference;
+    writeStorage(STORAGE_KEYS.THEME, themePreference);
+  }, [themePreference]);
 
   useEffect(() => {
     pushEnabledRef.current = pushEnabled;
@@ -1086,7 +1152,6 @@ export function useSocialStore() {
     } else {
       root.classList.remove('dark');
     }
-    writeStorage(STORAGE_KEYS.THEME, theme);
   }, [theme]);
 
   useEffect(() => {
@@ -1418,6 +1483,14 @@ export function useSocialStore() {
 
   const hydrateVerifiedUser = useCallback(
     async (user: User) => {
+      if (explicitSignOutRef.current) {
+        setAuthReady(true);
+        return;
+      }
+      const epoch = authEpochRef.current;
+      const isStale = () =>
+        explicitSignOutRef.current || authEpochRef.current !== epoch;
+
       const cachedProfile = readStorage<UserProfile | null>(
         STORAGE_KEYS.PROFILE,
         null
@@ -1435,12 +1508,14 @@ export function useSocialStore() {
         user,
         cachedSettings,
         pushEnabledRef.current,
-        themeRef.current
+        themePreferenceRef.current
       );
 
       try {
         const userRef = doc(db, 'users', user.uid);
         const snap = await readDocResilient(userRef);
+        if (isStale()) return;
+
         let hydratedProfile: UserProfile = fallbackProfile;
         let hydratedSettings: UserPrivateSettings = fallbackSettings;
 
@@ -1523,7 +1598,7 @@ export function useSocialStore() {
             uid: user.uid,
             email: user.email || '',
             pushEnabled: pushEnabledRef.current,
-            themePreference: themeRef.current,
+            themePreference: themePreferenceRef.current,
             notifyLikes: true,
             notifyComments: true,
             notifyMessages: true,
@@ -1537,6 +1612,7 @@ export function useSocialStore() {
           const settingsSnap = await readDocResilient(
             doc(db, 'users', user.uid, 'private', 'settings')
           );
+          if (isStale()) return;
           const localConsent = pendingConsentRef.current;
           if (settingsSnap && settingsSnap.exists()) {
             const s = settingsSnap.data();
@@ -1544,8 +1620,7 @@ export function useSocialStore() {
               uid: s.uid || user.uid,
               email: s.email || user.email || '',
               pushEnabled: Boolean(s.pushEnabled ?? true),
-              themePreference:
-                s.themePreference === 'dark' ? 'dark' : 'light',
+              themePreference: normalizeThemePreference(s.themePreference),
               notifyLikes: Boolean(s.notifyLikes ?? true),
               notifyComments: Boolean(s.notifyComments ?? true),
               notifyMessages: Boolean(s.notifyMessages ?? true),
@@ -1571,23 +1646,29 @@ export function useSocialStore() {
           // Keep fallback private settings if transient failure occurs
         }
 
+        if (isStale()) return;
+
         setAuthError(null);
         setFirebaseUser(user);
         setProfile(hydratedProfile);
         setPrivateSettings(hydratedSettings);
+        setThemePreferenceState(
+          normalizeThemePreference(hydratedSettings.themePreference)
+        );
+        setPushEnabled(hydratedSettings.pushEnabled);
         setIsAuthenticated(true);
         writeStorage(STORAGE_KEYS.SESSION_ACTIVE, true);
         writeStorage(STORAGE_KEYS.PROFILE, hydratedProfile);
         void persistFirebaseUserSession(user, hydratedProfile, hydratedSettings).then(
           (saved) => {
-            if (saved) {
-              cachedSessionRef.current = saved;
-              setCachedSession(saved);
-              void verifySessionInBackground({ token: saved.token });
-            }
+            if (!saved || isStale()) return;
+            cachedSessionRef.current = saved;
+            setCachedSession(saved);
+            void verifySessionInBackground();
           }
         );
       } catch (err) {
+        if (isStale()) return;
         if (!isTransientFirestoreError(err)) {
           console.error('Failed to load user profile', err);
         }
@@ -1600,11 +1681,10 @@ export function useSocialStore() {
         writeStorage(STORAGE_KEYS.PROFILE, fallbackProfile);
         void persistFirebaseUserSession(user, fallbackProfile, fallbackSettings).then(
           (saved) => {
-            if (saved) {
-              cachedSessionRef.current = saved;
-              setCachedSession(saved);
-              void verifySessionInBackground({ token: saved.token });
-            }
+            if (!saved || isStale()) return;
+            cachedSessionRef.current = saved;
+            setCachedSession(saved);
+            void verifySessionInBackground();
           }
         );
       } finally {
@@ -1624,13 +1704,17 @@ export function useSocialStore() {
       if (
         statusSnap.status === 'unauthorized' &&
         !explicitSignOutRef.current &&
+        shouldForceSignOutOnBackgroundStatus({
+          message: statusSnap.message,
+        }) &&
         (cachedSessionRef.current !== null || auth.currentUser !== null)
       ) {
+        authEpochRef.current += 1;
         cachedSessionRef.current = null;
         setCachedSession(null);
         setFirebaseUser(null);
         setIsAuthenticated(false);
-        setAuthError('Your session has expired. Please sign in again.');
+        setAuthError('Your account session is no longer active. Please sign in again.');
         writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
         void clearCachedSession();
         void signOutAccount().catch(() => {});
@@ -1645,9 +1729,9 @@ export function useSocialStore() {
         return null;
       }
       const cached = await loadCachedSession();
-      if (!active) return cached;
+      if (!active || explicitSignOutRef.current) return null;
       if (cached) {
-        explicitSignOutRef.current = false;
+        beginAuthenticatedSession();
         cachedSessionRef.current = cached;
         setCachedSession(cached);
         if (cached.profile) {
@@ -1660,24 +1744,48 @@ export function useSocialStore() {
         }
         setIsAuthenticated(true);
         setAuthReady(true);
-        void verifySessionInBackground({ token: cached.token });
+        void verifySessionInBackground();
       } else {
-        setAuthReady(true);
+        await waitForAuthReady(3_000);
+        if (!active || explicitSignOutRef.current) return null;
+        if (!auth.currentUser) {
+          setAuthReady(true);
+        }
       }
       return cached;
     })();
 
-    void completePendingNativeMobileAuth().catch((err) => {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to finish mobile sign-in.';
-      setAuthError(msg);
-    });
+    void completePendingNativeMobileAuth()
+      .then((user) => {
+        if (user && active) {
+          authEpochRef.current += 1;
+          explicitSignOutRef.current = false;
+          setExplicitlySignedOut(false);
+          beginAuthenticatedSession();
+        }
+      })
+      .catch((err) => {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to finish mobile sign-in.';
+        setAuthError(msg);
+      });
 
     const unsub = onAuthStateChanged(auth, async (user) => {
       await cacheHydrationPromise;
       if (!active) return;
+
+      if (explicitSignOutRef.current) {
+        if (!user) {
+          setFirebaseUser(null);
+          setIsAuthenticated(false);
+          writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
+          setAuthReady(true);
+        }
+        return;
+      }
+
       if (user) {
         if (!user.emailVerified) {
           cachedSessionRef.current = null;
@@ -1690,29 +1798,71 @@ export function useSocialStore() {
           setAuthReady(true);
           return;
         }
-        explicitSignOutRef.current = false;
+        beginAuthenticatedSession();
         await hydrateVerifiedUser(user);
       } else if (cachedSessionRef.current && !explicitSignOutRef.current) {
-        // Keep cached session active while background verification decides validity / offline state
+        // Keep cached session active until the user explicitly logs out
         setFirebaseUser(null);
         setIsAuthenticated(true);
         setAuthReady(true);
-        void verifySessionInBackground({ token: cachedSessionRef.current.token });
+        void verifySessionInBackground();
       } else {
         setFirebaseUser(null);
-        setIsAuthenticated(autostart);
-        if (!autostart) {
+        setIsAuthenticated(autostart && !explicitSignOutRef.current);
+        if (!autostart || explicitSignOutRef.current) {
           writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
         }
         setAuthReady(true);
       }
     });
 
+    const unsubIdToken = onIdTokenChanged(auth, (user) => {
+      if (!active || explicitSignOutRef.current) return;
+      if (user && user.emailVerified) {
+        const epoch = authEpochRef.current;
+        void syncRefreshedTokenToSessionCache(user).then((freshToken) => {
+          if (
+            !active ||
+            explicitSignOutRef.current ||
+            authEpochRef.current !== epoch ||
+            !freshToken ||
+            !cachedSessionRef.current
+          ) {
+            return;
+          }
+          if (cachedSessionRef.current.uid === user.uid) {
+            const updated = {
+              ...cachedSessionRef.current,
+              token: freshToken,
+              cachedAtMs: Date.now(),
+            };
+            cachedSessionRef.current = updated;
+            setCachedSession(updated);
+          }
+        });
+      }
+    });
+
+    const handleVisibilityResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      if (!active || explicitSignOutRef.current) return;
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void syncRefreshedTokenToSessionCache(auth.currentUser);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityResume);
+    }
+
     return () => {
       active = false;
       stopNetworkMonitor();
       unsubSessionStatus();
       unsub();
+      unsubIdToken();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityResume);
+      }
     };
   }, [autostart, hydrateVerifiedUser]);
 
@@ -2088,7 +2238,7 @@ export function useSocialStore() {
         const remoteIds = snapshot.docs
           .map((d) => d.id)
           .filter((id) => Boolean(id) && id !== firebaseUser.uid);
-        if (remoteIds.length > 0) {
+        if (remoteIds.length > 0 || !snapshot.metadata.fromCache) {
           hasRemoteFollowingRef.current = true;
           setFollowedUserIds(remoteIds);
           writeStorage(STORAGE_KEYS.FOLLOWED_IDS, remoteIds);
@@ -2117,14 +2267,13 @@ export function useSocialStore() {
         const remoteFollowerIds = snapshot.docs
           .map((d) => d.id)
           .filter((id) => Boolean(id) && id !== firebaseUser.uid);
-        if (remoteFollowerIds.length > 0) {
-          setFollowerUserIds((prev) => {
-            const merged = Array.from(
-              new Set([...remoteFollowerIds, ...prev])
-            ).filter((id) => id !== firebaseUser.uid);
-            writeStorage(STORAGE_KEYS.FOLLOWER_IDS, merged);
-            return merged;
-          });
+        if (remoteFollowerIds.length > 0 || !snapshot.metadata.fromCache) {
+          hasRemoteFollowersRef.current = true;
+          setFollowerUserIds(remoteFollowerIds);
+          writeStorage(STORAGE_KEYS.FOLLOWER_IDS, remoteFollowerIds);
+        } else if (hasRemoteFollowersRef.current) {
+          setFollowerUserIds([]);
+          writeStorage(STORAGE_KEYS.FOLLOWER_IDS, []);
         }
       },
       (err) => {
@@ -2134,6 +2283,23 @@ export function useSocialStore() {
           OperationType.LIST,
           `users/${firebaseUser.uid}/followers`
         );
+      }
+    );
+
+    const blockedRef = collection(db, 'users', firebaseUser.uid, 'blockedUsers');
+    const unsubBlocked = onSnapshot(
+      blockedRef,
+      (snapshot) => {
+        const remoteBlockedIds = snapshot.docs
+          .map((d) => d.id)
+          .filter((id) => Boolean(id) && id !== firebaseUser.uid);
+        if (remoteBlockedIds.length > 0 || !snapshot.metadata.fromCache) {
+          setBlockedUserIds(remoteBlockedIds);
+          writeStorage(STORAGE_KEYS.BLOCKED_IDS, remoteBlockedIds);
+        }
+      },
+      (err) => {
+        if (isTransientFirestoreError(err)) return;
       }
     );
 
@@ -2487,6 +2653,7 @@ export function useSocialStore() {
       unsubStories();
       unsubFollowing();
       unsubFollowers();
+      unsubBlocked();
       unsubPresence();
       unsubCalls();
       unsubHashtags();
@@ -2835,7 +3002,8 @@ export function useSocialStore() {
     Boolean(firebaseUser),
     Boolean(firebaseUser?.emailVerified),
     autostart,
-    Boolean(cachedSession?.uid && cachedSession?.emailVerified)
+    Boolean(cachedSession?.uid && cachedSession?.emailVerified),
+    explicitlySignedOut
   );
 
   const requireAuthorized = useCallback(() => {
@@ -2875,6 +3043,13 @@ export function useSocialStore() {
     []
   );
 
+  const prepareForSignIn = useCallback(() => {
+    authEpochRef.current += 1;
+    explicitSignOutRef.current = false;
+    setExplicitlySignedOut(false);
+    beginAuthenticatedSession();
+  }, []);
+
   const loginWithGoogle = useCallback(
     async (options?: { isSignup?: boolean; consent?: AccountConsentState }) => {
       if (options?.isSignup) {
@@ -2893,6 +3068,7 @@ export function useSocialStore() {
         recordLegalConsent('google');
       }
 
+      prepareForSignIn();
       setAuthError(null);
       setAuthLoading(true);
       try {
@@ -2907,7 +3083,7 @@ export function useSocialStore() {
         setAuthLoading(false);
       }
     },
-    [recordLegalConsent]
+    [prepareForSignIn, recordLegalConsent]
   );
 
   const loginWithApple = useCallback(
@@ -2928,6 +3104,7 @@ export function useSocialStore() {
         recordLegalConsent('apple');
       }
 
+      prepareForSignIn();
       setAuthError(null);
       setAuthLoading(true);
       try {
@@ -2942,22 +3119,26 @@ export function useSocialStore() {
         setAuthLoading(false);
       }
     },
-    [recordLegalConsent]
+    [prepareForSignIn, recordLegalConsent]
   );
 
-  const loginWithEmail = useCallback(async (email: string, pass: string) => {
-    setAuthError(null);
-    setAuthLoading(true);
-    try {
-      await signInWithEmail(email, pass);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Invalid email or password.';
-      setAuthError(msg);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, []);
+  const loginWithEmail = useCallback(
+    async (email: string, pass: string) => {
+      prepareForSignIn();
+      setAuthError(null);
+      setAuthLoading(true);
+      try {
+        await signInWithEmail(email, pass);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Invalid email or password.';
+        setAuthError(msg);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [prepareForSignIn]
+  );
 
   const signupWithEmail = useCallback(
     async (
@@ -2980,6 +3161,7 @@ export function useSocialStore() {
       }
       recordLegalConsent('email');
 
+      prepareForSignIn();
       setAuthError(null);
       setAuthLoading(true);
       try {
@@ -2992,7 +3174,7 @@ export function useSocialStore() {
         setAuthLoading(false);
       }
     },
-    [recordLegalConsent]
+    [prepareForSignIn, recordLegalConsent]
   );
 
   const resendEmailVerificationLink = useCallback(async () => {
@@ -3037,6 +3219,7 @@ export function useSocialStore() {
     try {
       const updated = await reloadCurrentUser();
       if (updated && updated.emailVerified) {
+        prepareForSignIn();
         await updated.getIdToken(true);
         await hydrateVerifiedUser(updated);
         return true;
@@ -3051,31 +3234,32 @@ export function useSocialStore() {
     } finally {
       setAuthLoading(false);
     }
-  }, [hydrateVerifiedUser]);
+  }, [hydrateVerifiedUser, prepareForSignIn]);
 
   const logout = useCallback(async () => {
+    const uidToMarkOffline =
+      firebaseUser?.uid || auth.currentUser?.uid || cachedSessionRef.current?.uid || null;
+
+    // 1. Synchronously invalidate all in-flight auth/session operations & clear client auth state
+    authEpochRef.current += 1;
     explicitSignOutRef.current = true;
+    setExplicitlySignedOut(true);
     cachedSessionRef.current = null;
     setCachedSession(null);
-    await clearCachedSession();
-    if (firebaseUser) {
-      await setDoc(doc(db, 'presence', firebaseUser.uid), {
-        uid: firebaseUser.uid,
-        online: false,
-        lastSeenAtMs: Date.now(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
-      await signOutAccount();
-    }
+    setFirebaseUser(null);
     setIsAuthenticated(false);
     setAuthError(null);
+    setAuthLoading(false);
+    setAuthReady(true);
     setIncomingCallInvite(null);
     setCallSession(null);
     setRawThreads([]);
     setMessagesByChat({});
     setFetchedChatUsers({});
     attemptedChatUserFetchRef.current.clear();
+    clearPendingMobileAuthState();
     writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
+
     const resetProfile = createInitialMemberProfile({
       onboardingCompleted: false,
     });
@@ -3085,102 +3269,184 @@ export function useSocialStore() {
       uid: resetProfile.uid,
       email: '',
     }));
-  }, [firebaseUser]);
 
-  const deleteAccount = useCallback(async () => {
-    requireAuthorized();
-    if (firebaseUser) {
-      const uid = firebaseUser.uid;
-      const userRef = doc(db, 'users', uid);
-      const settingsRef = doc(db, 'users', uid, 'private', 'settings');
-      const presenceRef = doc(db, 'presence', uid);
-      let savedUserDoc: DocumentData | null = null;
-      let savedSettingsDoc: DocumentData | null = null;
+    // Start clearing persisted session immediately (advances session epoch synchronously)
+    const clearSessionPromise = clearCachedSession().catch(() => {});
 
-      try {
-        const [uSnap, sSnap] = await Promise.all([
-          getDoc(userRef).catch(() => null),
-          getDoc(settingsRef).catch(() => null),
-        ]);
-        if (uSnap?.exists()) savedUserDoc = uSnap.data();
-        if (sSnap?.exists()) savedSettingsDoc = sSnap.data();
-
-        await Promise.all([
-          deleteDoc(presenceRef).catch(() => {}),
-          deleteDoc(settingsRef).catch(() => {}),
-          deleteDoc(userRef).catch(() => {}),
-        ]);
-
-        await deleteCurrentAuthUser();
-      } catch (err) {
-        if (savedUserDoc) {
-          await setDoc(userRef, savedUserDoc).catch(() => {});
-        }
-        if (savedSettingsDoc) {
-          await setDoc(settingsRef, savedSettingsDoc).catch(() => {});
-        }
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('requires-recent-login')) {
-          throw new Error(
-            'For security, please sign out and sign back in before deleting your account.'
-          );
-        }
-        throw err instanceof Error
-          ? err
-          : new Error('Unable to delete Firebase account.');
-      }
-    }
-    explicitSignOutRef.current = true;
-    cachedSessionRef.current = null;
-    setCachedSession(null);
-    await clearCachedSession();
-    try {
-      for (const key of Object.values(STORAGE_KEYS)) {
-        window.localStorage.removeItem(key);
-      }
-    } catch {
-      // Ignore storage cleanup error
-    }
-    setIsAuthenticated(false);
-    setAuthError(null);
-    setIncomingCallInvite(null);
-    setCallSession(null);
-    setLocalPosts([]);
-    setLocalStories([]);
-    setRawThreads([]);
-    setMessagesByChat({});
-    setFetchedChatUsers({});
-    attemptedChatUserFetchRef.current.clear();
-    setRawNotifications([]);
-    const resetProfile = createInitialMemberProfile({
-      onboardingCompleted: false,
-    });
-    setProfile(resetProfile);
-  }, [firebaseUser, requireAuthorized]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      setPrivateSettings((s) => ({ ...s, themePreference: next }));
-      if (firebaseUser) {
-        updateDoc(doc(db, 'users', firebaseUser.uid, 'private', 'settings'), {
-          themePreference: next,
+    // 2. Best-effort offline presence update with strict short timeout so offline/slow networks NEVER block logout
+    const isNavigatorOnline =
+      typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (
+      uidToMarkOffline &&
+      isNavigatorOnline &&
+      auth.currentUser?.uid === uidToMarkOffline
+    ) {
+      await Promise.race([
+        setDoc(doc(db, 'presence', uidToMarkOffline), {
+          uid: uidToMarkOffline,
+          online: false,
+          lastSeenAtMs: Date.now(),
           updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
-      return next;
-    });
+        }).catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+      ]);
+    }
+
+    // 3. Complete Firebase sign-out and storage wipe
+    await Promise.allSettled([
+      clearSessionPromise,
+      signOutAccount(),
+    ]);
+
+    // 4. Re-assert signed-out flag in storage
+    writeStorage(STORAGE_KEYS.SESSION_ACTIVE, false);
   }, [firebaseUser]);
+
+  const deleteAccount = useCallback(
+    async (options?: { password?: string }) => {
+      requireAuthorized();
+      if (firebaseUser) {
+        if (options?.password && hasPasswordAuthProvider(firebaseUser)) {
+          try {
+            await reauthenticateCurrentUserWithPassword(options.password);
+          } catch (reauthErr) {
+            const msg =
+              reauthErr instanceof Error ? reauthErr.message.toLowerCase() : '';
+            if (
+              msg.includes('wrong-password') ||
+              msg.includes('invalid-credential') ||
+              msg.includes('invalid-login-credentials')
+            ) {
+              throw new Error('Incorrect password. Please try again.');
+            }
+            if (msg.includes('too-many-requests')) {
+              throw new Error(
+                'Too many attempts. Please wait a moment and try again.'
+              );
+            }
+            throw new Error(
+              'Could not verify your password. Please try again.'
+            );
+          }
+        }
+
+        const uid = firebaseUser.uid;
+        const userRef = doc(db, 'users', uid);
+        const settingsRef = doc(db, 'users', uid, 'private', 'settings');
+        const presenceRef = doc(db, 'presence', uid);
+        let savedUserDoc: DocumentData | null = null;
+        let savedSettingsDoc: DocumentData | null = null;
+
+        try {
+          const [uSnap, sSnap] = await Promise.all([
+            getDoc(userRef).catch(() => null),
+            getDoc(settingsRef).catch(() => null),
+          ]);
+          if (uSnap?.exists()) savedUserDoc = uSnap.data();
+          if (sSnap?.exists()) savedSettingsDoc = sSnap.data();
+
+          await Promise.all([
+            deleteDoc(presenceRef).catch(() => {}),
+            deleteDoc(settingsRef).catch(() => {}),
+            deleteDoc(userRef).catch(() => {}),
+          ]);
+
+          await deleteCurrentAuthUser();
+        } catch (err) {
+          if (savedUserDoc) {
+            await setDoc(userRef, savedUserDoc).catch(() => {});
+          }
+          if (savedSettingsDoc) {
+            await setDoc(settingsRef, savedSettingsDoc).catch(() => {});
+          }
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('requires-recent-login')) {
+            throw new Error(
+              'For security, please enter your password or sign out and sign back in before deleting your account.'
+            );
+          }
+          throw err instanceof Error
+            ? err
+            : new Error('Unable to delete your account.');
+        }
+      }
+      authEpochRef.current += 1;
+      explicitSignOutRef.current = true;
+      setExplicitlySignedOut(true);
+      cachedSessionRef.current = null;
+      setCachedSession(null);
+      setFirebaseUser(null);
+      clearPendingMobileAuthState();
+      await Promise.allSettled([clearCachedSession(), signOutAccount()]);
+      try {
+        for (const key of Object.values(STORAGE_KEYS)) {
+          window.localStorage.removeItem(key);
+        }
+      } catch {
+        // Ignore storage cleanup error
+      }
+      setIsAuthenticated(false);
+      setAuthError(null);
+      setIncomingCallInvite(null);
+      setCallSession(null);
+      setLocalPosts([]);
+      setLocalStories([]);
+      setRawThreads([]);
+      setMessagesByChat({});
+      setFetchedChatUsers({});
+      attemptedChatUserFetchRef.current.clear();
+      setRawNotifications([]);
+      const resetProfile = createInitialMemberProfile({
+        onboardingCompleted: false,
+      });
+      setProfile(resetProfile);
+    },
+    [firebaseUser, requireAuthorized]
+  );
 
   const setThemeExplicit = useCallback(
-    (next: ThemeMode) => {
-      setTheme(next);
-      setPrivateSettings((s) => ({ ...s, themePreference: next }));
+    (next: ThemePreference) => {
+      const normalized = normalizeThemePreference(next);
+      setThemePreferenceState(normalized);
+      setPrivateSettings((s) => ({ ...s, themePreference: normalized }));
       if (firebaseUser) {
         updateDoc(doc(db, 'users', firebaseUser.uid, 'private', 'settings'), {
-          themePreference: next,
+          themePreference: normalized,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
+      }
+    },
+    [firebaseUser]
+  );
+
+  const toggleTheme = useCallback(() => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setThemeExplicit(next);
+  }, [setThemeExplicit, theme]);
+
+  const checkHandleAvailability = useCallback(
+    async (rawHandle: string): Promise<'available' | 'taken'> => {
+      const clean = rawHandle.trim().replace(/^@+/, '').toLowerCase();
+      if (!clean) return 'taken';
+      const currentUid = firebaseUser?.uid || profileRef.current.uid;
+      if (clean === (profileRef.current.handle || '').trim().toLowerCase()) {
+        return 'available';
+      }
+      const localConflict = communityUsersRef.current.some(
+        (u) =>
+          u.uid !== currentUid &&
+          (u.handle || '').trim().toLowerCase() === clean
+      );
+      if (localConflict) {
+        return 'taken';
+      }
+      if (!firebaseUser) {
+        return 'available';
+      }
+      try {
+        return await checkHandleAvailabilityInFirestore(clean, currentUid);
+      } catch {
+        return 'available';
       }
     },
     [firebaseUser]
@@ -3189,7 +3455,7 @@ export function useSocialStore() {
   const enablePushNotifications = useCallback(async () => {
     const perm = await requestPushPermission();
     setPushPermission(perm);
-    const enabled = perm === 'granted' || perm === 'unsupported' || perm === 'default';
+    const enabled = perm === 'granted' || perm === 'unsupported';
     setPushEnabled(enabled);
     setPrivateSettings((s) => ({ ...s, pushEnabled: enabled }));
     if (firebaseUser) {
@@ -3498,19 +3764,23 @@ export function useSocialStore() {
   const updatePrivateSettings = useCallback(
     async (updates: Partial<UserPrivateSettings>) => {
       requireAuthorized();
+      const nextThemePreference = updates.themePreference
+        ? normalizeThemePreference(updates.themePreference)
+        : themePreferenceRef.current;
       const next: UserPrivateSettings = {
-        ...privateSettings,
+        ...privateSettingsRef.current,
         ...updates,
         uid: firebaseUser?.uid || profile.uid,
-        email: firebaseUser?.email || privateSettings.email,
-        themePreference: updates.themePreference || theme,
+        email: firebaseUser?.email || privateSettingsRef.current.email,
+        themePreference: nextThemePreference,
       };
+      privateSettingsRef.current = next;
       setPrivateSettings(next);
       if (typeof updates.pushEnabled === 'boolean') {
         setPushEnabled(updates.pushEnabled);
       }
       if (updates.themePreference) {
-        setTheme(updates.themePreference);
+        setThemePreferenceState(nextThemePreference);
       }
 
       if (firebaseUser) {
@@ -3533,7 +3803,7 @@ export function useSocialStore() {
         }
       }
     },
-    [firebaseUser, privateSettings, profile.uid, theme]
+    [firebaseUser, profile.uid, requireAuthorized]
   );
 
   const restartOnboarding = useCallback(async () => {
@@ -5368,6 +5638,77 @@ export function useSocialStore() {
     [firebaseUser, followedUserIds, isAuthorized, profile.uid]
   );
 
+  const removeFollowerUser = useCallback(
+    async (targetUid: string) => {
+      if (!isAuthorized) return;
+      if (!targetUid || targetUid === profile.uid || targetUid === firebaseUser?.uid) return;
+      hasRemoteFollowersRef.current = true;
+      setFollowerUserIds((prev) => {
+        const next = prev.filter((id) => id !== targetUid);
+        writeStorage(STORAGE_KEYS.FOLLOWER_IDS, next);
+        return next;
+      });
+      if (firebaseUser) {
+        const followerDocRef = doc(db, 'users', firebaseUser.uid, 'followers', targetUid);
+        const reverseFollowingRef = doc(db, 'users', targetUid, 'following', firebaseUser.uid);
+        await Promise.allSettled([
+          deleteDoc(followerDocRef),
+          deleteDoc(reverseFollowingRef),
+        ]);
+      }
+    },
+    [firebaseUser, isAuthorized, profile.uid]
+  );
+
+  const blockUser = useCallback(
+    async (targetUid: string) => {
+      if (!isAuthorized) return;
+      if (!targetUid || targetUid === profile.uid || targetUid === firebaseUser?.uid) return;
+      hasRemoteFollowingRef.current = true;
+      hasRemoteFollowersRef.current = true;
+      setBlockedUserIds((prev) => {
+        const next = prev.includes(targetUid) ? prev : [...prev, targetUid];
+        writeStorage(STORAGE_KEYS.BLOCKED_IDS, next);
+        return next;
+      });
+      let nextFollowedCount = followedUserIds.length;
+      setFollowedUserIds((prev) => {
+        const next = prev.filter((id) => id !== targetUid);
+        nextFollowedCount = next.length;
+        writeStorage(STORAGE_KEYS.FOLLOWED_IDS, next);
+        return next;
+      });
+      setFollowerUserIds((prev) => {
+        const next = prev.filter((id) => id !== targetUid);
+        writeStorage(STORAGE_KEYS.FOLLOWER_IDS, next);
+        return next;
+      });
+      setProfile((prev) => ({
+        ...prev,
+        followingCount: nextFollowedCount,
+        updatedAtMs: Date.now(),
+      }));
+      if (firebaseUser) {
+        await Promise.allSettled([
+          setDoc(doc(db, 'users', firebaseUser.uid, 'blockedUsers', targetUid), {
+            blockerId: firebaseUser.uid,
+            blockedUid: targetUid,
+            createdAt: serverTimestamp(),
+          }),
+          deleteDoc(doc(db, 'users', firebaseUser.uid, 'following', targetUid)),
+          deleteDoc(doc(db, 'users', targetUid, 'followers', firebaseUser.uid)),
+          deleteDoc(doc(db, 'users', firebaseUser.uid, 'followers', targetUid)),
+          deleteDoc(doc(db, 'users', targetUid, 'following', firebaseUser.uid)),
+          updateDoc(doc(db, 'users', firebaseUser.uid), {
+            followingCount: nextFollowedCount,
+            updatedAt: serverTimestamp(),
+          }),
+        ]);
+      }
+    },
+    [firebaseUser, followedUserIds.length, isAuthorized, profile.uid]
+  );
+
   const fetchOtherUserConnections = useCallback(
     async (targetUid: string) => {
       let remoteFollowersIds: string[] = [];
@@ -6548,10 +6889,20 @@ export function useSocialStore() {
     [customCategoryNames]
   );
 
+  const blockedSet = useMemo(() => new Set(blockedUserIds), [blockedUserIds]);
+  const visibleFollowerIds = useMemo(
+    () => followerUserIds.filter((id) => !blockedSet.has(id)),
+    [followerUserIds, blockedSet]
+  );
+  const visibleFollowedIds = useMemo(
+    () => followedUserIds.filter((id) => !blockedSet.has(id)),
+    [followedUserIds, blockedSet]
+  );
+
   const connections = computeConnections(
     communityUsers,
-    followerUserIds,
-    followedUserIds
+    visibleFollowerIds,
+    visibleFollowedIds
   );
   const storyGroups = resolveStoryGroupsIdentity(
     enrichStoryGroupsWithVerifiedAuthors(
@@ -6913,12 +7264,16 @@ export function useSocialStore() {
     refreshWorkspaceData,
     logout,
     deleteAccount,
+    hasPasswordProvider: hasPasswordAuthProvider(firebaseUser),
     theme,
+    themePreference,
     toggleTheme,
     setThemeExplicit,
     pushPermission,
     pushEnabled,
     enablePushNotifications,
+    refreshPushPermission,
+    checkHandleAvailability,
     profile: normalizedProfile,
     privateSettings,
     updateProfile,
@@ -6937,12 +7292,15 @@ export function useSocialStore() {
     commentsByPost,
     likedPostIds,
     bookmarkedPostIds,
-    followedUserIds,
-    followerUserIds,
+    followedUserIds: visibleFollowedIds,
+    followerUserIds: visibleFollowerIds,
+    blockedUserIds,
     communityUsers,
     allKnownChatUsers,
     connections,
     toggleFollowUser,
+    removeFollowerUser,
+    blockUser,
     fetchPublicUserProfile,
     fetchOtherUserConnections,
     createPost,

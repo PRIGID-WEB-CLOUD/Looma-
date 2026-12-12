@@ -1,8 +1,15 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  onAuthStateChanged,
+  EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
+  reauthenticateWithCredential,
   signInWithCredential,
   signInWithPopup,
   signInWithEmailAndPassword,
@@ -13,12 +20,18 @@ import {
   deleteUser,
   updateProfile,
   signOut,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  query,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -34,14 +47,74 @@ import { buildApiUrl } from '../utils/sessionLogic';
 
 const app = initializeApp(firebaseConfig);
 
+function createPersistentAuth(): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+export const auth = createPersistentAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const appleProvider = new OAuthProvider('apple.com');
 appleProvider.addScope('email');
 appleProvider.addScope('name');
+
+export async function waitForAuthReady(maxWaitMs = 4_000): Promise<User | null> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+
+  const authWithReady = auth as Auth & {
+    authStateReady?: () => Promise<void>;
+  };
+
+  if (typeof authWithReady.authStateReady === 'function') {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        authWithReady.authStateReady(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, maxWaitMs);
+        }),
+      ]);
+    } catch {
+      // Fall through cleanly to currentUser read
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }
+    return auth.currentUser;
+  }
+
+  return await new Promise<User | null>((resolve) => {
+    let settled = false;
+    const finish = (user: User | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(user);
+    };
+    const timer = setTimeout(() => finish(auth.currentUser), maxWaitMs);
+    const unsub = onAuthStateChanged(
+      auth,
+      (user) => finish(user),
+      () => finish(auth.currentUser)
+    );
+  });
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -249,7 +322,7 @@ function readPendingMobileAuthState(): {
   return null;
 }
 
-function clearPendingMobileAuthState(): void {
+export function clearPendingMobileAuthState(): void {
   try {
     sessionStorage.removeItem(MOBILE_AUTH_PENDING_STORAGE_KEY);
   } catch {
@@ -480,9 +553,42 @@ export async function updateAuthUserProfile(
   await updateProfile(auth.currentUser, payload);
 }
 
+export function hasPasswordAuthProvider(user: User | null | undefined): boolean {
+  if (!user || !Array.isArray(user.providerData)) return false;
+  return user.providerData.some((info) => info?.providerId === 'password');
+}
+
+export async function reauthenticateCurrentUserWithPassword(
+  password: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('No email/password account is currently signed in.');
+  }
+  const credential = EmailAuthProvider.credential(user.email, password);
+  await reauthenticateWithCredential(user, credential);
+}
+
+export async function checkHandleAvailabilityInFirestore(
+  handle: string,
+  currentUid: string
+): Promise<'available' | 'taken'> {
+  const clean = handle.trim().replace(/^@+/, '').toLowerCase();
+  if (!clean) return 'taken';
+  const q = query(
+    collection(db, 'users'),
+    where('onboardingCompleted', '==', true),
+    where('handle', '==', clean),
+    limit(2)
+  );
+  const snap = await getDocs(q);
+  const conflict = snap.docs.some((docSnap) => docSnap.id !== currentUid);
+  return conflict ? 'taken' : 'available';
+}
+
 export async function deleteCurrentAuthUser(): Promise<void> {
   if (!auth.currentUser) {
-    throw new Error('No signed-in Firebase account to delete.');
+    throw new Error('No signed-in account to delete.');
   }
   await deleteUser(auth.currentUser);
 }

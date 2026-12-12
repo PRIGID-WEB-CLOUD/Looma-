@@ -302,6 +302,14 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBlockedUserRelation(data, userId, blockedUid) {
+      return data.keys().hasAll(['blockerId', 'blockedUid', 'createdAt'])
+        && data.keys().hasOnly(['blockerId', 'blockedUid', 'createdAt'])
+        && isValidId(data.blockerId) && data.blockerId == userId
+        && isValidId(data.blockedUid) && data.blockedUid == blockedUid
+        && data.createdAt is timestamp;
+    }
+
     function isValidPresence(data) {
       return data.keys().hasAll(['uid', 'online', 'lastSeenAtMs', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'online', 'lastSeenAtMs', 'updatedAt'])
@@ -1168,7 +1176,7 @@ service cloud.firestore {
           && isValidFollowRelation(incoming(), userId, targetUid)
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(targetUid);
+        allow delete: if isVerifiedUser() && (isOwner(userId) || isOwner(targetUid)) && isValidId(userId) && isValidId(targetUid);
       }
 
       match /followers/{followerId} {
@@ -1182,7 +1190,20 @@ service cloud.firestore {
           && isValidFollowRelation(incoming(), followerId, userId)
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isVerifiedUser() && isOwner(followerId) && isValidId(userId) && isValidId(followerId);
+        allow delete: if isVerifiedUser() && (isOwner(userId) || isOwner(followerId)) && isValidId(userId) && isValidId(followerId);
+      }
+
+      match /blockedUsers/{blockedUid} {
+        allow get, list: if isVerifiedUser() && isOwner(userId);
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(blockedUid)
+          && userId != blockedUid
+          && isValidBlockedUserRelation(incoming(), userId, blockedUid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(blockedUid);
       }
     }
 
