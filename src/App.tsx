@@ -37,6 +37,7 @@ import {
   formatSharedPostMessage,
   getThreadOnlineStatus,
   isUserOnline,
+  matchesDirectThreadParticipants,
   mergeAnnouncementsIntoNotifications,
   normalizeHashtag,
   resolveAppStage,
@@ -44,6 +45,13 @@ import {
   resolvePublicProfile,
   type ActivityNotificationItem,
 } from './utils/socialLogic';
+import {
+  buildHiddenPrivateAuthorIds,
+  canMessageUser,
+  canViewUserContent,
+  filterVisiblePostsForViewer,
+  filterVisibleStoryGroupsForViewer,
+} from './utils/privacyLogic';
 import { computePersonalThreadUnreadCount } from './utils/screensRefactorLogic';
 import {
   getLegalRoutePath,
@@ -331,6 +339,14 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [protectedRedirectNotice, setProtectedRedirectNotice] = useState<
     string | null
   >(null);
+  const [privacyActionNotice, setPrivacyActionNotice] = useState<string | null>(
+    null
+  );
+  useEffect(() => {
+    if (!privacyActionNotice) return;
+    const timer = window.setTimeout(() => setPrivacyActionNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [privacyActionNotice]);
   const [previewOnboarding, setPreviewOnboarding] =
     useState<boolean>(onboardingParam);
   const [publicProfileReturnTab, setPublicProfileReturnTab] = useState<
@@ -496,15 +512,39 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     return set;
   }, [store.communityUsers, store.posts, store.profile.isVerified, store.profile.uid]);
 
+  const hiddenPrivateAuthorIds = useMemo(
+    () =>
+      buildHiddenPrivateAuthorIds({
+        users: store.allKnownChatUsers,
+        viewerUid: store.profile.uid,
+        viewerFollowingIds: store.followedUserIds,
+      }),
+    [store.allKnownChatUsers, store.followedUserIds, store.profile.uid]
+  );
+
+  const visiblePosts = useMemo(
+    () => filterVisiblePostsForViewer(store.posts, hiddenPrivateAuthorIds),
+    [hiddenPrivateAuthorIds, store.posts]
+  );
+
+  const visibleStoryGroups = useMemo(
+    () =>
+      filterVisibleStoryGroupsForViewer(
+        store.storyGroups,
+        hiddenPrivateAuthorIds
+      ),
+    [hiddenPrivateAuthorIds, store.storyGroups]
+  );
+
   const unreadCount = isBusinessMode
     ? unreadBusinessNotifications
     : countUnreadNotifications(activityNotifications);
   const activeCommentPost = useMemo(
     () =>
       selectedCommentPostId
-        ? store.posts.find((p) => p.id === selectedCommentPostId) || null
+        ? visiblePosts.find((p) => p.id === selectedCommentPostId) || null
         : null,
-    [selectedCommentPostId, store.posts]
+    [selectedCommentPostId, visiblePosts]
   );
   const appStage = resolveAppStage(
     store.isAuthorized,
@@ -1221,10 +1261,18 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const handleOpenDm = async (creator: UserProfile) => {
     if (isBusinessMode) return;
     if (creator.uid === store.profile.uid) return;
-    const thread = await store.startDirectThread(creator);
-    setActiveBusinessChatId(null);
-    setActiveChatId(thread.id);
-    selectWorkspaceTab('messages');
+    try {
+      const thread = await store.startDirectThread(creator);
+      setActiveBusinessChatId(null);
+      setActiveChatId(thread.id);
+      selectWorkspaceTab('messages');
+    } catch (err) {
+      setPrivacyActionNotice(
+        err instanceof Error
+          ? err.message
+          : `Only people @${creator.handle} follows can message them.`
+      );
+    }
   };
 
   const handleOpenPublicProfile = async (
@@ -2004,9 +2052,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   ? activeBusinessProfile
                   : null
               }
-              posts={store.posts}
+              posts={visiblePosts}
               canManageBusinessIds={canManageBusinessIds}
-              storyGroups={store.storyGroups}
+              storyGroups={visibleStoryGroups}
               commentsByPost={store.commentsByPost}
               likedPostIds={store.likedPostIds}
               bookmarkedPostIds={store.bookmarkedPostIds}
@@ -2067,7 +2115,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   initialQuery={feedSearchQuery}
                   users={[store.profile, ...store.communityUsers]}
                   businesses={store.allActiveBusinesses}
-                  posts={store.posts}
+                  posts={visiblePosts}
                   savedHashtags={store.savedHashtags}
                   likedPostIds={store.likedPostIds}
                   bookmarkedPostIds={store.bookmarkedPostIds}
@@ -2456,9 +2504,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   ? activeBusinessProfile
                   : null
               }
-              posts={store.posts}
+              posts={visiblePosts}
               canManageBusinessIds={canManageBusinessIds}
-              storyGroups={store.storyGroups}
+              storyGroups={visibleStoryGroups}
               commentsByPost={store.commentsByPost}
               likedPostIds={store.likedPostIds}
               bookmarkedPostIds={store.bookmarkedPostIds}
@@ -2518,7 +2566,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   initialQuery={feedSearchQuery}
                   users={[store.profile, ...store.communityUsers]}
                   businesses={store.allActiveBusinesses}
-                  posts={store.posts}
+                  posts={visiblePosts}
                   savedHashtags={store.savedHashtags}
                   likedPostIds={store.likedPostIds}
                   bookmarkedPostIds={store.bookmarkedPostIds}
@@ -2794,6 +2842,20 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 store.allKnownChatUsers
               ) || selectedPublicProfile;
             const creatorConnections = getConnectionsForUser(liveCreator);
+            const canViewCreatorContent = canViewUserContent({
+              targetUser: liveCreator,
+              viewerUid: store.profile.uid,
+              viewerFollowingIds: store.followedUserIds,
+            });
+            const hasExistingDirectThread = store.threads.some((t) =>
+              matchesDirectThreadParticipants(t, store.profile.uid, liveCreator.uid)
+            );
+            const canMessageCreator = canMessageUser({
+              targetUser: liveCreator,
+              viewerUid: store.profile.uid,
+              viewerFollowerIds: store.followerUserIds,
+              hasExistingThread: hasExistingDirectThread,
+            });
             return (
               <Suspense fallback={<RouteSkeleton variant="profile" />}>
                 <PublicProfileView
@@ -2812,7 +2874,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   followersCount={creatorConnections.followers.length}
                   followingCount={creatorConnections.following.length}
                   friendsCount={creatorConnections.friends.length}
-                  posts={store.posts}
+                  posts={canViewCreatorContent ? store.posts : []}
+                  canViewContent={canViewCreatorContent}
+                  canMessage={canMessageCreator}
                   categories={store.categories}
                   likedPostIds={store.likedPostIds}
                   bookmarkedPostIds={store.bookmarkedPostIds}
@@ -3389,7 +3453,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       {Boolean(activeStoryAuthorId) && (
         <Suspense fallback={null}>
           <StoryViewerModal
-            groups={store.storyGroups}
+            groups={visibleStoryGroups}
             activeAuthorId={activeStoryAuthorId}
             currentUid={store.profile.uid}
             canManageBusinessIds={canManageBusinessIds}
@@ -3545,6 +3609,25 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             onDecline={store.declineIncomingCall}
           />
         </Suspense>
+      )}
+
+      {privacyActionNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="privacy-action-notice"
+          className="fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 w-[min(92vw,24rem)] px-4 py-3 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium shadow-lg border border-slate-700/80 flex items-center justify-between gap-3"
+        >
+          <span>{privacyActionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setPrivacyActionNotice(null)}
+            aria-label="Dismiss notice"
+            className="w-7 h-7 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700/60 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       <OfflineIndicator

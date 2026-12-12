@@ -1255,7 +1255,9 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow get: if isVerifiedUser() && isValidId(postId);
+      allow get: if isVerifiedUser()
+        && isValidId(postId)
+        && (('authorType' in existing() && existing().authorType == 'business') || canViewProtectedProfile(existing().authorId));
       allow list: if isVerifiedUser() && (resource.data.category != '' || isAdmin());
       allow create: if isVerifiedUser()
         && isValidId(postId)
@@ -1662,7 +1664,9 @@ service cloud.firestore {
     }
 
     match /stories/{storyId} {
-      allow get: if isVerifiedUser() && isValidId(storyId);
+      allow get: if isVerifiedUser()
+        && isValidId(storyId)
+        && (('authorType' in existing() && existing().authorType == 'business') || canViewProtectedProfile(existing().authorId));
       allow list: if isVerifiedUser() && (resource.data.expiresAtMs > 0 || isAdmin());
       allow create: if isVerifiedUser()
         && isValidId(storyId)

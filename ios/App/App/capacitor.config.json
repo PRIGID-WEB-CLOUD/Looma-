@@ -21,6 +21,7 @@
 	},
 	"packageClassList": [
 		"CAPCameraPlugin",
+		"FilesystemPlugin",
 		"GeolocationPlugin",
 		"CAPNetworkPlugin",
 		"PreferencesPlugin",

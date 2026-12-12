@@ -158,6 +158,7 @@ import {
   normalizeThemePreference,
   resolveEffectiveTheme,
 } from '../utils/settingsLogic';
+import { canMessageUser } from '../utils/privacyLogic';
 import {
   addGroupParticipantsState,
   buildStoryFromPost,
@@ -1554,6 +1555,10 @@ export function useSocialStore() {
               typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
               200
             ),
+            profileVisibility:
+              d.profileVisibility === 'followers' ? 'followers' : 'public',
+            messagePrivacy:
+              d.messagePrivacy === 'following' ? 'following' : 'everyone',
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           };
@@ -1911,6 +1916,10 @@ export function useSocialStore() {
               typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
               200
             ),
+            profileVisibility:
+              d.profileVisibility === 'followers' ? 'followers' : 'public',
+            messagePrivacy:
+              d.messagePrivacy === 'following' ? 'following' : 'everyone',
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           };
@@ -2187,6 +2196,10 @@ export function useSocialStore() {
                 typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
                 200
               ),
+              profileVisibility:
+                d.profileVisibility === 'followers' ? 'followers' : 'public',
+              messagePrivacy:
+                d.messagePrivacy === 'following' ? 'following' : 'everyone',
               createdAtMs: timestampToMs(d.createdAt),
               updatedAtMs: timestampToMs(d.updatedAt),
             };
@@ -2879,6 +2892,10 @@ export function useSocialStore() {
               typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
               200
             ),
+            profileVisibility:
+              d.profileVisibility === 'followers' ? 'followers' : 'public',
+            messagePrivacy:
+              d.messagePrivacy === 'following' ? 'following' : 'everyone',
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           };
@@ -3790,6 +3807,20 @@ export function useSocialStore() {
       }
       if (updates.themePreference) {
         setThemePreferenceState(nextThemePreference);
+      }
+      if (
+        updates.profileVisibility !== undefined ||
+        updates.messagePrivacy !== undefined
+      ) {
+        setProfile((prev) => {
+          const updated: UserProfile = {
+            ...prev,
+            profileVisibility: next.profileVisibility,
+            messagePrivacy: next.messagePrivacy,
+          };
+          writeStorage(STORAGE_KEYS.PROFILE, updated);
+          return updated;
+        });
       }
 
       if (firebaseUser) {
@@ -5245,6 +5276,21 @@ export function useSocialStore() {
         );
       }
 
+      const freshestCreator =
+        allKnownChatUsers.find((u) => u.uid === creator.uid) || creator;
+      if (
+        !canMessageUser({
+          targetUser: freshestCreator,
+          viewerUid: profile.uid,
+          viewerFollowerIds: followerUserIds,
+          hasExistingThread: false,
+        })
+      ) {
+        throw new Error(
+          `Only people @${freshestCreator.handle} follows can message them.`
+        );
+      }
+
       const chatId = makeSafeId('chat');
       const now = Date.now();
       const sharedThread: ChatThread = {
@@ -5288,7 +5334,7 @@ export function useSocialStore() {
         profile
       );
     },
-    [allKnownChatUsers, firebaseUser, profile, requireAuthorized, threads]
+    [allKnownChatUsers, firebaseUser, followerUserIds, profile, requireAuthorized, threads]
   );
 
   const createGroupThread = useCallback(
@@ -5907,6 +5953,10 @@ export function useSocialStore() {
                 typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
                 200
               ),
+              profileVisibility:
+                d.profileVisibility === 'followers' ? 'followers' : 'public',
+              messagePrivacy:
+                d.messagePrivacy === 'following' ? 'following' : 'everyone',
               createdAtMs: timestampToMs(d.createdAt),
               updatedAtMs: timestampToMs(d.updatedAt),
             };
@@ -7079,6 +7129,10 @@ export function useSocialStore() {
             typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
             200
           ),
+          profileVisibility:
+            d.profileVisibility === 'followers' ? 'followers' : 'public',
+          messagePrivacy:
+            d.messagePrivacy === 'following' ? 'following' : 'everyone',
           createdAtMs: timestampToMs(d.createdAt),
           updatedAtMs: timestampToMs(d.updatedAt),
         };
@@ -7197,6 +7251,10 @@ export function useSocialStore() {
                   : '',
                 200
               ),
+              profileVisibility:
+                d.profileVisibility === 'followers' ? 'followers' : 'public',
+              messagePrivacy:
+                d.messagePrivacy === 'following' ? 'following' : 'everyone',
               createdAtMs: timestampToMs(d.createdAt),
               updatedAtMs: timestampToMs(d.updatedAt),
             };

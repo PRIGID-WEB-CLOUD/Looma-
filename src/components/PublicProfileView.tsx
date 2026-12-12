@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Flag,
   Globe,
+  Lock,
   MoreVertical,
   Phone,
   Store,
@@ -91,6 +92,8 @@ interface PublicProfileViewProps {
   onSelectHashtag?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
   onOpenComments?: (post: Post) => void;
+  canViewContent?: boolean;
+  canMessage?: boolean;
 }
 
 export function PublicProfileView({
@@ -135,6 +138,8 @@ export function PublicProfileView({
   onSelectHashtag,
   onMentionClick,
   onOpenComments,
+  canViewContent = true,
+  canMessage = true,
 }: PublicProfileViewProps) {
   const [subTab, setSubTab] = useState<ProfileSubTab>('posts');
   const [activeMediaPostId, setActiveMediaPostId] = useState<string | null>(null);
@@ -179,9 +184,9 @@ export function PublicProfileView({
   const displayedFollowing =
     typeof followingCount === 'number' ? followingCount : creator.followingCount;
 
+  const canCallCreator = Boolean(onStartCallWithUser && callsEnabled && canMessage);
   const hasOverflowActions =
-    !isSelf &&
-    Boolean((onStartCallWithUser && callsEnabled) || onReportUser);
+    !isSelf && Boolean(canCallCreator || onReportUser);
 
   useEffect(() => {
     setSubTab('posts');
@@ -225,7 +230,7 @@ export function PublicProfileView({
           data-testid="public-profile-more-menu"
           className="absolute right-0 top-11 z-40 w-44 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1"
         >
-          {onStartCallWithUser && callsEnabled && (
+          {canCallCreator && onStartCallWithUser && (
             <>
               <button
                 type="button"
@@ -342,6 +347,13 @@ export function PublicProfileView({
         onMentionClick={onMentionClick}
         headerRightExtraSlot={headerRightExtraSlot}
         subMetaSlot={businessSubMetaSlot}
+        disableConnections={!isSelf && !canViewContent}
+        hideTabs={!isSelf && !canViewContent}
+        messageDisabledReason={
+          !isSelf && !canMessage
+            ? `Only people @${creator.handle} follows can message them.`
+            : null
+        }
       />
 
       {/* Linked Business Storefronts (flat divider section when present) */}
@@ -450,7 +462,22 @@ export function PublicProfileView({
         </div>
       )}
 
-      {effectiveTab === 'media' ? (
+      {!isSelf && !canViewContent ? (
+        <div
+          data-testid="public-profile-private-gate"
+          className="border-t border-slate-200/80 dark:border-slate-800 px-6 py-14 text-center flex flex-col items-center gap-2.5"
+        >
+          <div className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center text-slate-500 dark:text-slate-400">
+            <Lock className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            This profile is for followers only
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xs">
+            Follow @{creator.handle} to see their posts and media.
+          </p>
+        </div>
+      ) : effectiveTab === 'media' ? (
         <div className="pt-[2px]">
           <MediaGalleryGrid
             entries={creatorMediaEntries}

@@ -45,6 +45,9 @@ interface ProfileHeaderSectionProps {
   headerRightExtraSlot?: ReactNode;
   subMetaSlot?: ReactNode;
   profileSwitcherSlot?: ReactNode;
+  disableConnections?: boolean;
+  hideTabs?: boolean;
+  messageDisabledReason?: string | null;
 }
 
 export function ProfileHeaderSection({
@@ -70,6 +73,9 @@ export function ProfileHeaderSection({
   headerRightExtraSlot,
   subMetaSlot,
   profileSwitcherSlot,
+  disableConnections = false,
+  hideTabs = false,
+  messageDisabledReason = null,
 }: ProfileHeaderSectionProps) {
   const [bioExpanded, setBioExpanded] = useState(false);
   const [bioCanExpand, setBioCanExpand] = useState(false);
@@ -388,9 +394,15 @@ export function ProfileHeaderSection({
                 {onMessage && (
                   <button
                     type="button"
-                    onClick={onMessage}
+                    disabled={Boolean(messageDisabledReason)}
+                    onClick={messageDisabledReason ? undefined : onMessage}
+                    title={messageDisabledReason || undefined}
                     data-testid="profile-message-button"
-                    className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    className={`flex-1 min-h-[44px] px-4 rounded-xl border text-sm font-semibold transition-colors whitespace-nowrap ${
+                      messageDisabledReason
+                        ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white cursor-pointer'
+                    }`}
                   >
                     Message
                   </button>
@@ -398,6 +410,15 @@ export function ProfileHeaderSection({
               </>
             )}
           </div>
+
+          {!isOwner && messageDisabledReason && (
+            <p
+              data-testid="profile-message-disabled-note"
+              className="mt-2 text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto"
+            >
+              {messageDisabledReason}
+            </p>
+          )}
         </div>
 
         {/* Single-Row Stats: Posts, Followers, Following, Mutual */}
@@ -408,7 +429,7 @@ export function ProfileHeaderSection({
           } gap-1 tabular-nums`}
         >
           {statItems.map((item) => {
-            if (!item.connectionsTab) {
+            if (!item.connectionsTab || disableConnections) {
               return (
                 <div
                   key={item.id}
@@ -447,43 +468,45 @@ export function ProfileHeaderSection({
       </div>
 
       {/* Full-Width Tab Row: Posts, Media, (Saved for owner only) — no counts */}
-      <div
-        role="tablist"
-        aria-label="Profile content tabs"
-        data-testid="profile-tabs"
-        className={`w-full bg-white dark:bg-slate-950 border-y border-slate-200/80 dark:border-slate-800 grid ${
-          tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
-        }`}
-      >
-        {tabs.map((tab) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-testid={`profile-tab-${tab.id}`}
-              onClick={() => onSelectTab(tab.id)}
-              className={`min-h-[44px] px-3 flex items-center justify-center text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                selected
-                  ? 'text-slate-900 dark:text-white'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              <span className="relative h-full min-h-[44px] inline-flex items-center px-1">
-                <span>{tab.label}</span>
-                {selected && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
-                  />
-                )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {!hideTabs && (
+        <div
+          role="tablist"
+          aria-label="Profile content tabs"
+          data-testid="profile-tabs"
+          className={`w-full bg-white dark:bg-slate-950 border-y border-slate-200/80 dark:border-slate-800 grid ${
+            tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
+          {tabs.map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid={`profile-tab-${tab.id}`}
+                onClick={() => onSelectTab(tab.id)}
+                className={`min-h-[44px] px-3 flex items-center justify-center text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  selected
+                    ? 'text-slate-900 dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="relative h-full min-h-[44px] inline-flex items-center px-1">
+                  <span>{tab.label}</span>
+                  {selected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400"
+                    />
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
