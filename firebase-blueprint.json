@@ -158,6 +158,65 @@
         "updatedAt"
       ]
     },
+    "UserPrivateLegalRecord": {
+      "title": "UserPrivateLegalRecord",
+      "description": "Private user policy acceptance version, age confirmation, and policy acceptance history isolated under /users/{userId}/private/legal.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "termsAccepted": {
+          "type": "boolean"
+        },
+        "privacyAccepted": {
+          "type": "boolean"
+        },
+        "guidelinesAccepted": {
+          "type": "boolean"
+        },
+        "ageConfirmed": {
+          "type": "boolean"
+        },
+        "birthYear": {
+          "type": "number"
+        },
+        "acceptedAtMs": {
+          "type": "number"
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["email", "google", "apple"]
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded policy acceptance history entries (max 50)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "version",
+        "termsAccepted",
+        "privacyAccepted",
+        "guidelinesAccepted",
+        "acceptedAtMs",
+        "authMethod",
+        "history",
+        "updatedAt"
+      ]
+    },
     "Post": {
       "title": "Post",
       "description": "A social media feed post with optional compressed image.",
@@ -248,6 +307,9 @@
         },
         "commentsCount": {
           "type": "number"
+        },
+        "edited": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -1038,13 +1100,13 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["post", "story", "comment", "user", "chat", "message"] },
+        "targetType": { "type": "string", "enum": ["post", "story", "comment", "user", "chat", "message", "podcastRoom", "businessProfile", "ad"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "targetAuthorUid": { "type": "string", "maxLength": 128 },
         "targetSummary": { "type": "string", "maxLength": 240 },
         "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "reporterName": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "category": { "type": "string", "enum": ["spam", "harassment", "misinformation", "nudity", "copyright", "other"] },
+        "category": { "type": "string", "enum": ["spam", "harassment", "hate_speech", "violence_threats", "sexual_exploitation", "csam_child_safety", "nudity", "impersonation", "scam_fraud", "misinformation", "dangerous_activities", "self_harm", "privacy_doxxing", "copyright", "trademark", "illegal_activity", "manipulated_media", "other"] },
         "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
         "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
         "status": { "type": "string", "enum": ["open", "reviewing", "resolved", "dismissed"] },
@@ -1141,7 +1203,7 @@
         "hiddenPostIds": { "type": "array", "description": "Hidden post document IDs" },
         "version": { "type": "string", "maxLength": 32 },
         "summary": { "type": "string", "maxLength": 300 },
-        "rulesText": { "type": "string", "maxLength": 5000 },
+        "rulesText": { "type": "string", "maxLength": 40000 },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1556,6 +1618,111 @@
         "senderType", "senderName", "senderAvatar", "text", "messageType",
         "participantIds", "createdAt"
       ]
+    },
+    "PodcastRoom": {
+      "title": "PodcastRoom",
+      "description": "Live-only audio podcast room supporting host, guest speakers, listeners, public discovery, and private invite codes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "topic": { "type": "string", "maxLength": 48 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "hostHandle": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "hostAvatar": { "type": "string", "maxLength": 250000 },
+        "hostVerified": { "type": "boolean" },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9]{4,16}$" },
+        "speakerCount": { "type": "number" },
+        "listenerCount": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "topic", "visibility", "status", "hostUid",
+        "hostName", "hostHandle", "hostAvatar", "speakerCount",
+        "listenerCount", "createdAt", "updatedAt"
+      ]
+    },
+    "PodcastParticipant": {
+      "title": "PodcastParticipant",
+      "description": "Live participant state inside a PodcastRoom including stage role, hand-raise, mute, and Cloudflare Calls SFU track metadata.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "avatarUrl": { "type": "string", "maxLength": 250000 },
+        "isVerified": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["host", "speaker", "listener"] },
+        "handRaised": { "type": "boolean" },
+        "isMuted": { "type": "boolean" },
+        "cfSessionId": { "type": "string", "maxLength": 128 },
+        "audioTrackName": { "type": "string", "maxLength": 64 },
+        "state": { "type": "string", "enum": ["joined", "left"] },
+        "inviteCode": { "type": "string", "maxLength": 16 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId", "uid", "displayName", "handle", "avatarUrl",
+        "role", "handRaised", "isMuted", "cfSessionId",
+        "audioTrackName", "state", "joinedAt", "updatedAt"
+      ]
+    },
+    "PodcastReaction": {
+      "title": "PodcastReaction",
+      "description": "Ephemeral live emoji reaction event inside a PodcastRoom.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "emoji": { "type": "string", "enum": ["❤️", "🔥", "👏", "😂", "🙌"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderUid", "senderName", "emoji", "createdAt"]
+    },
+    "PodcastInviteCode": {
+      "title": "PodcastInviteCode",
+      "description": "Non-listable lookup record resolving a 4-16 character private room key to its PodcastRoom ID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9]{4,16}$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "roomId", "hostUid", "status", "createdAt"]
+    },
+    "PrivacyRequest": {
+      "title": "PrivacyRequest",
+      "description": "Data Subject Access Request (DSAR) or privacy rights submission owned by requester and reviewed by platform admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "requestType": { "type": "string", "enum": ["access", "export", "correction", "deletion", "object_marketing", "restrict_processing"] },
+        "jurisdiction": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "details": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["submitted", "in_review", "completed", "rejected"] },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "uid", "email", "displayName", "requestType", "jurisdiction",
+        "details", "status", "reviewerUid", "reviewerNote", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1730,6 +1897,26 @@
     "/bugReports/{reportId}": {
       "schema": { "$ref": "#/entities/BugReport" },
       "description": "User-submitted application bug reports."
+    },
+    "/podcastRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/PodcastRoom" },
+      "description": "Live audio podcast rooms (public rooms discoverable on Feed, private rooms accessible by invite code)."
+    },
+    "/podcastRooms/{roomId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/PodcastParticipant" },
+      "description": "Active host, guest speakers, and listeners inside a live podcast room."
+    },
+    "/podcastRooms/{roomId}/reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/PodcastReaction" },
+      "description": "Live emoji reactions sent inside a podcast room."
+    },
+    "/podcastInviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/PodcastInviteCode" },
+      "description": "Private podcast room invite code lookup index (get-only, never listable)."
+    },
+    "/privacyRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PrivacyRequest" },
+      "description": "Member Data Subject Access Requests (DSAR) scoped to requester and platform administrators."
     }
   }
 }

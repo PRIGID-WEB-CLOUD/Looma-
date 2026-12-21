@@ -1,0 +1,1 @@
+import"./src-lbBV-rtD.js";import{n as e,t}from"./vendor-react-DErszoFW.js";import{t as n}from"./LandingPageApp-G3Schrhn.js";var r=e(),i=t();(0,r.createRoot)(document.getElementById(`root`)).render((0,i.jsx)(n,{}));

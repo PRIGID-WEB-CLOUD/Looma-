@@ -11,6 +11,7 @@ import { uploadsDir } from "./routes/upload";
 import { readUploadedObject, saveUploadedObject } from "./lib/objectStorage";
 import { buildSafeUploadResponseHeaders } from "./lib/uploadSecurity";
 import { isCloudflareWorkerRuntime } from "./lib/runtime";
+import { sanitizeServerErrorBody } from "./lib/errorSanitizer";
 import { tenantResolver } from "./middleware/tenantContext";
 import { db, storesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
@@ -58,6 +59,16 @@ const allowedOrigins = [
 ];
 
 app.use(createHttpLogger());
+app.use((_req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = ((body?: unknown) => {
+    if (res.statusCode >= 500) {
+      return originalJson(sanitizeServerErrorBody(body));
+    }
+    return originalJson(body);
+  }) as typeof res.json;
+  next();
+});
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
@@ -329,10 +340,11 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   logger.error({ err: error }, "Unhandled request error");
   if (res.headersSent) return;
   const isProd = process.env.NODE_ENV === "production";
-  const message = isProd
-    ? "Internal server error."
-    : (error instanceof Error ? error.message : "Internal server error.");
-  res.status(500).json({ error: message });
+  const rawMessage = error instanceof Error ? error.message : "Internal server error.";
+  const payload = isProd
+    ? { error: "Internal server error." }
+    : sanitizeServerErrorBody({ error: rawMessage });
+  res.status(500).json(payload);
 });
 
 export default app;

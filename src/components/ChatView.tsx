@@ -115,7 +115,7 @@ import {
   updateLocalAutostartBusinessChatStatus,
 } from '../services/localAutostartBusiness';
 import { formatCurrencyCents } from '../services/marketplaceCatalogAssets';
-import type { ReportCategory } from '../../admin/adminLogic';
+import { REPORT_CATEGORY_OPTIONS, type ReportCategory } from '../../admin/adminLogic';
 import { Avatar } from './Avatar';
 import { ChatInfoModal } from './ChatInfoModal';
 import { GifPickerModal } from './GifPickerModal';
@@ -3567,11 +3567,11 @@ export function ChatView({
                 onChange={(e) => setReportCategory(e.target.value as ReportCategory)}
                 className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
               >
-                <option value="harassment">Harassment or Abuse</option>
-                <option value="spam">Spam or Scam</option>
-                <option value="nudity">Inappropriate Media</option>
-                <option value="misinformation">Impersonation or Misinformation</option>
-                <option value="other">Other Safety Issue</option>
+                {REPORT_CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
 

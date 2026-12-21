@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Timestamp, collection, onSnapshot, query, where, type DocumentData, type QueryDocumentSnapshot } from 'firebase/firestore';
+import type { ReportCategory } from '../../admin/adminLogic';
 import { db } from '../services/firebase';
 import type {
   BusinessInvite,
@@ -152,7 +153,7 @@ interface BusinessProfilePageProps {
   onOpenComments?: (post: Post) => void;
   onReportPost?: (
     post: Post,
-    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    category: ReportCategory,
     reason: string
   ) => Promise<void>;
   profileSwitcherSlot?: ReactNode;

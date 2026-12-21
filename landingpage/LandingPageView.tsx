@@ -895,10 +895,45 @@ export function LandingPageView({
             </button>
             <button
               type="button"
+              onClick={() => onOpenLegal('cookies')}
+              className="hover:text-blue-400 transition-colors cursor-pointer"
+            >
+              Cookies
+            </button>
+            <button
+              type="button"
               onClick={() => onOpenLegal('guidelines')}
               className="hover:text-blue-400 transition-colors cursor-pointer"
             >
-              Guidelines
+              Community Standards
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('child-safety')}
+              className="hover:text-blue-400 transition-colors cursor-pointer"
+            >
+              Child Safety
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('copyright')}
+              className="hover:text-blue-400 transition-colors cursor-pointer"
+            >
+              Copyright
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('business')}
+              className="hover:text-blue-400 transition-colors cursor-pointer"
+            >
+              Business &amp; Ads
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('data-retention')}
+              className="hover:text-blue-400 transition-colors cursor-pointer"
+            >
+              Account Deletion
             </button>
           </div>
         </div>

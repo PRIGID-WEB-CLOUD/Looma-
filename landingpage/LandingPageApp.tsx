@@ -3,6 +3,7 @@ import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../src/services/firebase';
 import { LandingPageView } from './LandingPageView';
 import { LegalDocumentView } from '../src/components/LegalDocumentView';
+import { CookieConsentBanner } from '../src/components/CookieConsentBanner';
 import { readStoredThemePreference } from '../src/app/initialization/initialization-config';
 import type { ThemeMode } from '../src/types/social';
 import type { LegalDocId } from '../src/utils/legalLogic';
@@ -85,11 +86,14 @@ export default function LandingPageApp({
   }
 
   return (
-    <LandingPageView
-      theme={theme}
-      onSetTheme={handleSetTheme}
-      onOpenLegal={handleOpenLegal}
-      onSubmitAccessInquiry={handleSubmitAccessInquiry}
-    />
+    <>
+      <LandingPageView
+        theme={theme}
+        onSetTheme={handleSetTheme}
+        onOpenLegal={handleOpenLegal}
+        onSubmitAccessInquiry={handleSubmitAccessInquiry}
+      />
+      <CookieConsentBanner onOpenLegal={handleOpenLegal} />
+    </>
   );
 }

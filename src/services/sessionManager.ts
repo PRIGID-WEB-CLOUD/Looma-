@@ -1,8 +1,10 @@
+import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import { Preferences } from '@capacitor/preferences';
 import type { User } from 'firebase/auth';
 import type { UserPrivateSettings, UserProfile } from '../types/social';
 import { auth, waitForAuthReady } from './firebase';
+import { registerLinkPreviewAuthTokenProvider } from '../utils/linkPreviewLogic';
 import {
   buildApiUrl,
   classifySessionError,
@@ -26,6 +28,26 @@ import {
 const PREF_SESSION_KEY = 'looma_cached_session_v1';
 const PREF_TOKEN_KEY = 'looma_auth_token_v1';
 const LOCAL_SESSION_ACTIVE_KEY = 'looma_session_active_v1';
+
+function isNativeCapacitorRuntime(): boolean {
+  try {
+    return Boolean(Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+function purgeLegacyLocalStorageTokens(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PREF_TOKEN_KEY);
+    window.localStorage.removeItem(PREF_SESSION_KEY);
+    window.localStorage.removeItem(`CapacitorStorage.${PREF_TOKEN_KEY}`);
+    window.localStorage.removeItem(`CapacitorStorage.${PREF_SESSION_KEY}`);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export type SessionVerificationPayload = SessionVerificationResponsePayload;
 
@@ -117,7 +139,12 @@ export function logSessionRequestFailure(info: {
   );
 }
 
-async function readPreferenceSafe(key: string): Promise<string | null> {
+let inMemorySessionSnapshot: CachedSessionSnapshot | null = null;
+
+async function readNativePreferenceOnly(key: string): Promise<string | null> {
+  if (!isNativeCapacitorRuntime()) {
+    return null;
+  }
   try {
     const res = await Preferences.get({ key });
     if (typeof res?.value === 'string' && res.value.trim()) {
@@ -126,57 +153,50 @@ async function readPreferenceSafe(key: string): Promise<string | null> {
   } catch (err) {
     console.warn(`[LoomaSession] Preferences.get(${key}) failed:`, err);
   }
-
-  if (typeof window !== 'undefined') {
-    try {
-      const localVal = window.localStorage.getItem(key);
-      if (localVal && localVal.trim()) {
-        return localVal;
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }
   return null;
 }
 
-async function writePreferenceSafe(key: string, value: string): Promise<void> {
+async function writeNativePreferenceOnly(key: string, value: string): Promise<void> {
+  if (!isNativeCapacitorRuntime()) {
+    return;
+  }
   try {
     await Preferences.set({ key, value });
   } catch (err) {
     console.warn(`[LoomaSession] Preferences.set(${key}) failed:`, err);
   }
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(key, value);
-    } catch {
-      // Ignore quota errors cleanly
-    }
-  }
 }
 
-async function removePreferenceSafe(key: string): Promise<void> {
-  try {
-    await Preferences.remove({ key });
-  } catch (err) {
-    console.warn(`[LoomaSession] Preferences.remove(${key}) failed:`, err);
-  }
-  if (typeof window !== 'undefined') {
+async function removeNativePreferenceOnly(key: string): Promise<void> {
+  if (isNativeCapacitorRuntime()) {
     try {
-      window.localStorage.removeItem(key);
-    } catch {
-      // Ignore storage errors
+      await Preferences.remove({ key });
+    } catch (err) {
+      console.warn(`[LoomaSession] Preferences.remove(${key}) failed:`, err);
     }
   }
+  purgeLegacyLocalStorageTokens();
 }
 
 export async function loadCachedSession(): Promise<CachedSessionSnapshot | null> {
+  purgeLegacyLocalStorageTokens();
+  if (inMemorySessionSnapshot) {
+    return inMemorySessionSnapshot;
+  }
+  if (!isNativeCapacitorRuntime()) {
+    return null;
+  }
   try {
     const [rawSession, rawToken] = await Promise.all([
-      readPreferenceSafe(PREF_SESSION_KEY),
-      readPreferenceSafe(PREF_TOKEN_KEY),
+      readNativePreferenceOnly(PREF_SESSION_KEY),
+      readNativePreferenceOnly(PREF_TOKEN_KEY),
     ]);
-    return parseCachedSessionSnapshot(rawSession, rawToken);
+    const parsed = parseCachedSessionSnapshot(rawSession, rawToken);
+    if (parsed) {
+      inMemorySessionSnapshot = parsed;
+      lastTokenForRetry = parsed.token;
+    }
+    return parsed;
   } catch (err) {
     console.warn('[LoomaSession] Failed loading cached session:', err);
     return null;
@@ -184,7 +204,10 @@ export async function loadCachedSession(): Promise<CachedSessionSnapshot | null>
 }
 
 export async function getCachedAuthToken(): Promise<string | null> {
-  const token = await readPreferenceSafe(PREF_TOKEN_KEY);
+  if (lastTokenForRetry && lastTokenForRetry.trim()) {
+    return lastTokenForRetry.trim();
+  }
+  const token = await readNativePreferenceOnly(PREF_TOKEN_KEY);
   return token ? token.trim() : null;
 }
 
@@ -201,21 +224,27 @@ export async function saveCachedSession(
   }
 
   lastTokenForRetry = snapshot.token;
-  await Promise.all([
-    writePreferenceSafe(PREF_TOKEN_KEY, snapshot.token),
-    writePreferenceSafe(
-      PREF_SESSION_KEY,
-      serializeCachedSessionSnapshot(snapshot)
-    ),
-  ]);
+  inMemorySessionSnapshot = snapshot;
+  purgeLegacyLocalStorageTokens();
 
-  // If explicit logout occurred while Preferences/localStorage writes were in flight,
+  if (isNativeCapacitorRuntime()) {
+    await Promise.all([
+      writeNativePreferenceOnly(PREF_TOKEN_KEY, snapshot.token),
+      writeNativePreferenceOnly(
+        PREF_SESSION_KEY,
+        serializeCachedSessionSnapshot(snapshot)
+      ),
+    ]);
+  }
+
+  // If explicit logout occurred while native Preferences writes were in flight,
   // immediately wipe what was just written so the session cannot be resurrected on reload.
   if (!sessionLifecycle.isCurrent(epoch)) {
     lastTokenForRetry = null;
+    inMemorySessionSnapshot = null;
     await Promise.all([
-      removePreferenceSafe(PREF_TOKEN_KEY),
-      removePreferenceSafe(PREF_SESSION_KEY),
+      removeNativePreferenceOnly(PREF_TOKEN_KEY),
+      removeNativePreferenceOnly(PREF_SESSION_KEY),
     ]);
     if (typeof window !== 'undefined') {
       try {
@@ -302,6 +331,7 @@ export async function clearCachedSession(): Promise<void> {
   // so no in-flight persistence or background verification can write back tokens.
   sessionLifecycle.markSignedOut();
   lastTokenForRetry = null;
+  inMemorySessionSnapshot = null;
   if (activeVerifyController) {
     activeVerifyController.abort();
     activeVerifyController = null;
@@ -310,15 +340,14 @@ export async function clearCachedSession(): Promise<void> {
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(LOCAL_SESSION_ACTIVE_KEY, 'false');
-      window.localStorage.removeItem(PREF_TOKEN_KEY);
-      window.localStorage.removeItem(PREF_SESSION_KEY);
     } catch {
       // Ignore storage errors
     }
   }
+  purgeLegacyLocalStorageTokens();
   await Promise.all([
-    removePreferenceSafe(PREF_TOKEN_KEY),
-    removePreferenceSafe(PREF_SESSION_KEY),
+    removeNativePreferenceOnly(PREF_TOKEN_KEY),
+    removeNativePreferenceOnly(PREF_SESSION_KEY),
   ]);
   updateStatus({
     status: 'idle',
@@ -378,7 +407,7 @@ async function resolveCurrentSessionToken(
         if (auth.currentUser?.emailVerified) {
           void syncRefreshedTokenToSessionCache(auth.currentUser);
         } else if (isStillCurrent()) {
-          await writePreferenceSafe(PREF_TOKEN_KEY, cleanToken);
+          await writeNativePreferenceOnly(PREF_TOKEN_KEY, cleanToken);
         }
         return cleanToken;
       }
@@ -851,3 +880,6 @@ export function startSessionNetworkMonitor(options?: {
     }
   };
 }
+
+registerLinkPreviewAuthTokenProvider(() => resolveCurrentSessionToken());
+

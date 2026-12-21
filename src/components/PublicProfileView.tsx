@@ -38,6 +38,7 @@ import {
   type ProfileSubTab,
 } from './ProfileHeaderSection';
 import { VerifiedBadge } from './VerifiedBadge';
+import { REPORT_CATEGORY_OPTIONS, type ReportCategory } from '../../admin/adminLogic';
 
 interface PublicProfileViewProps {
   creator: UserProfile;
@@ -81,12 +82,12 @@ interface PublicProfileViewProps {
   storiesEnabled?: boolean;
   onReportPost?: (
     post: Post,
-    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    category: ReportCategory,
     reason: string
   ) => Promise<void>;
   onReportUser?: (
     creator: UserProfile,
-    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    category: ReportCategory,
     reason: string
   ) => Promise<void>;
   onSelectHashtag?: (tag: string) => void;
@@ -145,9 +146,7 @@ export function PublicProfileView({
   const [activeMediaPostId, setActiveMediaPostId] = useState<string | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [reportUserOpen, setReportUserOpen] = useState(false);
-  const [reportCategory, setReportCategory] = useState<
-    'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other'
-  >('harassment');
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('harassment');
   const [reportReason, setReportReason] = useState('');
   const [reportingUser, setReportingUser] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
@@ -606,16 +605,15 @@ export function PublicProfileView({
                     id="report-user-cat"
                     value={reportCategory}
                     onChange={(e) =>
-                      setReportCategory(e.target.value as typeof reportCategory)
+                      setReportCategory(e.target.value as ReportCategory)
                     }
                     className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value="harassment">Harassment or abuse</option>
-                    <option value="spam">Spam or impersonation</option>
-                    <option value="misinformation">Misinformation</option>
-                    <option value="nudity">Inappropriate media</option>
-                    <option value="copyright">Copyright infringement</option>
-                    <option value="other">Other guideline violation</option>
+                    {REPORT_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

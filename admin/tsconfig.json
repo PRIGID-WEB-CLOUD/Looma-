@@ -60,6 +60,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../src/services/firebase.ts", "../src/types/**/*.ts"],
+  "include": ["./**/*.ts", "./**/*.tsx", "../src/services/firebase.ts", "../src/types/**/*.ts", "../src/legal/**/*.ts"],
   "exclude": ["dist"]
 }

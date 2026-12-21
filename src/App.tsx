@@ -9,6 +9,12 @@ import {
   X,
 } from 'lucide-react';
 import { useSocialStore } from './hooks/useSocialStore';
+import { usePodcastRooms } from './hooks/usePodcastRooms';
+import {
+  parsePodcastInviteCodeFromSearch,
+  parsePodcastRoomIdFromSearch,
+} from './utils/podcastLogic';
+import type { PodcastLauncherMode } from './components/PodcastLauncherModal';
 import {
   ActiveIdentityProvider,
   useActiveIdentity,
@@ -88,6 +94,9 @@ import { scheduleIdlePrefetch } from './utils/routePrefetch';
 import { syncSystemBarsAndSafeArea } from './utils/safeAreaInsets';
 import { useInitialization } from './app/initialization';
 import { InitializationScreen } from './app/startup/InitializationScreen';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
+import { PolicyReacceptanceModal } from './components/PolicyReacceptanceModal';
+import type { AdReportReason } from './components/SponsoredFeedCard';
 
 const AddStoryModal = lazy(() =>
   import('./components/AddStoryModal').then((m) => ({
@@ -132,6 +141,16 @@ const StoryViewerModal = lazy(() =>
 const CallRoomModal = lazy(() =>
   import('./components/CallRoomModal').then((m) => ({
     default: m.CallRoomModal,
+  }))
+);
+const PodcastLauncherModal = lazy(() =>
+  import('./components/PodcastLauncherModal').then((m) => ({
+    default: m.PodcastLauncherModal,
+  }))
+);
+const PodcastSessionHost = lazy(() =>
+  import('./components/PodcastSessionHost').then((m) => ({
+    default: m.PodcastSessionHost,
   }))
 );
 const ChatView = lazy(() =>
@@ -319,6 +338,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [signupConsent, setSignupConsent] = useState<AccountConsentState>({
     termsAccepted: false,
     privacyAccepted: false,
+    guidelinesAccepted: false,
+    ageConfirmed: false,
+    dateOfBirth: '',
   });
   const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocId | null>(() =>
     typeof window !== 'undefined'
@@ -353,6 +375,86 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     'feed' | 'connections' | 'profile' | 'messages' | 'marketplace'
   >('feed');
   const [composerOpen, setComposerOpen] = useState(false);
+  const [podcastLauncherOpen, setPodcastLauncherOpen] = useState(false);
+  const [podcastLauncherMode, setPodcastLauncherMode] =
+    useState<PodcastLauncherMode>('create');
+  const [podcastInitialInviteCode, setPodcastInitialInviteCode] = useState('');
+  const podcast = usePodcastRooms({
+    profile: store.profile,
+    authUid: store.isLocalAutostart ? null : store.firebaseUser?.uid || null,
+    blockedUserIds: store.blockedUserIds,
+    isAccountRestricted: store.memberModeration?.status === 'restricted',
+  });
+  useEffect(() => {
+    if (!podcast.roomNotice) return;
+    setPrivacyActionNotice(podcast.roomNotice);
+    podcast.dismissRoomNotice();
+  }, [podcast.roomNotice, podcast.dismissRoomNotice]);
+  useEffect(() => {
+    if (!store.isAuthorized || typeof window === 'undefined') return;
+    const inviteCodeFromUrl = parsePodcastInviteCodeFromSearch(window.location.search);
+    if (inviteCodeFromUrl) {
+      setPodcastInitialInviteCode(inviteCodeFromUrl);
+      setPodcastLauncherMode('join-private');
+      setPodcastLauncherOpen(true);
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('podcastKey');
+        nextUrl.searchParams.delete('podcastCode');
+        nextUrl.searchParams.delete('podcast');
+        window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+      } catch {
+        // Ignore history replace errors
+      }
+      return;
+    }
+
+    const publicRoomIdFromUrl = parsePodcastRoomIdFromSearch(window.location.search);
+    if (publicRoomIdFromUrl) {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('podcastRoom');
+        window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+      } catch {
+        // Ignore history replace errors
+      }
+      void podcast.joinPublicRoomById(publicRoomIdFromUrl).catch((err) => {
+        setPrivacyActionNotice(
+          err instanceof Error ? err.message : 'Unable to open this live audio room.'
+        );
+      });
+    }
+  }, [store.isAuthorized, podcast.joinPublicRoomById]);
+  const openPodcastLauncher = (mode: PodcastLauncherMode = 'create') => {
+    if (mode === 'create' && podcast.activeRoom && podcast.isMinimized) {
+      podcast.setIsMinimized(false);
+      return;
+    }
+    setPodcastInitialInviteCode('');
+    setPodcastLauncherMode(mode);
+    setPodcastLauncherOpen(true);
+  };
+  const handleJoinPublicPodcastRoom = (room: (typeof podcast.publicRooms)[number]) => {
+    void podcast.joinPublicRoom(room).catch((err) => {
+      setPrivacyActionNotice(
+        err instanceof Error ? err.message : 'Unable to join this live audio room.'
+      );
+    });
+  };
+  const handleRejoinHostedPodcastRoom = (room: (typeof podcast.publicRooms)[number]) => {
+    void podcast.rejoinHostedRoom(room).catch((err) => {
+      setPrivacyActionNotice(
+        err instanceof Error ? err.message : 'Unable to rejoin your live audio room.'
+      );
+    });
+  };
+  const handleEndHostedPodcastRoom = (room: (typeof podcast.publicRooms)[number]) => {
+    void podcast.endRoomById(room).catch((err) => {
+      setPrivacyActionNotice(
+        err instanceof Error ? err.message : 'Unable to end your live audio room.'
+      );
+    });
+  };
   const [businessModalOpen, setBusinessModalOpen] = useState(false);
   const [businessModalMode, setBusinessModalMode] = useState<'create' | 'edit'>('create');
   const [editingBusinessProfile, setEditingBusinessProfile] = useState<BusinessProfile | null>(null);
@@ -697,8 +799,13 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const isOnAuthSurface =
     !activeLegalDoc &&
     (appStage === 'auth' || !store.isAuthorized || routeAccess.surface === 'auth');
+  const isAudioRoomExpanded = Boolean(podcast.activeRoom && !podcast.isMinimized);
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (isAudioRoomExpanded) {
+      void syncSystemBarsAndSafeArea('dark', '#07090F');
+      return;
+    }
     const barTheme = isOnAuthSurface ? 'light' : store.theme;
     const pageBgColor = isOnAuthSurface
       ? '#FFFFFF'
@@ -706,7 +813,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
         ? '#080C14'
         : '#F8F9FC';
     void syncSystemBarsAndSafeArea(barTheme, pageBgColor);
-  }, [isOnAuthSurface, store.theme]);
+  }, [isOnAuthSurface, store.theme, isAudioRoomExpanded]);
 
   // Keep workspace activeTab & URL sub-params aligned and block personal-only routes/deep links in Business mode
   useEffect(() => {
@@ -1405,11 +1512,17 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             onSetTheme={store.setThemeExplicit}
             onBack={closeLegalDocument}
             onAcceptAndReturn={() => {
-              setSignupConsent({ termsAccepted: true, privacyAccepted: true });
+              setSignupConsent((prev) => ({
+                ...prev,
+                termsAccepted: true,
+                privacyAccepted: true,
+                guidelinesAccepted: true,
+              }));
               closeLegalDocument();
             }}
           />
         </Suspense>
+        <CookieConsentBanner onOpenLegal={openLegalDocument} />
         <OfflineIndicator hasBottomNav={false} />
       </>
     );
@@ -1567,6 +1680,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             )}
           </Suspense>
         </main>
+        <CookieConsentBanner onOpenLegal={openLegalDocument} />
         <OfflineIndicator hasBottomNav={false} />
       </div>
     );
@@ -1624,6 +1738,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           registrationsOpen={store.featureFlags.registrationsOpen}
           maintenanceMode={store.featureFlags.maintenanceMode}
         />
+        <CookieConsentBanner onOpenLegal={openLegalDocument} />
         <OfflineIndicator hasBottomNav={false} />
       </div>
     );
@@ -2105,6 +2220,29 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   reason,
                 });
               }}
+              onReportAd={async (ad: ServedAd, reason: AdReportReason, details: string) => {
+                const category =
+                  reason === 'misleading'
+                    ? 'scam_fraud'
+                    : reason === 'spam' || reason === 'repetitive'
+                      ? 'spam'
+                      : 'other';
+                await store.submitContentReport({
+                  targetType: 'ad',
+                  targetId: ad.campaignId,
+                  targetAuthorUid: ad.advertiserName || 'advertiser',
+                  targetSummary: `Sponsored Ad · ${ad.advertiserName}: ${ad.title}`.slice(0, 180),
+                  category,
+                  reason: details ? `[${reason}] ${details}` : `Ad reported as ${reason}`,
+                });
+              }}
+              livePodcastRooms={podcast.publicRooms}
+              activePodcastRoomId={podcast.activeRoom?.id || null}
+              myHostedLiveRoom={podcast.myHostedLiveRoom}
+              onJoinPodcastRoom={handleJoinPublicPodcastRoom}
+              onRejoinHostedPodcastRoom={handleRejoinHostedPodcastRoom}
+              onEndHostedPodcastRoom={handleEndHostedPodcastRoom}
+              onOpenPodcastLauncher={openPodcastLauncher}
             />
           )}
 
@@ -2556,6 +2694,29 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   reason,
                 });
               }}
+              onReportAd={async (ad: ServedAd, reason: AdReportReason, details: string) => {
+                const category =
+                  reason === 'misleading'
+                    ? 'scam_fraud'
+                    : reason === 'spam' || reason === 'repetitive'
+                      ? 'spam'
+                      : 'other';
+                await store.submitContentReport({
+                  targetType: 'ad',
+                  targetId: ad.campaignId,
+                  targetAuthorUid: ad.advertiserName || 'advertiser',
+                  targetSummary: `Sponsored Ad · ${ad.advertiserName}: ${ad.title}`.slice(0, 180),
+                  category,
+                  reason: details ? `[${reason}] ${details}` : `Ad reported as ${reason}`,
+                });
+              }}
+              livePodcastRooms={podcast.publicRooms}
+              activePodcastRoomId={podcast.activeRoom?.id || null}
+              myHostedLiveRoom={podcast.myHostedLiveRoom}
+              onJoinPodcastRoom={handleJoinPublicPodcastRoom}
+              onRejoinHostedPodcastRoom={handleRejoinHostedPodcastRoom}
+              onEndHostedPodcastRoom={handleEndHostedPodcastRoom}
+              onOpenPodcastLauncher={openPodcastLauncher}
             />
           )}
 
@@ -3389,6 +3550,13 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                     documentUrls,
                   })
                 }
+                policyHistory={store.policyHistory}
+                privacyRequests={store.privacyRequests}
+                userAppeals={store.userAppeals}
+                memberModeration={store.memberModeration}
+                onExportData={store.exportMyAccountData}
+                onSubmitPrivacyRequest={store.submitPrivacyRequest}
+                onSubmitAppeal={store.submitModerationAppeal}
               />
             </Suspense>
           )}
@@ -3611,6 +3779,87 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
         </Suspense>
       )}
 
+      {podcastLauncherOpen && (
+        <Suspense fallback={null}>
+          <PodcastLauncherModal
+            open={podcastLauncherOpen}
+            initialMode={podcastLauncherMode}
+            initialInviteCode={podcastInitialInviteCode}
+            myHostedLiveRoom={podcast.myHostedLiveRoom}
+            onClose={() => {
+              setPodcastLauncherOpen(false);
+              setPodcastInitialInviteCode('');
+            }}
+            onCreateRoom={podcast.createRoom}
+            onJoinPrivateRoom={podcast.joinPrivateRoomByCode}
+            onRejoinHostedRoom={podcast.rejoinHostedRoom}
+            onEndHostedRoom={podcast.endRoomById}
+          />
+        </Suspense>
+      )}
+
+      {podcast.activeRoom && (
+        <Suspense fallback={null}>
+          <PodcastSessionHost
+            room={podcast.activeRoom}
+            selfUid={store.firebaseUser?.uid || store.profile.uid}
+            appTheme={store.theme}
+            myParticipant={podcast.myParticipant}
+            participants={podcast.participants}
+            partitioned={podcast.partitioned}
+            reactions={podcast.activeReactions}
+            isMinimized={podcast.isMinimized}
+            hasBottomNav={
+              !isMarketplaceCheckoutOpen &&
+              activeTab !== 'product-detail' &&
+              activeTab !== 'post-comments' &&
+              !(activeTab === 'messages' && isChatConversationOpen)
+            }
+            onMinimize={() => podcast.setIsMinimized(true)}
+            onExpand={() => podcast.setIsMinimized(false)}
+            onLeave={() => {
+              void podcast.leaveRoom();
+            }}
+            onEndRoom={() => {
+              void podcast.endRoom();
+            }}
+            onToggleMute={() => {
+              void podcast.toggleSelfMute();
+            }}
+            onToggleHandRaised={() => {
+              void podcast.toggleHandRaised();
+            }}
+            onInviteToStage={(participant) => {
+              void podcast.inviteToStage(participant);
+            }}
+            onDeclineHandRaise={(participant) => {
+              void podcast.declineHandRaise(participant);
+            }}
+            onMoveToListeners={(participant) => {
+              void podcast.moveToListeners(participant);
+            }}
+            onMuteSpeaker={(participant) => {
+              void podcast.muteSpeaker(participant);
+            }}
+            onUpdateRoomDetails={podcast.updateRoomDetails}
+            onSendReaction={(emoji) => {
+              void podcast.sendReaction(emoji);
+            }}
+            onPublishAudioMeta={podcast.publishSelfAudioMeta}
+            onReportRoom={async (room, category, reason) => {
+              await store.submitContentReport({
+                targetType: 'podcastRoom',
+                targetId: room.id,
+                targetAuthorUid: room.hostUid,
+                targetSummary: `Live Audio Room: ${room.title}`,
+                category,
+                reason,
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
       {privacyActionNotice && (
         <div
           role="status"
@@ -3629,6 +3878,17 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           </button>
         </div>
       )}
+
+      {store.requiresPolicyReacceptance && !activeLegalDoc && (
+        <PolicyReacceptanceModal
+          previousVersion={store.latestConsentRecord?.version || null}
+          onAccept={store.recordPolicyReacceptance}
+          onOpenLegal={openLegalDocument}
+          onLogout={handleLogout}
+        />
+      )}
+
+      <CookieConsentBanner onOpenLegal={openLegalDocument} />
 
       <OfflineIndicator
         hasBottomNav={

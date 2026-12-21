@@ -339,6 +339,7 @@ export type SettingsSubRoute =
   | 'media'
   | 'marketplace-region'
   | 'privacy'
+  | 'data-rights'
   | 'support'
   | 'report-bug'
   | 'verification'
@@ -353,6 +354,7 @@ const SETTINGS_ROUTE_MAP: Record<Exclude<SettingsSubRoute, 'menu'>, string> = {
   media: '/settings/media',
   'marketplace-region': '/settings/marketplace-region',
   privacy: '/settings/privacy',
+  'data-rights': '/settings/data-rights',
   support: '/settings/support',
   'report-bug': '/settings/report-bug',
   verification: '/settings/verification',
@@ -371,6 +373,8 @@ const PATH_TO_SETTINGS_ROUTE: Record<string, SettingsSubRoute> = {
   '/settings/media': 'media',
   '/settings/marketplace-region': 'marketplace-region',
   '/settings/privacy': 'privacy',
+  '/settings/data-rights': 'data-rights',
+  '/settings/privacy-rights': 'data-rights',
   '/settings/support': 'support',
   '/settings/report-bug': 'report-bug',
   '/settings/verification': 'verification',

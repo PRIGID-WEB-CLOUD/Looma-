@@ -1,227 +1,119 @@
-export type LegalDocId = 'terms' | 'privacy' | 'guidelines';
+import { BUSINESS_ADS_DOCS } from '../legal/businessAdsDocs';
+import { CORE_LEGAL_DOCS } from '../legal/coreLegalDocs';
+import { IP_RIGHTS_GOVERNANCE_DOCS } from '../legal/ipRightsGovernanceDocs';
+import {
+  ALL_LEGAL_DOC_IDS,
+  LEGAL_BUNDLE_VERSION,
+  LEGAL_CATEGORIES,
+  LEGAL_CONTACT_EMAIL,
+  LEGAL_EFFECTIVE_DATE,
+  TERMS_VERSION,
+  type AccountConsentState,
+  type CommunityGuidelineCategoryRule,
+  type ConsentAuthMethod,
+  type LegalCategoryId,
+  type LegalCategoryMeta,
+  type LegalDocId,
+  type LegalDocumentContent,
+  type LegalSection,
+  type PolicyAcceptanceHistoryEntry,
+  type PrivacyRequestRecord,
+  type PrivacyRequestStatus,
+  type PrivacyRequestType,
+  type TermsConsentRecord,
+} from '../legal/legalTypes';
+import {
+  COMMUNITY_GUIDELINE_CATEGORIES,
+  SAFETY_MODERATION_DOCS,
+} from '../legal/safetyModerationDocs';
 
-export type ConsentAuthMethod = 'email' | 'google' | 'apple';
-
-export const TERMS_VERSION = '2026-11-15';
-export const LEGAL_EFFECTIVE_DATE = 'November 15, 2026';
-export const LEGAL_CONTACT_EMAIL = 'prigidholdings@gmail.com';
-
-export interface LegalSection {
-  id: string;
-  number: string;
-  title: string;
-  paragraphs: string[];
-  bullets?: string[];
-}
-
-export interface LegalDocumentContent {
-  id: LegalDocId;
-  path: string;
-  title: string;
-  shortTitle: string;
-  summary: string;
-  effectiveDate: string;
-  version: string;
-  sections: LegalSection[];
-}
-
-export interface AccountConsentState {
-  termsAccepted: boolean;
-  privacyAccepted: boolean;
-}
-
-export interface TermsConsentRecord {
-  version: string;
-  termsAccepted: boolean;
-  privacyAccepted: boolean;
-  acceptedAtMs: number;
-  authMethod: ConsentAuthMethod;
-}
+export {
+  ALL_LEGAL_DOC_IDS,
+  COMMUNITY_GUIDELINE_CATEGORIES,
+  LEGAL_BUNDLE_VERSION,
+  LEGAL_CATEGORIES,
+  LEGAL_CONTACT_EMAIL,
+  LEGAL_EFFECTIVE_DATE,
+  TERMS_VERSION,
+  type AccountConsentState,
+  type CommunityGuidelineCategoryRule,
+  type ConsentAuthMethod,
+  type LegalCategoryId,
+  type LegalCategoryMeta,
+  type LegalDocId,
+  type LegalDocumentContent,
+  type LegalSection,
+  type PolicyAcceptanceHistoryEntry,
+  type PrivacyRequestRecord,
+  type PrivacyRequestStatus,
+  type PrivacyRequestType,
+  type TermsConsentRecord,
+};
 
 export const LEGAL_DOCUMENTS: Record<LegalDocId, LegalDocumentContent> = {
-  terms: {
-    id: 'terms',
-    path: '/terms',
-    title: 'Terms & Conditions',
-    shortTitle: 'Terms',
-    summary:
-      'Rules governing Looma accounts, user content ownership, real-time messaging, audio and video calls, and platform safety.',
-    effectiveDate: LEGAL_EFFECTIVE_DATE,
-    version: TERMS_VERSION,
-    sections: [
-      {
-        id: 'acceptance',
-        number: '01',
-        title: 'Acceptance of Terms & Eligibility',
-        paragraphs: [
-          'By creating a Looma account via Email & Password or OAuth providers (such as Google or Apple), you agree to be bound by these Terms & Conditions, our Privacy Policy, and our Community Guidelines.',
-          'You must be at least 13 years old (or the minimum digital consent age in your jurisdiction) and provide accurate, verifiable account details. Verified email authentication is required before publishing posts, sending messages, uploading media, or joining calls.',
-        ],
-      },
-      {
-        id: 'accounts-security',
-        number: '02',
-        title: 'Account Security & Authentication',
-        paragraphs: [
-          'You are responsible for safeguarding your sign-in credentials and any OAuth-linked sessions connected to your Looma profile. Notify our security maintainer immediately if you suspect unauthorized access.',
-        ],
-        bullets: [
-          'Do not impersonate another creator, brand, or member handle.',
-          'Do not bypass authentication gates, rate limits, or Firestore access rules.',
-          'You may delete your Looma account and associated profile settings at any time from Profile Settings.',
-        ],
-      },
-      {
-        id: 'user-content',
-        number: '03',
-        title: 'Your Content & Platform License',
-        paragraphs: [
-          'You retain full ownership of the photos, videos, audio clips, stories, posts, and messages you create and share on Looma.',
-          'To operate the service, you grant Looma a limited, non-exclusive, worldwide, revocable license to host, compress, transmit, and display your shared content solely within Looma features you choose to use (such as the public feed, follower streams, stories, and chat threads). When you delete a post, story, or account, that display license ends subject to standard backup retention cycles.',
-        ],
-      },
-      {
-        id: 'messaging-calls',
-        number: '04',
-        title: 'Direct Messaging, Group Chats & WebRTC Calls',
-        paragraphs: [
-          'Looma provides real-time 1-on-1 direct chats, bounded group threads, and real-time audio/video calling powered by encrypted WebRTC transport and Cloudflare Calls infrastructure.',
-        ],
-        bullets: [
-          'Only participants listed in a conversation or call room can access thread messages or join active call sessions.',
-          'Group administrators may add or remove participants or update group titles; any participant may leave a group at any time.',
-          'Respect participant consent: do not record or redistribute private calls or direct messages without clear permission from everyone involved.',
-        ],
-      },
-      {
-        id: 'prohibited-conduct',
-        number: '05',
-        title: 'Acceptable Use & Prohibited Conduct',
-        paragraphs: [
-          'We expect members to keep Looma constructive, lawful, and safe for every creator.',
-        ],
-        bullets: [
-          'No harassment, hate speech, threats, doxxing, or non-consensual intimate media.',
-          'No malware, automated spam, scraping, or abusive uploads exceeding media validation limits.',
-          'No attempts to spoof user IDs, forge timestamps, or access other members’ private settings or chats.',
-        ],
-      },
-      {
-        id: 'termination-changes',
-        number: '06',
-        title: 'Suspension, Termination & Updates',
-        paragraphs: [
-          'We may suspend or remove accounts that violate these Terms or threaten platform security. We may update these Terms from time to time; the effective version date is always shown at the top of this page.',
-          `Questions regarding these Terms & Conditions can be sent to ${LEGAL_CONTACT_EMAIL}.`,
-        ],
-      },
-    ],
-  },
-  privacy: {
-    id: 'privacy',
-    path: '/privacy',
-    title: 'Privacy Policy',
-    shortTitle: 'Privacy',
-    summary:
-      'How Looma collects, isolates, stores, and protects your authentication identity, profile data, uploaded media, and communication preferences.',
-    effectiveDate: LEGAL_EFFECTIVE_DATE,
-    version: TERMS_VERSION,
-    sections: [
-      {
-        id: 'data-collected',
-        number: '01',
-        title: 'Information You Provide',
-        paragraphs: [
-          'When you register via Email & Password or OAuth (Google or Apple), we receive your Firebase Authentication identifier, verified email status, and any display name or avatar you choose to share.',
-          'You may also provide public creator profile fields (display name, handle, bio, city or studio location, topics, and avatar) and content you intentionally post or send in chats.',
-        ],
-      },
-      {
-        id: 'pii-isolation',
-        number: '02',
-        title: 'Private Settings & PII Isolation',
-        paragraphs: [
-          'Looma separates public creator profiles from sensitive account records. Your email address, notification preferences, privacy visibility settings, and Terms consent records are stored in an owner-only private settings subcollection that other members cannot read or query.',
-        ],
-      },
-      {
-        id: 'storage-infrastructure',
-        number: '03',
-        title: 'Media Storage & Real-Time Services',
-        paragraphs: [
-          'Uploaded images, videos, and audio files are stored in scoped Cloudflare R2 object storage tied to your authenticated user path, with MIME and file-signature validation.',
-          'Real-time calling uses ephemeral TURN relay credentials and Cloudflare Calls SFU sessions generated server-side without exposing server secrets to the client app.',
-        ],
-      },
-      {
-        id: 'controls-rights',
-        number: '04',
-        title: 'Your Privacy Controls & Account Deletion',
-        paragraphs: [
-          'You control profile visibility (public or followers-only), who can initiate direct messages (everyone or people you follow), and push notification preferences inside Profile Settings.',
-          'Deleting your account permanently removes your profile, private settings, presence status, and authentication record.',
-        ],
-      },
-    ],
-  },
-  guidelines: {
-    id: 'guidelines',
-    path: '/guidelines',
-    title: 'Community Guidelines',
-    shortTitle: 'Guidelines',
-    summary:
-      'Shared standards for authentic creator storytelling, respectful dialogue, and constructive feedback across Looma.',
-    effectiveDate: LEGAL_EFFECTIVE_DATE,
-    version: TERMS_VERSION,
-    sections: [
-      {
-        id: 'authentic-presence',
-        number: '01',
-        title: 'Share Authentic Work & Attribution',
-        paragraphs: [
-          'Credit collaborators, photographers, and original studios when posting references or design studies. Keep handles and profile identities honest.',
-        ],
-      },
-      {
-        id: 'respectful-conversations',
-        number: '02',
-        title: 'Keep Feedback Constructive',
-        paragraphs: [
-          'Critique ideas thoughtfully in comments and group channels. Personal attacks, targeted harassment, and unsolicited promotional spam have no place on Looma.',
-        ],
-      },
-      {
-        id: 'privacy-respect',
-        number: '03',
-        title: 'Respect Direct Message Boundaries',
-        paragraphs: [
-          'Honor each member’s message privacy and muting choices. Never share private conversations, voice notes, or call details publicly without consent.',
-        ],
-      },
-    ],
-  },
+  ...CORE_LEGAL_DOCS,
+  ...SAFETY_MODERATION_DOCS,
+  ...IP_RIGHTS_GOVERNANCE_DOCS,
+  ...BUSINESS_ADS_DOCS,
 };
+
+const VALID_DOC_ID_SET = new Set<string>(ALL_LEGAL_DOC_IDS);
+
+const LEGAL_PATH_ALIASES: Record<string, LegalDocId> = {
+  '/legal': 'terms',
+  '/terms': 'terms',
+  '/terms-and-conditions': 'terms',
+  '/terms-of-service': 'terms',
+  '/privacy': 'privacy',
+  '/privacy-policy': 'privacy',
+  '/cookies': 'cookies',
+  '/cookie-policy': 'cookies',
+  '/guidelines': 'guidelines',
+  '/community-guidelines': 'guidelines',
+  '/community-standards': 'guidelines',
+  '/legal/community-standards': 'guidelines',
+  '/legal/account-deletion': 'data-retention',
+  '/account-deletion': 'data-retention',
+  '/legal/business-policy': 'business',
+  '/legal/advertising-policy': 'advertising',
+  '/legal/ads': 'advertising',
+  '/child-safety': 'child-safety',
+};
+
+export function isLegalDocId(value: string | null | undefined): value is LegalDocId {
+  return Boolean(value && VALID_DOC_ID_SET.has(value));
+}
 
 export function parseLegalRoute(
   pathname: string,
   search: string = ''
 ): LegalDocId | null {
-  const cleanPath = (pathname || '/').trim().toLowerCase().replace(/\/+$/, '') || '/';
-  if (cleanPath === '/terms' || cleanPath === '/terms-and-conditions') {
-    return 'terms';
+  const cleanPath =
+    (pathname || '/').trim().toLowerCase().replace(/\/+$/, '') || '/';
+
+  if (cleanPath in LEGAL_PATH_ALIASES) {
+    return LEGAL_PATH_ALIASES[cleanPath];
   }
-  if (cleanPath === '/privacy' || cleanPath === '/privacy-policy') {
-    return 'privacy';
-  }
-  if (cleanPath === '/guidelines' || cleanPath === '/community-guidelines') {
-    return 'guidelines';
+
+  if (cleanPath.startsWith('/legal/')) {
+    const slug = cleanPath.slice('/legal/'.length).split('/')[0]?.trim() || '';
+    if (isLegalDocId(slug)) {
+      return slug;
+    }
+    const aliasFromSlug = LEGAL_PATH_ALIASES[`/${slug}`];
+    if (aliasFromSlug) return aliasFromSlug;
   }
 
   if (search) {
-    const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+    const params = new URLSearchParams(
+      search.startsWith('?') ? search : `?${search}`
+    );
     const queryDoc = (params.get('legal') || '').trim().toLowerCase();
-    if (queryDoc === 'terms' || queryDoc === 'privacy' || queryDoc === 'guidelines') {
+    if (isLegalDocId(queryDoc)) {
       return queryDoc;
+    }
+    if (queryDoc && `/${queryDoc}` in LEGAL_PATH_ALIASES) {
+      return LEGAL_PATH_ALIASES[`/${queryDoc}`];
     }
   }
 
@@ -232,8 +124,121 @@ export function getLegalRoutePath(docId: LegalDocId): string {
   return LEGAL_DOCUMENTS[docId].path;
 }
 
-export function hasRequiredAccountConsent(consent: AccountConsentState): boolean {
-  return Boolean(consent.termsAccepted && consent.privacyAccepted);
+export interface AgeEligibilityResult {
+  eligible: boolean;
+  age: number | null;
+  birthYear: number | null;
+  requiresRegionalParentalNotice: boolean;
+  error: string | null;
+}
+
+export function validateAgeEligibility(
+  dateOfBirthIso: string | null | undefined,
+  referenceDate: Date = new Date()
+): AgeEligibilityResult {
+  const raw = (dateOfBirthIso || '').trim();
+  if (!raw) {
+    return {
+      eligible: false,
+      age: null,
+      birthYear: null,
+      requiresRegionalParentalNotice: false,
+      error: 'Please enter your date of birth to confirm age eligibility.',
+    };
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!match) {
+    return {
+      eligible: false,
+      age: null,
+      birthYear: null,
+      requiresRegionalParentalNotice: false,
+      error: 'Enter a valid date of birth (YYYY-MM-DD).',
+    };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return {
+      eligible: false,
+      age: null,
+      birthYear: null,
+      requiresRegionalParentalNotice: false,
+      error: 'Enter a valid calendar date of birth.',
+    };
+  }
+
+  const refYear = referenceDate.getUTCFullYear();
+  const refMonth = referenceDate.getUTCMonth() + 1;
+  const refDay = referenceDate.getUTCDate();
+
+  if (
+    year > refYear ||
+    (year === refYear && month > refMonth) ||
+    (year === refYear && month === refMonth && day > refDay)
+  ) {
+    return {
+      eligible: false,
+      age: null,
+      birthYear: null,
+      requiresRegionalParentalNotice: false,
+      error: 'Date of birth cannot be in the future.',
+    };
+  }
+
+  if (year < refYear - 120) {
+    return {
+      eligible: false,
+      age: null,
+      birthYear: null,
+      requiresRegionalParentalNotice: false,
+      error: 'Please enter a valid date of birth.',
+    };
+  }
+
+  let age = refYear - year;
+  if (refMonth < month || (refMonth === month && refDay < day)) {
+    age -= 1;
+  }
+
+  if (age < 13) {
+    return {
+      eligible: false,
+      age,
+      birthYear: year,
+      requiresRegionalParentalNotice: false,
+      error:
+        'You must be at least 13 years old (or the minimum digital consent age in your country) to create a Looma account.',
+    };
+  }
+
+  return {
+    eligible: true,
+    age,
+    birthYear: year,
+    requiresRegionalParentalNotice: age >= 13 && age < 16,
+    error: null,
+  };
+}
+
+export function hasRequiredAccountConsent(
+  consent: AccountConsentState
+): boolean {
+  if (!consent.termsAccepted || !consent.privacyAccepted) return false;
+  if (consent.guidelinesAccepted === false) return false;
+  if (consent.ageConfirmed === false) return false;
+  if (typeof consent.dateOfBirth === 'string' && consent.dateOfBirth.trim()) {
+    return validateAgeEligibility(consent.dateOfBirth).eligible;
+  }
+  return true;
 }
 
 export function validateAccountCreationConsent(params: {
@@ -243,6 +248,25 @@ export function validateAccountCreationConsent(params: {
 }): { allowed: boolean; error: string | null } {
   if (params.mode !== 'signup') {
     return { allowed: true, error: null };
+  }
+
+  if (
+    typeof params.consent.dateOfBirth === 'string' &&
+    params.consent.dateOfBirth.trim()
+  ) {
+    const ageCheck = validateAgeEligibility(params.consent.dateOfBirth);
+    if (!ageCheck.eligible) {
+      return {
+        allowed: false,
+        error: ageCheck.error,
+      };
+    }
+  } else if (params.consent.ageConfirmed === false) {
+    return {
+      allowed: false,
+      error:
+        'Please confirm your date of birth and age eligibility before creating your account.',
+    };
   }
 
   if (!params.consent.termsAccepted && !params.consent.privacyAccepted) {
@@ -267,18 +291,38 @@ export function validateAccountCreationConsent(params: {
     };
   }
 
+  if (params.consent.guidelinesAccepted === false) {
+    return {
+      allowed: false,
+      error:
+        'Please agree to the Community Standards before creating your account.',
+    };
+  }
+
   return { allowed: true, error: null };
 }
 
 export function createTermsConsentRecord(
   authMethod: ConsentAuthMethod,
   acceptedAtMs: number = Date.now(),
-  version: string = TERMS_VERSION
+  version: string = TERMS_VERSION,
+  options?: {
+    birthYear?: number;
+    ageConfirmed?: boolean;
+  }
 ): TermsConsentRecord {
   return {
     version,
     termsAccepted: true,
     privacyAccepted: true,
+    guidelinesAccepted: true,
+    ...(typeof options?.ageConfirmed === 'boolean'
+      ? { ageConfirmed: options.ageConfirmed }
+      : {}),
+    ...(typeof options?.birthYear === 'number' &&
+    Number.isFinite(options.birthYear)
+      ? { birthYear: options.birthYear }
+      : {}),
     acceptedAtMs,
     authMethod,
   };
@@ -297,6 +341,122 @@ export function isConsentRecordValid(
     Number.isFinite(record.acceptedAtMs) &&
     record.acceptedAtMs > 0
   );
+}
+
+export function needsPolicyReacceptance(
+  record: TermsConsentRecord | null | undefined,
+  requiredVersion: string = TERMS_VERSION
+): boolean {
+  if (!record) return false;
+  return !isConsentRecordValid(record, requiredVersion);
+}
+
+export function appendPolicyAcceptanceHistory(
+  existing: PolicyAcceptanceHistoryEntry[] | null | undefined,
+  entry: PolicyAcceptanceHistoryEntry,
+  maxEntries: number = 50
+): PolicyAcceptanceHistoryEntry[] {
+  const list = Array.isArray(existing) ? [...existing] : [];
+  const filtered = list.filter(
+    (item) =>
+      !(
+        item.version === entry.version &&
+        item.authMethod === entry.authMethod &&
+        Math.abs(item.acceptedAtMs - entry.acceptedAtMs) < 5000
+      )
+  );
+  filtered.unshift(entry);
+  return filtered.slice(0, Math.max(1, maxEntries));
+}
+
+export interface LegalSearchResult {
+  docId: LegalDocId;
+  title: string;
+  shortTitle: string;
+  category: LegalCategoryId;
+  matchedExcerpt: string;
+}
+
+export function searchLegalDocuments(query: string): LegalSearchResult[] {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) {
+    return ALL_LEGAL_DOC_IDS.map((docId) => {
+      const doc = LEGAL_DOCUMENTS[docId];
+      return {
+        docId,
+        title: doc.title,
+        shortTitle: doc.shortTitle,
+        category: doc.category,
+        matchedExcerpt: doc.summary,
+      };
+    });
+  }
+
+  const results: LegalSearchResult[] = [];
+  for (const docId of ALL_LEGAL_DOC_IDS) {
+    const doc = LEGAL_DOCUMENTS[docId];
+    if (
+      doc.title.toLowerCase().includes(q) ||
+      doc.shortTitle.toLowerCase().includes(q) ||
+      doc.summary.toLowerCase().includes(q)
+    ) {
+      results.push({
+        docId,
+        title: doc.title,
+        shortTitle: doc.shortTitle,
+        category: doc.category,
+        matchedExcerpt: doc.summary,
+      });
+      continue;
+    }
+
+    let excerpt: string | null = null;
+    for (const sec of doc.sections) {
+      if (sec.title.toLowerCase().includes(q)) {
+        excerpt = `${sec.number}. ${sec.title}`;
+        break;
+      }
+      const matchedPara = sec.paragraphs.find((p) =>
+        p.toLowerCase().includes(q)
+      );
+      if (matchedPara) {
+        excerpt = matchedPara;
+        break;
+      }
+      const matchedBullet = (sec.bullets || []).find((b) =>
+        b.toLowerCase().includes(q)
+      );
+      if (matchedBullet) {
+        excerpt = matchedBullet;
+        break;
+      }
+    }
+
+    if (!excerpt && doc.guidelineCategories) {
+      for (const cat of doc.guidelineCategories) {
+        if (
+          cat.title.toLowerCase().includes(q) ||
+          cat.prohibited.some((x) => x.toLowerCase().includes(q)) ||
+          cat.examples.some((x) => x.toLowerCase().includes(q))
+        ) {
+          excerpt = `Community Standard ${cat.number}: ${cat.title}`;
+          break;
+        }
+      }
+    }
+
+    if (excerpt) {
+      results.push({
+        docId,
+        title: doc.title,
+        shortTitle: doc.shortTitle,
+        category: doc.category,
+        matchedExcerpt: excerpt,
+      });
+    }
+  }
+
+  return results;
 }
 
 export interface LegalConfigInput {
@@ -327,9 +487,29 @@ export function buildLiveLegalDocument(
   const base = LEGAL_DOCUMENTS[docId];
   if (!config) return base;
 
-  const version = (config.version || '').trim() || base.version;
-  const summary = (config.summary || '').trim() || base.summary;
+  const trimmedVersion = (config.version || '').trim();
   const rawRules = (config.rulesText || '').trim();
+
+  // Do not let legacy 2026.04 placeholder guidelines docs override the full 2026-12-18 Community Standards.
+  if (
+    docId === 'guidelines' &&
+    (trimmedVersion === '2026.04' ||
+      rawRules.includes('Authentic Identity & Attribution: Credit original photography'))
+  ) {
+    return base;
+  }
+
+  // If the config is the unedited canonical default, preserve exact section IDs and structure.
+  if (
+    (!config.updatedAtMs || config.updatedAtMs === 0) &&
+    (!trimmedVersion || trimmedVersion === base.version) &&
+    (!rawRules || rawRules === formatLegalDocumentSectionsAsText(docId))
+  ) {
+    return base;
+  }
+
+  const version = trimmedVersion || base.version;
+  const summary = (config.summary || '').trim() || base.summary;
 
   const effectiveDate =
     config.updatedAtMs && config.updatedAtMs > 0
@@ -359,7 +539,9 @@ export function buildLiveLegalDocument(
       ? 'Clause'
       : docId === 'privacy'
         ? 'Privacy Clause'
-        : 'Guideline';
+        : docId === 'guidelines'
+          ? 'Guideline'
+          : 'Section';
   const idPrefix = docId === 'guidelines' ? 'guideline' : docId;
 
   const sections: LegalSection[] = blocks.map((block, index) => {
@@ -411,6 +593,3 @@ export function buildLiveGuidelinesDocument(
 ): LegalDocumentContent {
   return buildLiveLegalDocument('guidelines', config);
 }
-
-
-

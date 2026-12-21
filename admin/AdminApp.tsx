@@ -69,7 +69,11 @@ import {
   POPULAR_HASHTAGS,
   sanitizeMediaTitle,
 } from '../src/utils/socialLogic';
-import type { LegalDocId } from '../src/utils/legalLogic';
+import type {
+  LegalDocId,
+  PrivacyRequestRecord,
+  PrivacyRequestStatus,
+} from '../src/utils/legalLogic';
 import type {
   ChatThread,
   Post,
@@ -92,6 +96,7 @@ import {
   isAllowlistedAdminEmail,
   removeMemberFromChatIds,
   reviewAppealDecision,
+  reviewPrivacyRequestDecision,
   reviewVerificationRequestDecision,
   revokeAdminRole,
   setMemberModerationStatus,
@@ -253,6 +258,7 @@ function AdminAppInner(_props: AdminAppProps) {
   const [featureFlags, setFeatureFlags] = useState<AdminFeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [auditLogs, setAuditLogs] = useState<AdminAuditEntry[]>([]);
   const [inquiries, setInquiries] = useState<AdminAccessInquiry[]>([]);
+  const [privacyRequests, setPrivacyRequests] = useState<PrivacyRequestRecord[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
   const [savedHashtags, setSavedHashtags] = useState<string[]>(POPULAR_HASHTAGS);
   const [dynamicHashtags, setDynamicHashtags] = useState<string[]>([]);
@@ -598,6 +604,7 @@ function AdminAppInner(_props: AdminAppProps) {
       setFeatureFlags(DEFAULT_FEATURE_FLAGS);
       setAuditLogs([]);
       setInquiries([]);
+      setPrivacyRequests([]);
       setR2Objects([]);
       setR2TotalBytes(0);
       setR2Error(null);
@@ -1096,6 +1103,42 @@ function AdminAppInner(_props: AdminAppProps) {
           setInquiries(list);
         },
         (err) => reportSyncError(err, 'accessInquiries')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'privacyRequests'),
+        (snap) => {
+          clearSyncError('privacyRequests');
+          const list: PrivacyRequestRecord[] = [];
+          snap.forEach((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const rawStatus = String(raw.status || 'submitted');
+            const status: PrivacyRequestStatus =
+              rawStatus === 'in_review' ||
+              rawStatus === 'completed' ||
+              rawStatus === 'rejected'
+                ? rawStatus
+                : 'submitted';
+            list.push({
+              id: d.id,
+              uid: String(raw.uid || ''),
+              email: typeof raw.email === 'string' ? raw.email : '',
+              displayName: typeof raw.displayName === 'string' ? raw.displayName : 'Member',
+              requestType: (raw.requestType as PrivacyRequestRecord['requestType']) || 'access',
+              jurisdiction: typeof raw.jurisdiction === 'string' ? raw.jurisdiction : 'General',
+              details: typeof raw.details === 'string' ? raw.details : '',
+              status,
+              reviewerUid: typeof raw.reviewerUid === 'string' ? raw.reviewerUid : '',
+              reviewerNote: typeof raw.reviewerNote === 'string' ? raw.reviewerNote : '',
+              createdAtMs: timestampToMs(raw.createdAtMs ?? raw.createdAt),
+              updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt),
+            });
+          });
+          setPrivacyRequests(list);
+        },
+        (err) => reportSyncError(err, 'privacyRequests')
       )
     );
 
@@ -2419,6 +2462,44 @@ function AdminAppInner(_props: AdminAppProps) {
     return { ok: true };
   };
 
+  const handleReviewPrivacyRequest = async (
+    requestId: string,
+    status: Exclude<PrivacyRequestStatus, 'submitted'>,
+    reviewerNote: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!firebaseUser || !adminAuth.isAdmin) {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    const res = reviewPrivacyRequestDecision(
+      privacyRequests,
+      requestId,
+      status,
+      firebaseUser.uid,
+      reviewerNote
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+
+    setPrivacyRequests(res.requests);
+    try {
+      await updateDoc(doc(db, 'privacyRequests', requestId), {
+        status: res.updated.status,
+        reviewerUid: firebaseUser.uid,
+        reviewerNote: res.updated.reviewerNote || '',
+        updatedAt: serverTimestamp(),
+      });
+      await recordAudit(
+        `privacy_request.${status}`,
+        'privacyRequest',
+        requestId,
+        `Marked privacy request (${res.updated.requestType}) for UID ${res.updated.uid} as ${status}.`
+      );
+      return { ok: true };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `privacyRequests/${requestId}`);
+      return { ok: false, error: (err as Error).message || 'Could not update privacy request.' };
+    }
+  };
+
   const handleModerateChatRename = async (
     chatId: string,
     nextTitle: string
@@ -3075,6 +3156,8 @@ function AdminAppInner(_props: AdminAppProps) {
       featureFlags={featureFlags}
       auditLogs={auditLogs}
       inquiries={inquiries}
+      privacyRequests={privacyRequests}
+      onReviewPrivacyRequest={handleReviewPrivacyRequest}
       verificationRequests={enrichedVerificationRequests}
       onReviewVerificationRequest={handleReviewVerificationRequest}
       healthProbes={healthProbes}

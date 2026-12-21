@@ -4,6 +4,7 @@ import {
   type AdEventType,
   type ServedAd,
 } from '../utils/adFeedLogic';
+import { hasAdMeasurementConsent } from '../utils/cookieConsentLogic';
 
 const SESSION_ID_STORAGE_KEY = 'looma_ad_session_id';
 const HIDDEN_ADS_STORAGE_KEY = 'looma_hidden_ad_campaigns';
@@ -115,15 +116,18 @@ async function fetchAdsFromProxy(params: {
 
   const limit = Math.max(1, Math.min(5, Math.floor(params.limit || 1)));
   const offset = Math.max(0, Math.floor(params.offset || 0));
-  const sessionId = getOrCreateAdSessionId();
+  const consentGranted = hasAdMeasurementConsent();
   const excludeIds = getAllExcludedIds();
 
   const qs = new URLSearchParams({
     limit: String(limit),
     category: params.category || 'general',
     offset: String(offset),
-    sessionId,
+    consent: consentGranted ? '1' : '0',
   });
+  if (consentGranted) {
+    qs.set('sessionId', getOrCreateAdSessionId());
+  }
   if (excludeIds.length > 0) {
     qs.set('excludeIds', excludeIds.join(','));
   }
@@ -265,6 +269,7 @@ export async function reportAdEvent(params: {
   watchedMs?: number;
 }): Promise<void> {
   if (!params.token || !params.requestId) return;
+  if (!hasAdMeasurementConsent()) return;
   const dedupeKey = `${params.type}:${params.requestId}:${params.token}`;
   if (sentEventTokens.has(dedupeKey)) return;
   sentEventTokens.add(dedupeKey);

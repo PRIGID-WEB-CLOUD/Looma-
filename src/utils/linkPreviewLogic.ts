@@ -367,9 +367,17 @@ export function extractLinkMetadataFromHtml(
 
 const clientLinkPreviewCache = new Map<string, LinkPreviewMetadata | null>();
 const clientLinkPreviewInFlight = new Map<string, Promise<LinkPreviewMetadata | null>>();
+let linkPreviewAuthTokenProvider: (() => Promise<string | null>) | null = null;
+
+export function registerLinkPreviewAuthTokenProvider(
+  provider: (() => Promise<string | null>) | null
+): void {
+  linkPreviewAuthTokenProvider = provider;
+}
 
 export async function fetchDerivedLinkPreview(
-  rawUrl: string
+  rawUrl: string,
+  explicitAuthToken?: string
 ): Promise<LinkPreviewMetadata | null> {
   const clean = (rawUrl || '').trim();
   if (!clean) return null;
@@ -386,16 +394,26 @@ export async function fetchDerivedLinkPreview(
 
   const promise = (async () => {
     try {
+      const token =
+        explicitAuthToken?.trim() ||
+        (linkPreviewAuthTokenProvider ? (await linkPreviewAuthTokenProvider().catch(() => null))?.trim() || '' : '');
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        ...getActiveProfileHeaders(),
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetch(
         `/api/link-preview?url=${encodeURIComponent(clean)}`,
         {
           method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            ...getActiveProfileHeaders(),
-          },
+          headers,
         }
       );
+      if (res.status === 401 || res.status === 403) {
+        return null;
+      }
       if (!res.ok) {
         clientLinkPreviewCache.set(clean, null);
         return null;

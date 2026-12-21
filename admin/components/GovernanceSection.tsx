@@ -1,7 +1,24 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, Megaphone, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  Megaphone,
+  Plus,
+  Scale,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
 import { formatRelativeTime } from '../../src/utils/socialLogic';
-import type { LegalDocId } from '../../src/utils/legalLogic';
+import {
+  ALL_LEGAL_DOC_IDS,
+  LEGAL_DOCUMENTS,
+  getLegalRoutePath,
+  type LegalDocId,
+  type PrivacyRequestRecord,
+  type PrivacyRequestStatus,
+} from '../../src/utils/legalLogic';
 import {
   ADMIN_EMAILS,
   type AdminAccessInquiry,
@@ -11,6 +28,7 @@ import {
   type LegalPolicyConfig,
   type PlatformAnnouncement,
 } from '../adminLogic';
+import { ModerationHandbookSection } from './ModerationHandbookSection';
 
 interface GovernanceSectionProps {
   announcements: PlatformAnnouncement[];
@@ -35,6 +53,12 @@ interface GovernanceSectionProps {
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateInquiryStatus: (id: string, status: AdminAccessInquiry['status']) => void;
+  privacyRequests?: PrivacyRequestRecord[];
+  onReviewPrivacyRequest?: (
+    requestId: string,
+    status: Exclude<PrivacyRequestStatus, 'submitted'>,
+    reviewerNote: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const LEGAL_DOC_TABS: Array<{ id: LegalDocId; label: string }> = [
@@ -54,7 +78,10 @@ export function GovernanceSection({
   onDeleteAnnouncement,
   onSaveLegalPolicy,
   onUpdateInquiryStatus,
+  privacyRequests = [],
+  onReviewPrivacyRequest,
 }: GovernanceSectionProps) {
+  const [subTab, setSubTab] = useState<'policies' | 'dsar' | 'handbook'>('policies');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [severity, setSeverity] = useState<AnnouncementSeverity>('info');
@@ -107,16 +134,89 @@ export function GovernanceSection({
     setFeedback({ type: 'ok', text: `${activePolicyLabel} updated to v${version}.` });
   };
 
+  const openDsarCount = privacyRequests.filter(
+    (r) => r.status === 'submitted' || r.status === 'in_review'
+  ).length;
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-          Governance, Announcements &amp; Approvals
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Publish workspace-wide announcements, maintain Community Guidelines, and review access requests.
-        </p>
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            Governance, Legal Policies &amp; Trust Playbook
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Publish announcements, manage live policy revisions, process DSAR privacy requests, and follow Looma&apos;s enforcement handbook.
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Governance sections"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'policies'}
+            onClick={() => setSubTab('policies')}
+            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              subTab === 'policies'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Announcements &amp; Policies</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'dsar'}
+            onClick={() => setSubTab('dsar')}
+            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              subTab === 'dsar'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>DSAR Queue</span>
+            {openDsarCount > 0 && (
+              <span className="font-mono text-[11px] font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                ({openDsarCount})
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'handbook'}
+            onClick={() => setSubTab('handbook')}
+            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              subTab === 'handbook'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Moderation Handbook</span>
+          </button>
+        </div>
       </div>
+
+      {subTab === 'dsar' && (
+        <ModerationHandbookSection
+          mode="dsar"
+          privacyRequests={privacyRequests}
+          onReviewPrivacyRequest={onReviewPrivacyRequest}
+        />
+      )}
+
+      {subTab === 'handbook' && <ModerationHandbookSection mode="handbook" />}
+
+      {subTab === 'policies' && (
+        <>
 
       {feedback && (
         <div
@@ -373,14 +473,17 @@ export function GovernanceSection({
             {activePolicyLabel} Sections &amp; Clauses (separate sections with blank lines)
           </span>
           <textarea
-            rows={7}
+            rows={10}
             required
             minLength={20}
-            maxLength={5000}
+            maxLength={40000}
             value={rulesText}
             onChange={(e) => setRulesText(e.target.value)}
             className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
+          <div className="text-right font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {rulesText.length.toLocaleString()} / 40,000 chars
+          </div>
         </label>
 
         <div className="flex justify-end">
@@ -482,6 +585,51 @@ export function GovernanceSection({
           )}
         </section>
       </div>
+
+      {/* Full 22-Document Public Legal & Trust Center Directory */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Scale className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Published Legal &amp; Policy Corpus ({ALL_LEGAL_DOC_IDS.length} Documents)
+            </h2>
+          </div>
+          <a
+            href="/legal"
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+          >
+            <span>Open Legal Center</span>
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </a>
+        </div>
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {ALL_LEGAL_DOC_IDS.map((docId) => {
+            const docItem = LEGAL_DOCUMENTS[docId];
+            return (
+              <a
+                key={docId}
+                href={getLegalRoutePath(docId)}
+                className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex flex-col justify-between gap-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {docItem.title}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                    v{docItem.version}
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                  {docItem.summary}
+                </span>
+              </a>
+            );
+          })}
+        </div>
+      </section>
+        </>
+      )}
     </div>
   );
 }

@@ -44,6 +44,15 @@ import {
   parseMobileAuthCallbackUrl,
   type MobileAuthProvider,
 } from '../utils/mobileAuthHandoff';
+import {
+  buildFirebaseSdkRuntimeInfo,
+  detectFirebaseSdkTarget,
+  mapNativeGoogleAuthError,
+  parseNativeGoogleSignInResult,
+  resolveGoogleSignInStrategy,
+  type FirebaseSdkRuntimeInfo,
+  type FirebaseSdkTarget,
+} from '../utils/firebasePlatform';
 import { buildApiUrl } from '../utils/sessionLogic';
 
 const app = initializeApp(firebaseConfig);
@@ -224,9 +233,29 @@ interface LoomaAuthListenerHandle {
   remove: () => Promise<void> | void;
 }
 
+interface NativeGoogleSignInPluginResult {
+  idToken?: string;
+  uid?: string | null;
+  email?: string | null;
+  displayName?: string | null;
+  photoUrl?: string | null;
+  sdk?: string;
+}
+
+interface NativeFirebaseSdkInfoResult {
+  platform?: string;
+  sdk?: string;
+  nativeFirebaseAuth?: boolean;
+  hasWebClientId?: boolean;
+  signedInUid?: string | null;
+}
+
 interface LoomaAuthNativePlugin {
   openAuthBrowser(options: { url: string }): Promise<void>;
   getPendingCallback(): Promise<{ url?: string | null }>;
+  signInWithGoogleNative?: () => Promise<NativeGoogleSignInPluginResult>;
+  signOutNative?: () => Promise<{ signedOut?: boolean }>;
+  getFirebaseSdkInfo?: () => Promise<NativeFirebaseSdkInfoResult>;
   addListener(
     eventName: 'authCallback',
     listenerFunc: (event: { url?: string }) => void
@@ -235,6 +264,7 @@ interface LoomaAuthNativePlugin {
 
 interface CapacitorWindowBridge {
   isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
   isPluginAvailable?: (name: string) => boolean;
   registerPlugin?: <T>(name: string) => T;
   Plugins?: Record<string, unknown>;
@@ -249,9 +279,12 @@ function getCapacitorBridge(): CapacitorWindowBridge | null {
   return cap && typeof cap === 'object' ? cap : null;
 }
 
+export function getFirebaseSdkTarget(): FirebaseSdkTarget {
+  return detectFirebaseSdkTarget(getCapacitorBridge());
+}
+
 export function isCapacitorNativeApp(): boolean {
-  const cap = getCapacitorBridge();
-  return Boolean(cap?.isNativePlatform?.());
+  return getFirebaseSdkTarget() !== 'web';
 }
 
 function getLoomaAuthPlugin(): LoomaAuthNativePlugin | null {
@@ -260,7 +293,11 @@ function getLoomaAuthPlugin(): LoomaAuthNativePlugin | null {
   if (!cap?.isNativePlatform?.()) return null;
 
   const existing = cap.Plugins?.LoomaAuth as LoomaAuthNativePlugin | undefined;
-  if (existing && typeof existing.openAuthBrowser === 'function') {
+  if (
+    existing &&
+    (typeof existing.signInWithGoogleNative === 'function' ||
+      typeof existing.openAuthBrowser === 'function')
+  ) {
     cachedLoomaAuthPlugin = existing;
     return cachedLoomaAuthPlugin;
   }
@@ -271,6 +308,18 @@ function getLoomaAuthPlugin(): LoomaAuthNativePlugin | null {
   }
 
   return null;
+}
+
+export function getFirebaseSdkRuntimeInfo(): FirebaseSdkRuntimeInfo {
+  const cap = getCapacitorBridge();
+  const plugin = getLoomaAuthPlugin();
+  return buildFirebaseSdkRuntimeInfo({
+    capacitor: cap,
+    hasLoomaAuthPlugin: Boolean(plugin),
+    hasNativeGoogleSignInMethod: Boolean(
+      plugin && typeof plugin.signInWithGoogleNative === 'function'
+    ),
+  });
 }
 
 function createMobileAuthNonce(): string {
@@ -479,9 +528,36 @@ async function signInWithNativeMobileBrowser(
   });
 }
 
+async function signInWithNativeGoogleSdk(): Promise<User> {
+  const plugin = getLoomaAuthPlugin();
+  if (!plugin || typeof plugin.signInWithGoogleNative !== 'function') {
+    throw new Error(
+      'This installed Looma Android build does not include native Google Sign-In yet. Please install the updated Looma Android build.'
+    );
+  }
+
+  let rawResult: NativeGoogleSignInPluginResult;
+  try {
+    rawResult = await plugin.signInWithGoogleNative();
+  } catch (err) {
+    throw new Error(mapNativeGoogleAuthError(err));
+  }
+
+  const parsed = parseNativeGoogleSignInResult(rawResult);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+
+  const credential = GoogleAuthProvider.credential(parsed.idToken);
+  const result = await signInWithCredential(auth, credential);
+  clearPendingMobileAuthState();
+  return result.user;
+}
+
 export async function signInWithGoogle(): Promise<User> {
-  if (isCapacitorNativeApp()) {
-    return signInWithNativeMobileBrowser('google');
+  const strategy = resolveGoogleSignInStrategy(getFirebaseSdkTarget());
+  if (strategy === 'native-sdk') {
+    return signInWithNativeGoogleSdk();
   }
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
@@ -622,9 +698,17 @@ export async function deleteCurrentAuthUser(): Promise<void> {
     throw new Error('No signed-in account to delete.');
   }
   await deleteUser(auth.currentUser);
+  const plugin = isCapacitorNativeApp() ? getLoomaAuthPlugin() : null;
+  if (plugin && typeof plugin.signOutNative === 'function') {
+    await plugin.signOutNative().catch(() => {});
+  }
 }
 
 export async function signOutAccount(): Promise<void> {
+  const plugin = isCapacitorNativeApp() ? getLoomaAuthPlugin() : null;
   await signOut(auth);
+  if (plugin && typeof plugin.signOutNative === 'function') {
+    await plugin.signOutNative().catch(() => {});
+  }
 }
 

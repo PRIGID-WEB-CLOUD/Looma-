@@ -10,6 +10,7 @@ import {
   getDocs,
   getDocsFromServer,
   increment,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -95,6 +96,7 @@ import {
   DEFAULT_FEATURE_FLAGS,
   DEFAULT_PRIVACY_CONFIG,
   DEFAULT_TERMS_CONFIG,
+  getDefaultReportSeverity,
   isAllowlistedAdminEmail,
   sortVerificationRequests,
   validateVerificationRequestInput,
@@ -106,6 +108,7 @@ import {
   type ModerationAppeal,
   type PlatformAnnouncement,
   type ReportCategory,
+  type ReportTargetType,
 } from '../../admin/adminLogic';
 import {
   createInitialMemberProfile,
@@ -215,10 +218,16 @@ import {
 import { getAutostartSeedBusinesses } from '../services/localAutostartBusiness';
 import { extractStorageKeyFromUrl } from '../utils/storageLogic';
 import {
+  appendPolicyAcceptanceHistory,
   createTermsConsentRecord,
+  needsPolicyReacceptance,
   TERMS_VERSION,
   validateAccountCreationConsent,
+  validateAgeEligibility,
   type AccountConsentState,
+  type PolicyAcceptanceHistoryEntry,
+  type PrivacyRequestRecord,
+  type PrivacyRequestType,
   type TermsConsentRecord,
 } from '../utils/legalLogic';
 
@@ -247,6 +256,8 @@ const STORAGE_KEYS = {
   THEME: 'looma_theme_v1',
   PUSH_ENABLED: 'looma_push_enabled_v1',
   TERMS_CONSENT: 'looma_terms_consent_v1',
+  POLICY_HISTORY: 'looma_policy_history_v1',
+  PRIVACY_REQUESTS: 'looma_privacy_requests_v1',
   VERIFICATION_REQUESTS: 'looma_verification_requests_v1',
   SEEN_TOAST_IDS: 'looma_seen_toast_ids_v1',
 };
@@ -1031,6 +1042,19 @@ export function useSocialStore() {
       (a) => a.appellantUid === profile.uid
     )
   );
+  const [policyHistory, setPolicyHistory] = useState<PolicyAcceptanceHistoryEntry[]>(() =>
+    readStorage<PolicyAcceptanceHistoryEntry[]>(STORAGE_KEYS.POLICY_HISTORY, [])
+  );
+  const [privacyRequests, setPrivacyRequests] = useState<PrivacyRequestRecord[]>(() =>
+    readStorage<PrivacyRequestRecord[]>(STORAGE_KEYS.PRIVACY_REQUESTS, []).filter(
+      (r) => r.uid === profile.uid
+    )
+  );
+  const [latestConsentRecord, setLatestConsentRecord] = useState<TermsConsentRecord | null>(() =>
+    typeof window !== 'undefined'
+      ? readStorage<TermsConsentRecord | null>(STORAGE_KEYS.TERMS_CONSENT, null)
+      : null
+  );
   const [customCategoryNames, setCustomCategoryNames] = useState<string[]>(() =>
     readStorage<string[]>(ADMIN_SYNC_STORAGE_KEYS.CATEGORIES, [])
   );
@@ -1660,6 +1684,106 @@ export function useSocialStore() {
           // Keep fallback private settings if transient failure occurs
         }
 
+        // Hydrate private legal acceptance history & DSAR requests
+        try {
+          const legalRef = doc(db, 'users', user.uid, 'private', 'legal');
+          const legalSnap = await readDocResilient(legalRef);
+          if (!isStale()) {
+            const localConsent = pendingConsentRef.current;
+            if (legalSnap && legalSnap.exists()) {
+              const l = legalSnap.data();
+              const remoteRecord: TermsConsentRecord = {
+                version: String(l.version || ''),
+                termsAccepted: Boolean(l.termsAccepted),
+                privacyAccepted: Boolean(l.privacyAccepted),
+                guidelinesAccepted: Boolean(l.guidelinesAccepted ?? true),
+                ...(typeof l.ageConfirmed === 'boolean' ? { ageConfirmed: l.ageConfirmed } : {}),
+                ...(typeof l.birthYear === 'number' ? { birthYear: l.birthYear } : {}),
+                acceptedAtMs: Number(l.acceptedAtMs || 0),
+                authMethod:
+                  l.authMethod === 'google' || l.authMethod === 'apple'
+                    ? l.authMethod
+                    : 'email',
+              };
+              const remoteHistory: PolicyAcceptanceHistoryEntry[] = Array.isArray(l.history)
+                ? (l.history as PolicyAcceptanceHistoryEntry[])
+                : [];
+              setLatestConsentRecord(remoteRecord);
+              setPolicyHistory(remoteHistory);
+              writeStorage(STORAGE_KEYS.TERMS_CONSENT, remoteRecord);
+              writeStorage(STORAGE_KEYS.POLICY_HISTORY, remoteHistory);
+            } else if (localConsent) {
+              const initialEntry: PolicyAcceptanceHistoryEntry = {
+                id: `pol_${localConsent.acceptedAtMs}`,
+                version: localConsent.version,
+                documentIds: ['terms', 'privacy', 'cookies', 'guidelines', 'acceptable-use'],
+                termsAccepted: localConsent.termsAccepted,
+                privacyAccepted: localConsent.privacyAccepted,
+                guidelinesAccepted: Boolean(localConsent.guidelinesAccepted ?? true),
+                ...(typeof localConsent.ageConfirmed === 'boolean'
+                  ? { ageConfirmed: localConsent.ageConfirmed }
+                  : {}),
+                authMethod: localConsent.authMethod,
+                acceptedAtMs: localConsent.acceptedAtMs,
+              };
+              const nextHistory = appendPolicyAcceptanceHistory([], initialEntry);
+              setLatestConsentRecord(localConsent);
+              setPolicyHistory(nextHistory);
+              writeStorage(STORAGE_KEYS.POLICY_HISTORY, nextHistory);
+              void setDoc(legalRef, {
+                uid: user.uid,
+                version: localConsent.version,
+                termsAccepted: localConsent.termsAccepted,
+                privacyAccepted: localConsent.privacyAccepted,
+                guidelinesAccepted: Boolean(localConsent.guidelinesAccepted ?? true),
+                ...(typeof localConsent.ageConfirmed === 'boolean'
+                  ? { ageConfirmed: localConsent.ageConfirmed }
+                  : {}),
+                ...(typeof localConsent.birthYear === 'number'
+                  ? { birthYear: localConsent.birthYear }
+                  : {}),
+                acceptedAtMs: localConsent.acceptedAtMs,
+                authMethod: localConsent.authMethod,
+                history: nextHistory,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
+
+            const dsarSnap = await getDocs(
+              query(
+                collection(db, 'privacyRequests'),
+                where('uid', '==', user.uid),
+                limit(25)
+              )
+            ).catch(() => null);
+            if (!isStale() && dsarSnap) {
+              const parsedDsars: PrivacyRequestRecord[] = dsarSnap.docs
+                .map((d) => {
+                  const raw = d.data();
+                  return {
+                    id: String(raw.id || d.id),
+                    uid: String(raw.uid || user.uid),
+                    email: String(raw.email || ''),
+                    displayName: String(raw.displayName || ''),
+                    requestType: (raw.requestType || 'access') as PrivacyRequestType,
+                    jurisdiction: String(raw.jurisdiction || ''),
+                    details: String(raw.details || ''),
+                    status: (raw.status || 'submitted') as PrivacyRequestRecord['status'],
+                    reviewerUid: String(raw.reviewerUid || ''),
+                    reviewerNote: String(raw.reviewerNote || ''),
+                    createdAtMs: timestampToMs(raw.createdAt ?? raw.createdAtMs),
+                    updatedAtMs: timestampToMs(raw.updatedAt ?? raw.updatedAtMs),
+                  };
+                })
+                .sort((a, b) => b.createdAtMs - a.createdAtMs);
+              setPrivacyRequests(parsedDsars);
+              writeStorage(STORAGE_KEYS.PRIVACY_REQUESTS, parsedDsars);
+            }
+          }
+        } catch {
+          // Best-effort legal & DSAR hydration
+        }
+
         if (isStale()) return;
 
         setAuthError(null);
@@ -2000,6 +2124,7 @@ export function useSocialStore() {
             category: d.category,
             likesCount: Number(d.likesCount || 0),
             commentsCount: Number(d.commentsCount || 0),
+            edited: Boolean(d.edited),
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           };
@@ -3056,10 +3181,40 @@ export function useSocialStore() {
   );
 
   const recordLegalConsent = useCallback(
-    (authMethod: 'email' | 'google' | 'apple') => {
-      const record = createTermsConsentRecord(authMethod, Date.now(), TERMS_VERSION);
+    (
+      authMethod: 'email' | 'google' | 'apple',
+      consentInput?: AccountConsentState
+    ) => {
+      const ageInfo = consentInput?.dateOfBirth
+        ? validateAgeEligibility(consentInput.dateOfBirth)
+        : null;
+      const now = Date.now();
+      const record = createTermsConsentRecord(authMethod, now, TERMS_VERSION, {
+        ...(ageInfo?.eligible
+          ? { ageConfirmed: true, birthYear: ageInfo.birthYear ?? undefined }
+          : consentInput?.ageConfirmed
+            ? { ageConfirmed: true }
+            : {}),
+      });
       pendingConsentRef.current = record;
+      setLatestConsentRecord(record);
       writeStorage(STORAGE_KEYS.TERMS_CONSENT, record);
+      const entry: PolicyAcceptanceHistoryEntry = {
+        id: `pol_${now}`,
+        version: record.version,
+        documentIds: ['terms', 'privacy', 'cookies', 'guidelines', 'acceptable-use'],
+        termsAccepted: true,
+        privacyAccepted: true,
+        guidelinesAccepted: true,
+        ...(record.ageConfirmed ? { ageConfirmed: true } : {}),
+        authMethod,
+        acceptedAtMs: now,
+      };
+      setPolicyHistory((prev) => {
+        const next = appendPolicyAcceptanceHistory(prev, entry);
+        writeStorage(STORAGE_KEYS.POLICY_HISTORY, next);
+        return next;
+      });
       setPrivateSettings((prev) => ({
         ...prev,
         termsAcceptedVersion: record.version,
@@ -3068,6 +3223,66 @@ export function useSocialStore() {
     },
     []
   );
+
+  const recordPolicyReacceptance = useCallback(async () => {
+    requireAuthorized();
+    const now = Date.now();
+    const authMethod: 'email' | 'google' | 'apple' =
+      latestConsentRecord?.authMethod || 'email';
+    const nextRecord = createTermsConsentRecord(authMethod, now, TERMS_VERSION, {
+      ...(typeof latestConsentRecord?.ageConfirmed === 'boolean'
+        ? { ageConfirmed: latestConsentRecord.ageConfirmed }
+        : {}),
+      ...(typeof latestConsentRecord?.birthYear === 'number'
+        ? { birthYear: latestConsentRecord.birthYear }
+        : {}),
+    });
+    const entry: PolicyAcceptanceHistoryEntry = {
+      id: `pol_${now}`,
+      version: TERMS_VERSION,
+      documentIds: ['terms', 'privacy', 'cookies', 'guidelines', 'acceptable-use'],
+      termsAccepted: true,
+      privacyAccepted: true,
+      guidelinesAccepted: true,
+      ...(typeof nextRecord.ageConfirmed === 'boolean'
+        ? { ageConfirmed: nextRecord.ageConfirmed }
+        : {}),
+      authMethod: 'reacceptance',
+      acceptedAtMs: now,
+    };
+    const nextHistory = appendPolicyAcceptanceHistory(policyHistory, entry);
+
+    pendingConsentRef.current = nextRecord;
+    setLatestConsentRecord(nextRecord);
+    setPolicyHistory(nextHistory);
+    writeStorage(STORAGE_KEYS.TERMS_CONSENT, nextRecord);
+    writeStorage(STORAGE_KEYS.POLICY_HISTORY, nextHistory);
+    setPrivateSettings((prev) => ({
+      ...prev,
+      termsAcceptedVersion: TERMS_VERSION,
+      termsAcceptedAtMs: now,
+    }));
+
+    if (firebaseUser) {
+      await setDoc(doc(db, 'users', firebaseUser.uid, 'private', 'legal'), {
+        uid: firebaseUser.uid,
+        version: nextRecord.version,
+        termsAccepted: true,
+        privacyAccepted: true,
+        guidelinesAccepted: true,
+        ...(typeof nextRecord.ageConfirmed === 'boolean'
+          ? { ageConfirmed: nextRecord.ageConfirmed }
+          : {}),
+        ...(typeof nextRecord.birthYear === 'number'
+          ? { birthYear: nextRecord.birthYear }
+          : {}),
+        acceptedAtMs: nextRecord.acceptedAtMs,
+        authMethod: nextRecord.authMethod,
+        history: nextHistory,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }, [firebaseUser, latestConsentRecord, policyHistory, requireAuthorized]);
 
   const prepareForSignIn = useCallback(() => {
     authEpochRef.current += 1;
@@ -3089,9 +3304,9 @@ export function useSocialStore() {
           setAuthError(errMsg);
           throw new Error(errMsg);
         }
-        recordLegalConsent('google');
+        recordLegalConsent('google', options.consent);
       } else if (options?.consent?.termsAccepted && options?.consent?.privacyAccepted) {
-        recordLegalConsent('google');
+        recordLegalConsent('google', options.consent);
       }
 
       prepareForSignIn();
@@ -3125,9 +3340,9 @@ export function useSocialStore() {
           setAuthError(errMsg);
           throw new Error(errMsg);
         }
-        recordLegalConsent('apple');
+        recordLegalConsent('apple', options.consent);
       } else if (options?.consent?.termsAccepted && options?.consent?.privacyAccepted) {
-        recordLegalConsent('apple');
+        recordLegalConsent('apple', options.consent);
       }
 
       prepareForSignIn();
@@ -3185,7 +3400,7 @@ export function useSocialStore() {
         setAuthError(errMsg);
         throw new Error(errMsg);
       }
-      recordLegalConsent('email');
+      recordLegalConsent('email', consent);
 
       prepareForSignIn();
       setAuthError(null);
@@ -3359,6 +3574,7 @@ export function useSocialStore() {
         const uid = firebaseUser.uid;
         const userRef = doc(db, 'users', uid);
         const settingsRef = doc(db, 'users', uid, 'private', 'settings');
+        const legalRef = doc(db, 'users', uid, 'private', 'legal');
         const presenceRef = doc(db, 'presence', uid);
         let savedUserDoc: DocumentData | null = null;
         let savedSettingsDoc: DocumentData | null = null;
@@ -3371,9 +3587,42 @@ export function useSocialStore() {
           if (uSnap?.exists()) savedUserDoc = uSnap.data();
           if (sSnap?.exists()) savedSettingsDoc = sSnap.data();
 
+          // Best-effort purge of Cloudflare R2 media owned by this user before revoking auth
+          try {
+            const idToken = await firebaseUser.getIdToken();
+            await fetch('/api/storage/purge-user', {
+              method: 'DELETE',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+              },
+            });
+          } catch {
+            // Continue deletion cascade even if R2 purge is unavailable
+          }
+
+          // Best-effort cascading cleanup of user-owned Firestore posts, stories, and subcollections
+          const [postsSnap, storiesSnap, bookmarksSnap, notifSnap, tokensSnap] =
+            await Promise.all([
+              getDocs(query(collection(db, 'posts'), where('authorId', '==', uid), limit(200))).catch(() => null),
+              getDocs(query(collection(db, 'stories'), where('authorId', '==', uid), limit(100))).catch(() => null),
+              getDocs(query(collection(db, 'users', uid, 'bookmarks'), limit(200))).catch(() => null),
+              getDocs(query(collection(db, 'users', uid, 'notifications'), limit(200))).catch(() => null),
+              getDocs(query(collection(db, 'users', uid, 'pushTokens'), limit(50))).catch(() => null),
+            ]);
+
+          const cascadeDeletes: Array<Promise<unknown>> = [];
+          for (const snap of [postsSnap, storiesSnap, bookmarksSnap, notifSnap, tokensSnap]) {
+            if (!snap) continue;
+            for (const item of snap.docs) {
+              cascadeDeletes.push(deleteDoc(item.ref).catch(() => {}));
+            }
+          }
+          await Promise.allSettled(cascadeDeletes);
+
           await Promise.all([
             deleteDoc(presenceRef).catch(() => {}),
             deleteDoc(settingsRef).catch(() => {}),
+            deleteDoc(legalRef).catch(() => {}),
             deleteDoc(userRef).catch(() => {}),
           ]);
 
@@ -4277,6 +4526,7 @@ export function useSocialStore() {
           await updateDoc(doc(db, 'posts', post.id), {
             caption: cleanCaption,
             category: updates.category,
+            edited: true,
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
@@ -4290,6 +4540,7 @@ export function useSocialStore() {
                   ...p,
                   caption: cleanCaption,
                   category: updates.category,
+                  edited: true,
                   updatedAtMs: Date.now(),
                 }
               : p
@@ -6929,7 +7180,7 @@ export function useSocialStore() {
 
   const submitContentReport = useCallback(
     async (input: {
-      targetType: 'post' | 'story' | 'comment' | 'user' | 'chat' | 'message';
+      targetType: ReportTargetType;
       targetId: string;
       targetAuthorUid: string;
       targetSummary: string;
@@ -6955,10 +7206,7 @@ export function useSocialStore() {
         reporterUid: profile.uid,
         reporterName: safeReporterName,
         category: input.category,
-        severity:
-          input.category === 'harassment' || input.category === 'nudity'
-            ? 'high'
-            : 'medium',
+        severity: getDefaultReportSeverity(input.category),
         reason: cleanReason,
         status: 'open',
         resolutionAction: '',
@@ -6998,6 +7246,115 @@ export function useSocialStore() {
     },
     [firebaseUser, profile.displayName, profile.uid, requireAuthorized]
   );
+
+  const submitPrivacyRequest = useCallback(
+    async (input: {
+      requestType: PrivacyRequestType;
+      jurisdiction: string;
+      details: string;
+    }): Promise<PrivacyRequestRecord> => {
+      requireAuthorized();
+      const cleanDetails = input.details.trim().slice(0, 1000);
+      if (cleanDetails.length < 8) {
+        throw new Error('Please describe your privacy request (at least 8 characters).');
+      }
+      const now = Date.now();
+      const requestId = makeSafeId('dsar');
+      const record: PrivacyRequestRecord = {
+        id: requestId,
+        uid: firebaseUser?.uid || profile.uid,
+        email: (firebaseUser?.email || privateSettings.email || '').slice(0, 160),
+        displayName: (profile.displayName || 'Looma Member').slice(0, 80),
+        requestType: input.requestType,
+        jurisdiction: (input.jurisdiction || 'International').slice(0, 80),
+        details: cleanDetails,
+        status: 'submitted',
+        reviewerUid: '',
+        reviewerNote: '',
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+
+      setPrivacyRequests((prev) => {
+        const next = [record, ...prev];
+        writeStorage(STORAGE_KEYS.PRIVACY_REQUESTS, next);
+        return next;
+      });
+
+      if (firebaseUser) {
+        await setDoc(doc(db, 'privacyRequests', requestId), {
+          id: record.id,
+          uid: firebaseUser.uid,
+          email: record.email,
+          displayName: record.displayName,
+          requestType: record.requestType,
+          jurisdiction: record.jurisdiction,
+          details: record.details,
+          status: 'submitted',
+          reviewerUid: '',
+          reviewerNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return record;
+    },
+    [firebaseUser, privateSettings.email, profile.displayName, profile.uid, requireAuthorized]
+  );
+
+  const exportMyAccountData = useCallback(async () => {
+    requireAuthorized();
+    const uid = firebaseUser?.uid || profile.uid;
+    const payload = {
+      exportedAtIso: new Date().toISOString(),
+      policyVersion: TERMS_VERSION,
+      account: {
+        uid,
+        email: firebaseUser?.email || privateSettings.email || '',
+        profile,
+        privateSettings,
+      },
+      policyAcceptanceHistory: policyHistory,
+      privacyRequests,
+      authoredPosts: posts.filter((p) => p.authorId === uid),
+      authoredStories: stories.filter((s) => s.authorId === uid),
+      bookmarkedPostIds,
+      followedUserIds,
+      blockedUserIds,
+      notifications,
+      submittedReports: userReports,
+      submittedAppeals: userAppeals,
+    };
+
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `looma-data-export-${profile.handle || uid}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  }, [
+    blockedUserIds,
+    bookmarkedPostIds,
+    firebaseUser,
+    followedUserIds,
+    notifications,
+    policyHistory,
+    posts,
+    privacyRequests,
+    privateSettings,
+    profile,
+    requireAuthorized,
+    stories,
+    userAppeals,
+    userReports,
+  ]);
 
   const submitModerationAppeal = useCallback(
     async (input: { reason: string; reportId?: string; targetId?: string }) => {
@@ -7180,6 +7537,7 @@ export function useSocialStore() {
             category: d.category,
             likesCount: Number(d.likesCount || 0),
             commentsCount: Number(d.commentsCount || 0),
+            edited: Boolean(d.edited),
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           };
@@ -7552,6 +7910,18 @@ export function useSocialStore() {
     memberModeration,
     userReports,
     userAppeals,
+    policyHistory,
+    privacyRequests,
+    latestConsentRecord,
+    requiresPolicyReacceptance: Boolean(
+      isAuthorized &&
+        !autostart &&
+        latestConsentRecord &&
+        needsPolicyReacceptance(latestConsentRecord, TERMS_VERSION)
+    ),
+    recordPolicyReacceptance,
+    submitPrivacyRequest,
+    exportMyAccountData,
     submitContentReport,
     submitModerationAppeal,
     currentUserVerificationRequest,

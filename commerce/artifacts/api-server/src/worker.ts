@@ -8,6 +8,7 @@ import { checkAllStores } from "./routes/low-stock";
 import { processPendingOutbox } from "./services/firestoreSyncWorker";
 import { paymentService } from "./services/payments";
 import { ensureCategoryHierarchySchema } from "./lib/marketplaceCategories";
+import { createSchemaRetryGate, isHealthCheckPath } from "./lib/errorSanitizer";
 
 export interface WorkerExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -49,13 +50,13 @@ export interface CommerceWorkerEnv {
 
 const PORT = 5001;
 let isListening = false;
-let buyerSoftDeleteSchemaReady = false;
+const buyerSoftDeleteGate = createSchemaRetryGate(60_000);
 let buyerSoftDeleteSchemaPromise: Promise<void> | null = null;
-let orderCleanupMigrationReady = false;
+const orderCleanupGate = createSchemaRetryGate(60_000);
 let orderCleanupMigrationPromise: Promise<void> | null = null;
 
 async function ensureBuyerOrderSoftDeleteSchema(connectionString?: string): Promise<void> {
-  if (!connectionString || buyerSoftDeleteSchemaReady) return;
+  if (!connectionString || buyerSoftDeleteGate.shouldSkip()) return;
   if (!buyerSoftDeleteSchemaPromise) {
     buyerSoftDeleteSchemaPromise = (async () => {
       try {
@@ -70,9 +71,10 @@ async function ensureBuyerOrderSoftDeleteSchema(connectionString?: string): Prom
         await pool.query(
           `CREATE INDEX IF NOT EXISTS "orders_buyer_deleted_idx" ON "orders" ("buyer_firebase_uid", "deleted_by_buyer_at");`
         );
-        buyerSoftDeleteSchemaReady = true;
+        buyerSoftDeleteGate.markSucceeded();
         logger.info("Verified migration 0002_buyer_order_soft_delete (orders.deleted_by_buyer_at)");
       } catch (err) {
+        buyerSoftDeleteGate.markFailed();
         logger.error({ err }, "Failed to verify/apply 0002_buyer_order_soft_delete");
       } finally {
         buyerSoftDeleteSchemaPromise = null;
@@ -83,7 +85,7 @@ async function ensureBuyerOrderSoftDeleteSchema(connectionString?: string): Prom
 }
 
 async function ensureOrderCleanupAndDeveloperStores(connectionString?: string): Promise<void> {
-  if (!connectionString || orderCleanupMigrationReady) return;
+  if (!connectionString || orderCleanupGate.shouldSkip()) return;
   if (!orderCleanupMigrationPromise) {
     orderCleanupMigrationPromise = (async () => {
       try {
@@ -145,8 +147,9 @@ async function ensureOrderCleanupAndDeveloperStores(connectionString?: string): 
             "Applied one-time commerce store & order cleanup migration"
           );
         }
-        orderCleanupMigrationReady = true;
+        orderCleanupGate.markSucceeded();
       } catch (err) {
+        orderCleanupGate.markFailed();
         logger.error({ err }, "Failed to verify/apply 0003_order_cleanup_and_developer_stores");
       } finally {
         orderCleanupMigrationPromise = null;
@@ -207,15 +210,20 @@ export default {
     const { connectionString, isHyperdrive } = resolveDatabaseTarget(env);
     const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise);
 
+    const requestPath = new URL(request.url).pathname;
+    const skipSchemaChecks = isHealthCheckPath(requestPath);
+
     return runWithLoomaPayService(env.LOOMA_PAY_SERVICE, () =>
       runWithR2Bucket(env.R2_BUCKET, () =>
         runWithDbConnection(
           connectionString,
           async () => {
-            await ensureBuyerOrderSoftDeleteSchema(connectionString);
-            await ensureOrderCleanupAndDeveloperStores(connectionString);
-            if (connectionString) {
-              await ensureCategoryHierarchySchema();
+            if (!skipSchemaChecks) {
+              await ensureBuyerOrderSoftDeleteSchema(connectionString);
+              await ensureOrderCleanupAndDeveloperStores(connectionString);
+              if (connectionString) {
+                await ensureCategoryHierarchySchema();
+              }
             }
             return handleAsNodeRequest(PORT, request, env, ctx);
           },

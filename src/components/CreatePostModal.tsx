@@ -39,12 +39,6 @@ import {
   deleteUploadedMedia,
   uploadMediaToCloudflareR2,
 } from '../services/storage';
-import {
-  isNativePlatformRuntime,
-  openPermissionSettings,
-  requestPermission,
-  type PermissionResult,
-} from '../utils/permissions';
 import { Avatar } from './Avatar';
 import { GifPickerModal } from './GifPickerModal';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -123,8 +117,6 @@ export function CreatePostModal({
     null
   );
   const [error, setError] = useState<string | null>(null);
-  const [mediaPermissionStatus, setMediaPermissionStatus] =
-    useState<PermissionResult>('granted');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
@@ -316,7 +308,7 @@ export function CreatePostModal({
   const cleanupStagedUrls = (urls: string[]) => {
     for (const url of urls) {
       if (url) {
-        void deleteUploadedMedia(url);
+        void deleteUploadedMedia(url).catch(() => {});
       }
     }
   };
@@ -352,7 +344,9 @@ export function CreatePostModal({
     if (!file) return;
     if (!voiceNotesEnabled && file.type.startsWith('audio/')) {
       setError('Audio & voice notes are currently disabled by administrators.');
-      e.target.value = '';
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       return;
     }
     setError(null);
@@ -366,7 +360,7 @@ export function CreatePostModal({
         (pct) => setUploadProgress(pct)
       );
       if (!voiceNotesEnabled && uploaded.kind === 'audio') {
-        void deleteUploadedMedia(uploaded.url);
+        void deleteUploadedMedia(uploaded.url).catch(() => {});
         setError('Audio & voice notes are currently disabled by administrators.');
         return;
       }
@@ -396,28 +390,18 @@ export function CreatePostModal({
     } finally {
       setUploading(false);
       setUploadProgress(0);
-      e.target.value = '';
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
-  const handleTriggerMediaPicker = () => {
-    if (!isNativePlatformRuntime()) {
+  const handleTriggerMediaKeyDown = (e: React.KeyboardEvent<HTMLLabelElement>) => {
+    if (uploading) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
       fileInputRef.current?.click();
-      return;
     }
-    void (async () => {
-      const status = await requestPermission('media');
-      setMediaPermissionStatus(status);
-      if (status !== 'granted') {
-        setError(
-          status === 'blocked'
-            ? 'Photos and media access was denied. Enable media access in Settings to continue.'
-            : 'Photos and media access is needed to attach files.'
-        );
-        return;
-      }
-      fileInputRef.current?.click();
-    })();
   };
 
   const handleCaptionChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
@@ -670,40 +654,9 @@ export function CreatePostModal({
             {error && (
               <div
                 role="alert"
-                className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-2"
+                className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300"
               >
                 <span>{error}</span>
-                {(mediaPermissionStatus === 'denied' ||
-                  mediaPermissionStatus === 'blocked') && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void (async () => {
-                          const status = await requestPermission('media');
-                          setMediaPermissionStatus(status);
-                          if (status === 'granted') {
-                            setError(null);
-                            fileInputRef.current?.click();
-                          }
-                        })();
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-red-600/15 hover:bg-red-600/25 font-semibold text-red-800 dark:text-red-200 cursor-pointer"
-                    >
-                      Try again
-                    </button>
-                    {(mediaPermissionStatus === 'blocked' ||
-                      isNativePlatformRuntime()) && (
-                      <button
-                        type="button"
-                        onClick={() => void openPermissionSettings()}
-                        className="px-2.5 py-1 rounded-lg bg-red-900/15 hover:bg-red-900/25 font-semibold text-red-900 dark:text-red-100 cursor-pointer"
-                      >
-                        Open Settings
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             )}
 
@@ -801,13 +754,14 @@ export function CreatePostModal({
               )}
             </div>
 
-            {/* Hidden Media Input */}
+            {/* Visually Hidden Native Media Input (sr-only avoids display:none picker blocks in mobile WebViews) */}
             <input
               ref={fileInputRef}
               type="file"
               accept={voiceNotesEnabled ? 'image/*,video/*,audio/*' : 'image/*,video/*'}
               onChange={handleAllInOneFileChange}
-              className="hidden"
+              disabled={uploading}
+              className="sr-only"
               id="all-in-one-file-upload"
             />
 
@@ -964,12 +918,16 @@ export function CreatePostModal({
                 )}
               </div>
             ) : (
-              <button
-                type="button"
+              <label
+                htmlFor="all-in-one-file-upload"
+                role="button"
+                tabIndex={uploading ? -1 : 0}
+                onKeyDown={handleTriggerMediaKeyDown}
+                aria-disabled={uploading}
                 data-testid="create-post-dashed-upload"
-                onClick={handleTriggerMediaPicker}
-                disabled={uploading}
-                className="w-full min-h-[52px] px-3.5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 flex items-center gap-3 text-left transition-colors cursor-pointer disabled:opacity-60"
+                className={`w-full min-h-[52px] px-3.5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 flex items-center gap-3 text-left transition-colors ${
+                  uploading ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
               >
                 <div className="w-9 h-9 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                   {uploading ? (
@@ -990,7 +948,7 @@ export function CreatePostModal({
                     Attach media from your device
                   </p>
                 </div>
-              </button>
+              </label>
             )}
 
             {uploading && (
@@ -1013,16 +971,21 @@ export function CreatePostModal({
         <footer className="looma-safe-footer-bar shrink-0 border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950">
           <div className="max-w-2xl mx-auto px-3 sm:px-6 pt-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-0.5 min-w-0">
-              <button
-                type="button"
-                onClick={handleTriggerMediaPicker}
-                disabled={uploading}
+              <label
+                htmlFor="all-in-one-file-upload"
+                role="button"
+                tabIndex={uploading ? -1 : 0}
+                onKeyDown={handleTriggerMediaKeyDown}
+                aria-disabled={uploading}
                 aria-label="Attach photo, video, or audio"
                 title="Attach media"
-                className="min-h-[44px] min-w-[44px] rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 flex items-center justify-center cursor-pointer disabled:opacity-50 transition-colors"
+                data-testid="create-post-toolbar-upload"
+                className={`min-h-[44px] min-w-[44px] rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 flex items-center justify-center transition-colors ${
+                  uploading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                }`}
               >
                 <ImagePlus className="w-5 h-5" aria-hidden="true" />
-              </button>
+              </label>
 
               <button
                 type="button"

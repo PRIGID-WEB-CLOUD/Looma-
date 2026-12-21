@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus } from 'lucide-react';
+import { ImagePlus, Mic } from 'lucide-react';
 import type { BusinessProfile, PlatformMode } from '../types/business';
 import type {
   ChatThread,
+  PodcastRoom,
   Post,
   PostCategory,
   PostComment,
@@ -34,9 +35,12 @@ import {
   persistHiddenAdId,
 } from '../services/ads';
 import { Avatar } from './Avatar';
+import { LivePodcastStrip } from './LivePodcastStrip';
 import { MediaViewerModal } from './MediaViewerModal';
+import type { PodcastLauncherMode } from './PodcastLauncherModal';
 import { PostCard } from './PostCard';
 import { FeedPostSkeleton } from './SkeletonScreens';
+import type { ReportCategory } from '../../admin/adminLogic';
 import { SponsoredFeedCard, type AdReportReason } from './SponsoredFeedCard';
 import { StoriesStrip } from './StoriesStrip';
 
@@ -70,13 +74,21 @@ interface FeedViewProps {
   onDeleteComment?: (post: Post, commentId: string) => Promise<void>;
   onShareToStory?: (post: Post) => Promise<unknown> | void;
   onShareToChat?: (thread: ChatThread, post: Post) => Promise<void>;
-  onReportPost?: (post: Post, category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other', reason: string) => Promise<void>;
+  onReportPost?: (post: Post, category: ReportCategory, reason: string) => Promise<void>;
+  onReportAd?: (ad: ServedAd, reason: AdReportReason, details: string) => Promise<void> | void;
   storiesEnabled?: boolean;
   dataSaver?: boolean;
   videoAutoplay?: VideoAutoplayPreference;
   onAuthorClick: (post: Post) => void;
   onMentionClick?: (handle: string) => void;
   onSelectHashtag?: (tag: string) => void;
+  livePodcastRooms?: PodcastRoom[];
+  activePodcastRoomId?: string | null;
+  myHostedLiveRoom?: PodcastRoom | null;
+  onJoinPodcastRoom?: (room: PodcastRoom) => void;
+  onRejoinHostedPodcastRoom?: (room: PodcastRoom) => void;
+  onEndHostedPodcastRoom?: (room: PodcastRoom) => void;
+  onOpenPodcastLauncher?: (mode?: PodcastLauncherMode) => void;
 }
 
 const PAGE_SIZE = 4;
@@ -109,12 +121,20 @@ export function FeedView({
   onShareToStory,
   onShareToChat,
   onReportPost,
+  onReportAd,
   storiesEnabled = true,
   dataSaver = false,
   videoAutoplay = 'wifi',
   onAuthorClick,
   onMentionClick,
   onSelectHashtag,
+  livePodcastRooms = [],
+  activePodcastRoomId = null,
+  myHostedLiveRoom = null,
+  onJoinPodcastRoom,
+  onRejoinHostedPodcastRoom,
+  onEndHostedPodcastRoom,
+  onOpenPodcastLauncher,
 }: FeedViewProps) {
   const [internalQuery, setInternalQuery] = useState('');
   const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : internalQuery;
@@ -227,11 +247,11 @@ export function FeedView({
   };
 
   const handleReportAd = async (
-    _ad: ServedAd,
-    _reason: AdReportReason,
-    _details: string
+    ad: ServedAd,
+    reason: AdReportReason,
+    details: string
   ) => {
-    // Report handled client-side + campaign hidden immediately in handleHideAd
+    await onReportAd?.(ad, reason, details);
   };
 
   useEffect(() => {
@@ -434,8 +454,22 @@ export function FeedView({
         />
       )}
 
+      {/* Active Live Audio Rooms (hidden when no rooms are live) */}
+      {onJoinPodcastRoom && onOpenPodcastLauncher && (
+        <LivePodcastStrip
+          rooms={livePodcastRooms}
+          viewerUid={profile.uid}
+          activeRoomId={activePodcastRoomId}
+          myHostedLiveRoom={myHostedLiveRoom}
+          onJoinRoom={onJoinPodcastRoom}
+          onRejoinHostedRoom={onRejoinHostedPodcastRoom}
+          onOpenStartRoom={() => onOpenPodcastLauncher('create')}
+          onOpenJoinPrivate={() => onOpenPodcastLauncher('join-private')}
+        />
+      )}
+
       {/* Quick Post Prompt */}
-      <div className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800/80 md:rounded-2xl md:border px-4 py-3 flex items-center gap-3">
+      <div className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800/80 md:rounded-2xl md:border px-4 py-3 flex items-center gap-2 sm:gap-3">
         <Avatar
           src={activeComposerAvatar}
           name={activeComposerName}
@@ -455,14 +489,32 @@ export function FeedView({
             ? `Share an update as ${activeBusinessProfile.displayName}...`
             : `What's on your mind, ${profile.displayName.split(' ')[0]}?`}
         </button>
-        <button
-          type="button"
-          onClick={onOpenComposer}
-          aria-label="Upload photo post"
-          className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-        >
-          <ImagePlus className="w-5 h-5" aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenComposer}
+            aria-label="Upload photo post"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <ImagePlus className="w-5 h-5" aria-hidden="true" />
+          </button>
+          {onOpenPodcastLauncher && (
+            <button
+              type="button"
+              onClick={() => onOpenPodcastLauncher('create')}
+              data-testid="feed-start-podcast-btn"
+              aria-label="Start or join live audio room"
+              title="Live audio room"
+              className={`min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full transition-colors cursor-pointer ${
+                activePodcastRoomId
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Mic className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       {activeHashtag && (

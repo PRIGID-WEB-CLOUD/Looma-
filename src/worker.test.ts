@@ -2659,5 +2659,110 @@ test('Worker restricts store provisioning to developer admins and blocks /api/co
   }
 });
 
+test('Worker sanitizes upstream 5xx marketplace errors, enforces auth on /api/link-preview, and sets HTML security headers', async () => {
+  clearJwkCacheForTests();
+  const aliceAuth = await setupAuthFixture('audit_user_1', true);
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : input.toString();
+    if (url.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [aliceAuth.publicJwk] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
+    if (url.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'audit_user_1', email: 'audit_user_1@looma.app', emailVerified: true }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('/api/marketplace/stores')) {
+      return new Response(
+        JSON.stringify({
+          error: 'Failed query: select "id", "secret_key_hash" from "stores"',
+        }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url === 'https://example.com/' || url === 'https://example.com') {
+      return new Response('<html><head><title>Example Domain</title></head><body>Hi</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const app = createWorkerApp();
+    const env = {
+      ASSETS: createMockAssets(),
+      FIREBASE_PROJECT_ID: aliceAuth.projectId,
+      FIREBASE_DATABASE_ID: 'ai-studio-82404cfa-89f7-49b0-ab36-ea32adf1e5cc',
+      FIREBASE_API_KEY: 'test-firebase-api-key',
+      COMMERCE_API_URL: 'https://commerce.example.com',
+      COMMERCE_INTERNAL_SSO_SECRET: 'test-secret',
+    } as unknown as WorkerEnv;
+
+    // 1. Upstream 500 SQL error must be sanitized and never leak schema/query text
+    const storesRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/marketplace/stores'),
+      env
+    );
+    assert.equal(storesRes.status, 502);
+    const storesText = await storesRes.text();
+    assert.equal(storesText.includes('secret_key_hash'), false);
+    assert.equal(storesText.includes('Failed query'), false);
+    const storesJson = JSON.parse(storesText) as { code?: string; error?: string };
+    assert.equal(storesJson.code, 'COMMERCE_UPSTREAM_ERROR');
+
+    // 2. /api/link-preview rejects unauthenticated callers with 401
+    const unauthPreview = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/link-preview?url=https://example.com'),
+      env
+    );
+    assert.equal(unauthPreview.status, 401);
+
+    // 3. /api/link-preview succeeds for verified callers and still blocks private IPs
+    const authedPreview = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/link-preview?url=https://example.com', {
+        headers: { Authorization: `Bearer ${aliceAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(authedPreview.status, 200);
+    const previewJson = (await authedPreview.json()) as { ok?: boolean; preview?: { title?: string } };
+    assert.equal(previewJson.ok, true);
+    assert.equal(previewJson.preview?.title, 'Example Domain');
+
+    const privatePreview = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/link-preview?url=http://169.254.169.254/latest/meta-data/', {
+        headers: { Authorization: `Bearer ${aliceAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(privatePreview.status, 400);
+
+    // 4. HTML responses served via Worker ASSETS include full security headers
+    const htmlRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/'),
+      env
+    );
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(htmlRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(htmlRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.ok((htmlRes.headers.get('permissions-policy') || '').includes('microphone=(self)'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearJwkCacheForTests();
+  }
+});
+
 
 

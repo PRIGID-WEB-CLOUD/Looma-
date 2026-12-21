@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { ReportCategory } from '../../admin/adminLogic';
 import type {
   ChatThread,
   ConnectionsTab,
@@ -44,7 +45,7 @@ interface ProfileViewProps {
   onShareToChat?: (thread: ChatThread, post: Post) => Promise<void>;
   onReportPost?: (
     post: Post,
-    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    category: ReportCategory,
     reason: string
   ) => Promise<void>;
   storiesEnabled?: boolean;

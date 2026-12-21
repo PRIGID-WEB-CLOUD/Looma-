@@ -44,6 +44,13 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["./**/*.ts", "./**/*.tsx", "../src/types/**/*.ts", "../src/utils/legalLogic.ts"],
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx",
+    "../src/types/**/*.ts",
+    "../src/legal/**/*.ts",
+    "../src/utils/legalLogic.ts",
+    "../src/utils/cookieConsentLogic.ts"
+  ],
   "exclude": ["dist"]
 }

@@ -23,6 +23,8 @@ export interface R2ObjectBody extends R2ObjectMetadata {
 
 export interface R2Objects {
   objects: R2ObjectMetadata[];
+  truncated?: boolean;
+  cursor?: string;
 }
 
 export interface R2Bucket {
@@ -40,7 +42,7 @@ export interface R2Bucket {
     }
   ): Promise<R2ObjectMetadata | unknown>;
   delete(keys: string | string[]): Promise<void>;
-  list(options?: { prefix?: string; limit?: number }): Promise<R2Objects>;
+  list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<R2Objects>;
 }
 
 import firebaseAppletConfig from '../firebase-applet-config.json' with { type: 'json' };
@@ -401,6 +403,108 @@ async function verifyCallRoomMembership(
       allowed: false,
       status: 409,
       error: 'This call room has already ended.',
+    };
+  }
+
+  return { allowed: true, status: 200 };
+}
+
+async function verifyPodcastRoomMembership(
+  env: WorkerEnv,
+  roomId: string,
+  uid: string,
+  idToken: string
+): Promise<{ allowed: boolean; status: number; error?: string }> {
+  const fb = getFirebaseSettings(env);
+  const baseDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fb.projectId
+  )}/databases/${encodeURIComponent(fb.databaseId)}/documents/podcastRooms/${encodeURIComponent(
+    roomId
+  )}`;
+
+  const fetchDoc = async (url: string) =>
+    fetch(url, {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+
+  let roomRes = await fetchDoc(baseDocUrl);
+  if (roomRes.status === 404) {
+    await new Promise((r) => setTimeout(r, 150));
+    roomRes = await fetchDoc(baseDocUrl);
+  }
+
+  if (roomRes.status === 403) {
+    return {
+      allowed: false,
+      status: 403,
+      error: 'Forbidden: you do not have access to this live audio room.',
+    };
+  }
+  if (roomRes.status === 404) {
+    return {
+      allowed: false,
+      status: 404,
+      error: 'Live audio room not found or already ended.',
+    };
+  }
+  if (!roomRes.ok) {
+    return {
+      allowed: false,
+      status: 502,
+      error: `Unable to verify live audio room (HTTP ${roomRes.status}).`,
+    };
+  }
+
+  const roomData = (await roomRes.json()) as {
+    fields?: Record<string, { stringValue?: string }>;
+  };
+  const statusVal = roomData.fields?.status?.stringValue || '';
+  const hostUid = roomData.fields?.hostUid?.stringValue || '';
+
+  if (statusVal !== 'live') {
+    return {
+      allowed: false,
+      status: 409,
+      error: 'This live audio room has already ended.',
+    };
+  }
+
+  if (hostUid === uid) {
+    return { allowed: true, status: 200 };
+  }
+
+  const participantUrl = `${baseDocUrl}/participants/${encodeURIComponent(uid)}`;
+  let partRes = await fetchDoc(participantUrl);
+  if (partRes.status === 404) {
+    await new Promise((r) => setTimeout(r, 150));
+    partRes = await fetchDoc(participantUrl);
+  }
+  if (partRes.status === 403 || partRes.status === 404) {
+    return {
+      allowed: false,
+      status: 403,
+      error: 'Join this live audio room before connecting audio.',
+    };
+  }
+  if (!partRes.ok) {
+    return {
+      allowed: false,
+      status: 502,
+      error: `Unable to verify room participant status (HTTP ${partRes.status}).`,
+    };
+  }
+
+  const partData = (await partRes.json()) as {
+    fields?: Record<string, { stringValue?: string }>;
+  };
+  const partState = partData.fields?.state?.stringValue || '';
+  if (partState !== 'joined') {
+    return {
+      allowed: false,
+      status: 403,
+      error: 'Participant is not actively joined in this live audio room.',
     };
   }
 
@@ -1393,6 +1497,76 @@ export function createWorkerApp() {
     }
   });
 
+  app.delete('/api/storage/purge-user', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const prefix = `uploads/${authUser.uid}/`;
+    let deletedCount = 0;
+
+    if (c.env.R2_BUCKET) {
+      try {
+        let cursor: string | undefined;
+        let guard = 0;
+        do {
+          guard += 1;
+          const listed = await c.env.R2_BUCKET.list({
+            prefix,
+            limit: 200,
+            ...(cursor ? { cursor } : {}),
+          });
+          const keys = listed.objects
+            .map((obj) => obj.key)
+            .filter((k) => isOwnedStorageKey(authUser.uid, k));
+          if (keys.length > 0) {
+            await c.env.R2_BUCKET.delete(keys);
+            deletedCount += keys.length;
+          }
+          cursor = listed.truncated ? listed.cursor : undefined;
+        } while (cursor && guard < 25);
+
+        return c.json({ ok: true, deletedCount });
+      } catch (err) {
+        const info = classifyR2BackendError(err);
+        return c.json({ code: info.code, error: info.message }, info.status as 502);
+      }
+    }
+
+    const s3 = await createS3FallbackClient(c.env);
+    if (!s3) {
+      return c.json({ ok: true, deletedCount: 0 });
+    }
+
+    try {
+      let continuationToken: string | undefined;
+      let guard = 0;
+      do {
+        guard += 1;
+        const listed = await s3.client.send(
+          new s3.ListObjectsV2Command({
+            Bucket: s3.config.bucketName,
+            Prefix: prefix,
+            MaxKeys: 200,
+            ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+          })
+        );
+        const keys = (listed.Contents || [])
+          .map((item) => item.Key)
+          .filter((k): k is string => Boolean(k && isOwnedStorageKey(authUser.uid, k)));
+        for (const key of keys) {
+          await s3.client.send(
+            new s3.DeleteObjectCommand({ Bucket: s3.config.bucketName, Key: key })
+          );
+          deletedCount += 1;
+        }
+        continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+      } while (continuationToken && guard < 25);
+
+      return c.json({ ok: true, deletedCount });
+    } catch (err) {
+      const info = classifyR2BackendError(err);
+      return c.json({ code: info.code, error: info.message }, info.status as 502);
+    }
+  });
+
   // --- Administrator Cloudflare R2 Storage Governance Endpoints ---
   const ADMIN_ALLOWLIST_EMAILS = new Set([
     'prigidwebcloud@gmail.com',
@@ -1631,18 +1805,18 @@ export function createWorkerApp() {
     const body = (await c.req.json().catch(() => ({}))) as {
       callId?: unknown;
       idempotencyKey?: unknown;
+      roomType?: unknown;
     };
     const callId = typeof body.callId === 'string' ? body.callId.trim() : '';
     if (!isValidCallRoomId(callId)) {
       return c.json({ error: 'Valid callId is required to create a call session.' }, 400);
     }
 
-    const membership = await verifyCallRoomMembership(
-      c.env,
-      callId,
-      authUser.uid,
-      authToken
-    );
+    const roomType = body.roomType === 'podcast' ? 'podcast' : 'call';
+    const membership =
+      roomType === 'podcast'
+        ? await verifyPodcastRoomMembership(c.env, callId, authUser.uid, authToken)
+        : await verifyCallRoomMembership(c.env, callId, authUser.uid, authToken);
     if (!membership.allowed) {
       return c.json(
         { error: membership.error || 'Forbidden.' },
@@ -3135,12 +3309,31 @@ export function createWorkerApp() {
           body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
           redirect: 'manual',
         });
-        const bodyText = await upstreamRes.text();
+        const rawBodyText = await upstreamRes.text();
+        if (upstreamRes.status >= 500) {
+          console.error(
+            `[worker/commerce/proxy] Upstream ${upstreamRes.status} on ${reqPathname}:`,
+            rawBodyText.slice(0, 500)
+          );
+          const safeStatus =
+            upstreamRes.status === 503 || upstreamRes.status === 504
+              ? upstreamRes.status
+              : 502;
+          return {
+            status: safeStatus,
+            contentType: 'application/json; charset=utf-8',
+            bodyText: JSON.stringify({
+              code: 'COMMERCE_UPSTREAM_ERROR',
+              error: 'Marketplace service is temporarily unavailable. Please try again shortly.',
+            }),
+            expiresAtMs: Date.now() + 60_000,
+          };
+        }
         const contentType = upstreamRes.headers.get('content-type') || 'application/json; charset=utf-8';
         const record: CachedIdempotentResponse = {
           status: upstreamRes.status,
           contentType,
-          bodyText,
+          bodyText: rawBodyText,
           expiresAtMs: Date.now() + 5 * 60_000,
         };
         if (upstreamRes.ok) {
@@ -3208,6 +3401,25 @@ export function createWorkerApp() {
 
       responseHeaders.set('X-Content-Type-Options', 'nosniff');
       responseHeaders.set('Cache-Control', 'no-store');
+
+      if (upstreamRes.status >= 500) {
+        const rawErrBody = await upstreamRes.text().catch(() => '');
+        console.error(
+          `[worker/commerce/proxy] Upstream ${upstreamRes.status} on ${reqPathname}:`,
+          rawErrBody.slice(0, 500)
+        );
+        const safeStatus =
+          upstreamRes.status === 503 || upstreamRes.status === 504
+            ? upstreamRes.status
+            : 502;
+        return c.json(
+          {
+            code: 'COMMERCE_UPSTREAM_ERROR',
+            error: 'Marketplace service is temporarily unavailable. Please try again shortly.',
+          },
+          safeStatus
+        );
+      }
 
       return new Response(upstreamRes.body, {
         status: upstreamRes.status,
@@ -3380,11 +3592,13 @@ export function createWorkerApp() {
       ? Math.max(0, Math.min(100, Math.floor(parsedOffset)))
       : 0;
     const excludedIds = parseExcludeIdsParam(c.req.query('excludeIds'));
+    const consentParam = (c.req.query('consent') || '').trim().toLowerCase();
+    const consentGranted = consentParam === '1' || consentParam === 'true';
     const rawSessionId = (c.req.query('sessionId') || '').trim();
     const sessionId =
-      rawSessionId && /^[a-zA-Z0-9_.:-]{4,120}$/.test(rawSessionId)
+      consentGranted && rawSessionId && /^[a-zA-Z0-9_.:-]{4,120}$/.test(rawSessionId)
         ? rawSessionId
-        : `sess_${generateCryptoTokenHex(10)}`;
+        : undefined;
 
     const upstreamLimit = Math.min(5, limit + Math.min(2, excludedIds.size));
     const slots = buildLoomaPlacementSlots(upstreamLimit, offset);
@@ -3396,7 +3610,7 @@ export function createWorkerApp() {
           'Content-Type': 'application/json',
           'X-Looma-Adapter-Key': adapterKey,
           'User-Agent': userAgent,
-          ...(clientIp !== 'unknown-ip'
+          ...(consentGranted && clientIp !== 'unknown-ip'
             ? {
                 'CF-Connecting-IP': clientIp,
                 'X-Forwarded-For': clientIp,
@@ -3411,8 +3625,8 @@ export function createWorkerApp() {
           os: deviceCategory === 'mobile' ? 'MobileWeb' : 'Web',
           browser: 'LoomaWeb',
           feedCategory: category,
-          consentGranted: true,
-          sessionId,
+          consentGranted,
+          ...(sessionId ? { sessionId } : {}),
         }),
         signal: AbortSignal.timeout(7000),
       });
@@ -3679,7 +3893,7 @@ export function createWorkerApp() {
   // Server-side link metadata preview extractor for text + link posts
   const linkPreviewCache = new Map<string, { expiresAt: number; data: LinkPreviewMetadata }>();
 
-  app.get('/api/link-preview', async (c) => {
+  app.get('/api/link-preview', requireVerifiedAuth, async (c) => {
     const rate = rateLimiter.check(`link_preview:${getRateLimitClientKey(c)}`, 60, 60_000);
     if (!rate.allowed) {
       return c.json({ error: 'Link preview rate limit exceeded.' }, 429);
@@ -3859,6 +4073,10 @@ export function createWorkerApp() {
           return response;
         }
         const headers = new Headers(response.headers);
+        headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        headers.set('X-Frame-Options', 'SAMEORIGIN');
         headers.set(
           'Permissions-Policy',
           'camera=(self), microphone=(self), geolocation=(self), display-capture=(self), autoplay=(self)'

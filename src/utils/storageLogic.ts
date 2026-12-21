@@ -151,6 +151,8 @@ const AUDIO_MIME_MAP: Record<string, string> = {
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
   'audio/aac': 'aac',
   'audio/flac': 'flac',
   'audio/webm': 'webm',
@@ -221,10 +223,16 @@ export function classifyUploadMime(
   }
 
   if (AUDIO_MIME_MAP[mime]) {
+    const normalizedAudioMime =
+      mime === 'audio/mp3'
+        ? 'audio/mpeg'
+        : mime === 'audio/x-m4a' || mime === 'audio/m4a'
+          ? 'audio/mp4'
+          : mime;
     return {
       valid: true,
       kind: 'audio',
-      contentType: mime === 'audio/mp3' ? 'audio/mpeg' : mime,
+      contentType: normalizedAudioMime,
       extension: AUDIO_MIME_MAP[mime],
       maxBytes: MAX_MEDIA_BYTES,
     };

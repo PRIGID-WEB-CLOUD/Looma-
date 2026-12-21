@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, pool, categoriesTable } from "@workspace/db";
 import { logger } from "./logger";
+import { createSchemaRetryGate } from "./errorSanitizer";
 
 import {
   DEFAULT_MARKETPLACE_MOTHER_CATEGORIES,
@@ -31,13 +32,13 @@ export function buildDefaultMotherCategoryRows(storeId: string) {
   }));
 }
 
-let categorySchemaReady = false;
+const categorySchemaGate = createSchemaRetryGate(60_000);
 let categorySchemaPromise: Promise<void> | null = null;
 
 export async function ensureCategoryHierarchySchema(): Promise<void> {
-  if (categorySchemaReady) return;
+  if (categorySchemaGate.shouldSkip()) return;
   if (!pool || typeof pool.query !== "function") {
-    categorySchemaReady = true;
+    categorySchemaGate.markSucceeded();
     return;
   }
   if (!categorySchemaPromise) {
@@ -67,8 +68,9 @@ export async function ensureCategoryHierarchySchema(): Promise<void> {
         await pool.query(
           `CREATE INDEX IF NOT EXISTS "categories_store_parent_idx" ON "categories" ("store_id", "parent_id");`
         );
-        categorySchemaReady = true;
+        categorySchemaGate.markSucceeded();
       } catch (err) {
+        categorySchemaGate.markFailed();
         logger.error({ err }, "Failed to verify/apply category hierarchy schema columns");
       } finally {
         categorySchemaPromise = null;

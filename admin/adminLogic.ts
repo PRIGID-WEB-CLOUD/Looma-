@@ -10,6 +10,8 @@ import {
   formatLegalDocumentSectionsAsText,
   LEGAL_DOCUMENTS,
   type LegalDocId,
+  type PrivacyRequestRecord,
+  type PrivacyRequestStatus,
 } from '../src/utils/legalLogic';
 
 export interface AdminAccessInquiry {
@@ -116,16 +118,86 @@ export interface MemberModerationRecord {
   updatedAtMs: number;
 }
 
-export type ReportTargetType = 'post' | 'story' | 'comment' | 'user' | 'chat' | 'message';
+export type ReportTargetType =
+  | 'post'
+  | 'story'
+  | 'comment'
+  | 'user'
+  | 'chat'
+  | 'message'
+  | 'podcastRoom'
+  | 'businessProfile'
+  | 'ad';
+
 export type ReportCategory =
-  | 'spam'
+  | 'csam_child_safety'
+  | 'sexual_exploitation'
+  | 'self_harm'
+  | 'violence_threats'
+  | 'hate_speech'
   | 'harassment'
-  | 'misinformation'
+  | 'privacy_doxxing'
+  | 'scam_fraud'
+  | 'impersonation'
+  | 'dangerous_activities'
+  | 'illegal_activity'
   | 'nudity'
+  | 'manipulated_media'
+  | 'misinformation'
+  | 'spam'
   | 'copyright'
+  | 'trademark'
   | 'other';
+
+export const REPORT_CATEGORY_OPTIONS: Array<{
+  value: ReportCategory;
+  label: string;
+}> = [
+  { value: 'csam_child_safety', label: 'Child safety or exploitation (CSAM/CSAE)' },
+  { value: 'sexual_exploitation', label: 'Sexual exploitation, NCII, or sextortion' },
+  { value: 'self_harm', label: 'Suicide or self-harm encouragement' },
+  { value: 'violence_threats', label: 'Violent threats or incitement' },
+  { value: 'hate_speech', label: 'Hate speech or discrimination' },
+  { value: 'harassment', label: 'Harassment, bullying, or stalking' },
+  { value: 'privacy_doxxing', label: 'Privacy violation or doxxing' },
+  { value: 'scam_fraud', label: 'Scam, fraud, or phishing' },
+  { value: 'impersonation', label: 'Impersonation or fake account' },
+  { value: 'dangerous_activities', label: 'Dangerous activities or regulated goods' },
+  { value: 'illegal_activity', label: 'Illegal goods or criminal activity' },
+  { value: 'nudity', label: 'Nudity or sexually explicit content' },
+  { value: 'manipulated_media', label: 'Deceptive deepfake or manipulated media' },
+  { value: 'misinformation', label: 'Harmful misinformation' },
+  { value: 'spam', label: 'Spam or artificial engagement' },
+  { value: 'copyright', label: 'Copyright infringement' },
+  { value: 'trademark', label: 'Trademark infringement' },
+  { value: 'other', label: 'Other Community Standards violation' },
+];
+
 export type ReportSeverity = 'low' | 'medium' | 'high' | 'critical';
 export type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
+
+export function getDefaultReportSeverity(category: ReportCategory): ReportSeverity {
+  if (
+    category === 'csam_child_safety' ||
+    category === 'sexual_exploitation' ||
+    category === 'self_harm'
+  ) {
+    return 'critical';
+  }
+  if (
+    category === 'violence_threats' ||
+    category === 'hate_speech' ||
+    category === 'harassment' ||
+    category === 'privacy_doxxing' ||
+    category === 'scam_fraud' ||
+    category === 'dangerous_activities' ||
+    category === 'illegal_activity' ||
+    category === 'nudity'
+  ) {
+    return 'high';
+  }
+  return 'medium';
+}
 
 export interface ContentReport {
   id: string;
@@ -294,15 +366,9 @@ export const DEFAULT_FEATURE_FLAGS: AdminFeatureFlags = {
 };
 
 export const DEFAULT_COMMUNITY_GUIDELINES: CommunityGuidelinesConfig = {
-  version: '2026.04',
-  summary:
-    'Respectful visual collaboration, zero tolerance for harassment or impersonation, and transparent content attribution.',
-  rulesText: [
-    '1. Authentic Identity & Attribution: Credit original photography, architectural studies, and external media links.',
-    '2. Harassment & Safety: Targeted harassment, doxxing, non-consensual imagery, or hate speech leads to immediate suspension.',
-    '3. Spam & Automated Manipulation: Bulk solicitations, deceptive links, and coordinated manipulation are removed.',
-    '4. Appeals & Due Process: Suspended or restricted accounts may submit an appeal with context for administrator review.',
-  ].join('\n\n'),
+  version: LEGAL_DOCUMENTS.guidelines.version,
+  summary: LEGAL_DOCUMENTS.guidelines.summary,
+  rulesText: formatLegalDocumentSectionsAsText('guidelines'),
   updatedBy: 'system',
   updatedAtMs: 0,
 };
@@ -798,8 +864,8 @@ export function validateGuidelinesInput(
   if (cleanSummary.length < 10 || cleanSummary.length > 300) {
     return { valid: false, error: 'Guidelines summary must be 10–300 characters.' };
   }
-  if (cleanRules.length < 20 || cleanRules.length > 5000) {
-    return { valid: false, error: 'Community guidelines body must be 20–5000 characters.' };
+  if (cleanRules.length < 20 || cleanRules.length > 40000) {
+    return { valid: false, error: 'Community guidelines body must be 20–40000 characters.' };
   }
   return {
     valid: true,
@@ -897,7 +963,9 @@ export function validateLegalConfigInput(
       ? 'Terms & Conditions'
       : docId === 'privacy'
         ? 'Privacy Policy'
-        : 'Community Guidelines';
+        : docId === 'guidelines'
+          ? 'Community Guidelines'
+          : LEGAL_DOCUMENTS[docId]?.title || 'Legal Policy';
   const cleanVersion = version.trim();
   const cleanSummary = summary.trim();
   const cleanRules = rulesText.trim();
@@ -907,8 +975,8 @@ export function validateLegalConfigInput(
   if (cleanSummary.length < 10 || cleanSummary.length > 300) {
     return { valid: false, error: `${label} summary must be 10–300 characters.` };
   }
-  if (cleanRules.length < 20 || cleanRules.length > 5000) {
-    return { valid: false, error: `${label} body must be 20–5000 characters.` };
+  if (cleanRules.length < 20 || cleanRules.length > 40000) {
+    return { valid: false, error: `${label} body must be 20–40000 characters.` };
   }
   return {
     valid: true,
@@ -1234,6 +1302,66 @@ export function validateCategoryInput(
     id: editingId || `cat_${slug}`,
     name,
     description,
+  };
+}
+
+export function filterPrivacyRequests(
+  requests: PrivacyRequestRecord[],
+  statusFilter: 'all' | PrivacyRequestStatus = 'all'
+): PrivacyRequestRecord[] {
+  const list =
+    statusFilter === 'all'
+      ? [...requests]
+      : requests.filter((req) => req.status === statusFilter);
+  const weight: Record<PrivacyRequestStatus, number> = {
+    submitted: 0,
+    in_review: 1,
+    completed: 2,
+    rejected: 3,
+  };
+  return list.sort((a, b) => {
+    const wa = weight[a.status] ?? 4;
+    const wb = weight[b.status] ?? 4;
+    if (wa !== wb) return wa - wb;
+    return (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs);
+  });
+}
+
+export function reviewPrivacyRequestDecision(
+  requests: PrivacyRequestRecord[],
+  requestId: string,
+  nextStatus: Exclude<PrivacyRequestStatus, 'submitted'>,
+  reviewerUid: string,
+  reviewerNote: string = '',
+  nowMs: number = Date.now()
+):
+  | { ok: true; updated: PrivacyRequestRecord; requests: PrivacyRequestRecord[] }
+  | { ok: false; error: string } {
+  const target = requests.find((item) => item.id === requestId);
+  if (!target) {
+    return { ok: false, error: 'Privacy request not found.' };
+  }
+  const cleanNote = reviewerNote.trim().slice(0, 500);
+  if (nextStatus === 'rejected' && cleanNote.length < 5) {
+    return {
+      ok: false,
+      error: 'Please provide a brief explanation (at least 5 characters) when rejecting a privacy request.',
+    };
+  }
+  const updated: PrivacyRequestRecord = {
+    ...target,
+    status: nextStatus,
+    reviewerUid,
+    reviewerNote: cleanNote,
+    updatedAtMs: nowMs,
+  };
+  return {
+    ok: true,
+    updated,
+    requests: filterPrivacyRequests(
+      requests.map((item) => (item.id === requestId ? updated : item)),
+      'all'
+    ),
   };
 }
 

@@ -13,17 +13,31 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -34,6 +48,13 @@ import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
+import com.google.firebase.auth.AuthCredential;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.auth.GoogleAuthProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -261,6 +282,225 @@ public class LoomaAuthPlugin extends Plugin {
         result.put("left", leftCssPx);
         result.put("overlaysWebView", !nativePadded);
         return result;
+    }
+
+    private String resolveDefaultWebClientId(Context context) {
+        if (context == null) return null;
+        try {
+            int resId = context
+                .getResources()
+                .getIdentifier("default_web_client_id", "string", context.getPackageName());
+            if (resId == 0) return null;
+            String value = context.getString(resId);
+            if (value == null) return null;
+            String trimmed = value.trim();
+            return trimmed.isEmpty() ? null : trimmed;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @PluginMethod
+    public void getFirebaseSdkInfo(PluginCall call) {
+        Context context = getContext();
+        JSObject ret = new JSObject();
+        ret.put("platform", "android");
+        ret.put("sdk", "android-native");
+        ret.put("nativeFirebaseAuth", true);
+        ret.put("hasWebClientId", resolveDefaultWebClientId(context) != null);
+        String signedInUid = null;
+        try {
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            if (currentUser != null) {
+                signedInUid = currentUser.getUid();
+            }
+        } catch (Exception ignored) {
+            // FirebaseAuth may not be initialized if google-services.json was absent
+        }
+        ret.put("signedInUid", signedInUid);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void signInWithGoogleNative(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android activity is not available.");
+            return;
+        }
+
+        String serverClientId = resolveDefaultWebClientId(activity);
+        if (serverClientId == null) {
+            call.reject(
+                "Missing default_web_client_id from google-services.json. Add the Android app SHA-1/SHA-256 fingerprint in Firebase Console and rebuild with the updated google-services.json."
+            );
+            return;
+        }
+
+        GetSignInWithGoogleOption googleSignInOption = new GetSignInWithGoogleOption.Builder(
+            serverClientId
+        ).build();
+
+        GetCredentialRequest request = new GetCredentialRequest.Builder()
+            .addCredentialOption(googleSignInOption)
+            .build();
+
+        CredentialManager credentialManager = CredentialManager.create(activity);
+        CancellationSignal cancellationSignal = new CancellationSignal();
+
+        credentialManager.getCredentialAsync(
+            activity,
+            request,
+            cancellationSignal,
+            ContextCompat.getMainExecutor(activity),
+            new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                @Override
+                public void onResult(GetCredentialResponse result) {
+                    if (result == null || result.getCredential() == null) {
+                        call.reject("Native Google Sign-In returned no credential.");
+                        return;
+                    }
+
+                    Credential credential = result.getCredential();
+                    if (
+                        !(credential instanceof CustomCredential) ||
+                        !GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(
+                            credential.getType()
+                        )
+                    ) {
+                        call.reject("Unexpected credential type returned by Android Credential Manager.");
+                        return;
+                    }
+
+                    final GoogleIdTokenCredential googleIdTokenCredential;
+                    try {
+                        googleIdTokenCredential = GoogleIdTokenCredential.createFrom(
+                            credential.getData()
+                        );
+                    } catch (GoogleIdTokenParsingException ex) {
+                        call.reject("Unable to parse Google ID token credential.", ex);
+                        return;
+                    }
+
+                    final String idToken = googleIdTokenCredential.getIdToken();
+                    if (idToken == null || idToken.trim().isEmpty()) {
+                        call.reject("Google Sign-In did not provide an ID token.");
+                        return;
+                    }
+
+                    try {
+                        AuthCredential firebaseCredential = GoogleAuthProvider.getCredential(
+                            idToken,
+                            null
+                        );
+                        FirebaseAuth.getInstance()
+                            .signInWithCredential(firebaseCredential)
+                            .addOnSuccessListener(
+                                activity,
+                                authResult -> {
+                                    FirebaseUser firebaseUser = authResult != null
+                                        ? authResult.getUser()
+                                        : FirebaseAuth.getInstance().getCurrentUser();
+                                    JSObject ret = new JSObject();
+                                    ret.put("idToken", idToken);
+                                    ret.put("sdk", "android-native");
+                                    if (firebaseUser != null) {
+                                        ret.put("uid", firebaseUser.getUid());
+                                        ret.put("email", firebaseUser.getEmail());
+                                        ret.put("displayName", firebaseUser.getDisplayName());
+                                        ret.put(
+                                            "photoUrl",
+                                            firebaseUser.getPhotoUrl() != null
+                                                ? firebaseUser.getPhotoUrl().toString()
+                                                : null
+                                        );
+                                    }
+                                    call.resolve(ret);
+                                }
+                            )
+                            .addOnFailureListener(
+                                activity,
+                                ex -> {
+                                    String msg =
+                                        ex != null && ex.getMessage() != null
+                                            ? ex.getMessage()
+                                            : "Native Firebase Google authentication failed.";
+                                    call.reject(msg, ex);
+                                }
+                            );
+                    } catch (Exception ex) {
+                        call.reject("Unable to sign in to Firebase Android Auth SDK.", ex);
+                    }
+                }
+
+                @Override
+                public void onError(@NonNull GetCredentialException e) {
+                    if (e instanceof GetCredentialCancellationException) {
+                        call.reject("Google sign-in was cancelled.", e);
+                        return;
+                    }
+                    if (e instanceof NoCredentialException) {
+                        call.reject(
+                            "NoCredentialException: No Google account was found on this device.",
+                            e
+                        );
+                        return;
+                    }
+                    String message = e.getMessage();
+                    call.reject(
+                        message != null && !message.trim().isEmpty()
+                            ? message
+                            : "Unable to complete native Google Sign-In.",
+                        e
+                    );
+                }
+            }
+        );
+    }
+
+    @PluginMethod
+    public void signOutNative(PluginCall call) {
+        try {
+            FirebaseAuth.getInstance().signOut();
+        } catch (Exception ignored) {
+            // Ignore if native FirebaseAuth had no active session
+        }
+
+        Context context = getContext();
+        if (context == null) {
+            JSObject ret = new JSObject();
+            ret.put("signedOut", true);
+            call.resolve(ret);
+            return;
+        }
+
+        try {
+            CredentialManager credentialManager = CredentialManager.create(context);
+            credentialManager.clearCredentialStateAsync(
+                new ClearCredentialStateRequest(),
+                null,
+                ContextCompat.getMainExecutor(context),
+                new CredentialManagerCallback<Void, ClearCredentialException>() {
+                    @Override
+                    public void onResult(Void result) {
+                        JSObject ret = new JSObject();
+                        ret.put("signedOut", true);
+                        call.resolve(ret);
+                    }
+
+                    @Override
+                    public void onError(@NonNull ClearCredentialException e) {
+                        JSObject ret = new JSObject();
+                        ret.put("signedOut", true);
+                        call.resolve(ret);
+                    }
+                }
+            );
+        } catch (Exception ignored) {
+            JSObject ret = new JSObject();
+            ret.put("signedOut", true);
+            call.resolve(ret);
+        }
     }
 
     @PluginMethod
@@ -525,6 +765,84 @@ public class LoomaAuthPlugin extends Plugin {
             }
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void startPodcastAudioService(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+        try {
+            Intent serviceIntent = new Intent(context, PodcastAudioForegroundService.class);
+            serviceIntent.setAction(PodcastAudioForegroundService.ACTION_START_OR_UPDATE);
+            serviceIntent.putExtra(
+                PodcastAudioForegroundService.EXTRA_ROOM_TITLE,
+                call.getString("roomTitle", "Live Audio Room")
+            );
+            serviceIntent.putExtra(
+                PodcastAudioForegroundService.EXTRA_HOST_NAME,
+                call.getString("hostName", "")
+            );
+            serviceIntent.putExtra(
+                PodcastAudioForegroundService.EXTRA_IS_SPEAKER,
+                Boolean.TRUE.equals(call.getBoolean("isSpeaker", false))
+            );
+            serviceIntent.putExtra(
+                PodcastAudioForegroundService.EXTRA_IS_MUTED,
+                Boolean.TRUE.equals(call.getBoolean("isMuted", true))
+            );
+            serviceIntent.putExtra(
+                PodcastAudioForegroundService.EXTRA_AUDIO_ROUTE,
+                call.getString("audioRoute", "speaker")
+            );
+            ContextCompat.startForegroundService(context, serviceIntent);
+            JSObject ret = new JSObject();
+            ret.put("active", true);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Unable to start background audio service.", ex);
+        }
+    }
+
+    @PluginMethod
+    public void updatePodcastAudioService(PluginCall call) {
+        startPodcastAudioService(call);
+    }
+
+    @PluginMethod
+    public void stopPodcastAudioService(PluginCall call) {
+        Context context = getContext();
+        if (context != null) {
+            try {
+                Intent stopIntent = new Intent(context, PodcastAudioForegroundService.class);
+                stopIntent.setAction(PodcastAudioForegroundService.ACTION_STOP);
+                context.stopService(stopIntent);
+                PodcastAudioForegroundService.resetAudioRoute(context);
+            } catch (Exception ignored) {
+                // Best-effort service stop
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("active", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setPodcastAudioRoute(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable");
+            return;
+        }
+        String rawRoute = call.getString("route", "speaker");
+        String normalizedRoute = "earpiece".equalsIgnoreCase(rawRoute) ? "earpiece" : "speaker";
+        boolean applied = PodcastAudioForegroundService.applyAudioRoute(context, normalizedRoute);
+        JSObject ret = new JSObject();
+        ret.put("route", normalizedRoute);
+        ret.put("applied", applied);
+        call.resolve(ret);
     }
 
     @PluginMethod

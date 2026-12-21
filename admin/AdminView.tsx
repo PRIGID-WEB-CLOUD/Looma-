@@ -70,6 +70,10 @@ import {
   type VerificationDecision,
   type VerificationRequest,
 } from './adminLogic';
+import type {
+  PrivacyRequestRecord,
+  PrivacyRequestStatus,
+} from '../src/utils/legalLogic';
 import { OverviewAnalyticsSection } from './components/OverviewAnalyticsSection';
 import { TeamRolesSection } from './components/TeamRolesSection';
 import { UsersDirectorySection } from './components/UsersDirectorySection';
@@ -128,6 +132,12 @@ interface AdminViewProps {
   featureFlags: AdminFeatureFlags;
   auditLogs: AdminAuditEntry[];
   inquiries: AdminAccessInquiry[];
+  privacyRequests?: PrivacyRequestRecord[];
+  onReviewPrivacyRequest?: (
+    requestId: string,
+    status: Exclude<PrivacyRequestStatus, 'submitted'>,
+    reviewerNote: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   healthProbes: SystemHealthProbe[];
   jobs: BackgroundJobItem[];
   checkingHealth: boolean;
@@ -370,6 +380,8 @@ export function AdminView({
   featureFlags,
   auditLogs,
   inquiries,
+  privacyRequests = [],
+  onReviewPrivacyRequest,
   healthProbes,
   jobs,
   checkingHealth,
@@ -1294,6 +1306,8 @@ export function AdminView({
               onDeleteAnnouncement={onDeleteAnnouncement}
               onSaveLegalPolicy={onSaveLegalPolicy}
               onUpdateInquiryStatus={onUpdateInquiryStatus}
+              privacyRequests={privacyRequests}
+              onReviewPrivacyRequest={onReviewPrivacyRequest}
             />
           )}
 

@@ -52,6 +52,7 @@ import { ProgressiveImage } from './ProgressiveImage';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
 import type { VideoPreloadTier } from '../utils/performanceLogic';
+import { REPORT_CATEGORY_OPTIONS, type ReportCategory } from '../../admin/adminLogic';
 
 interface PostCardProps {
   post: Post;
@@ -83,7 +84,7 @@ interface PostCardProps {
   onOpenComments?: (post: Post) => void;
   onReportPost?: (
     post: Post,
-    category: 'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other',
+    category: ReportCategory,
     reason: string
   ) => Promise<void>;
 }
@@ -146,9 +147,7 @@ export function PostCard({
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [reportCategory, setReportCategory] = useState<
-    'spam' | 'harassment' | 'misinformation' | 'nudity' | 'copyright' | 'other'
-  >('spam');
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('spam');
   const [reportReason, setReportReason] = useState('');
   const [reportingPost, setReportingPost] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -499,7 +498,7 @@ export function PostCard({
               <span>{formatRelativeTime(post.createdAtMs)}</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{post.category}</span>
-              {post.updatedAtMs - post.createdAtMs > 5000 && (
+              {post.edited === true && (
                 <>
                   <span className="mx-1.5" aria-hidden="true">·</span>
                   <span>Edited</span>
@@ -1464,15 +1463,14 @@ export function PostCard({
                   <select
                     id={`report-cat-${post.id}`}
                     value={reportCategory}
-                    onChange={(e) => setReportCategory(e.target.value as any)}
+                    onChange={(e) => setReportCategory(e.target.value as ReportCategory)}
                     className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value="spam">Spam or unsolicited promotion</option>
-                    <option value="harassment">Harassment or abusive language</option>
-                    <option value="misinformation">Misinformation</option>
-                    <option value="nudity">Inappropriate or sensitive media</option>
-                    <option value="copyright">Copyright or attribution issue</option>
-                    <option value="other">Other guideline violation</option>
+                    {REPORT_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

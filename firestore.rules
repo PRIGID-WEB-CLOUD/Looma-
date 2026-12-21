@@ -111,6 +111,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPrivateLegalRecord(data) {
+      return data.keys().hasAll([
+          'uid', 'version', 'termsAccepted', 'privacyAccepted',
+          'guidelinesAccepted', 'acceptedAtMs', 'authMethod', 'history', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'version', 'termsAccepted', 'privacyAccepted',
+          'guidelinesAccepted', 'ageConfirmed', 'birthYear',
+          'acceptedAtMs', 'authMethod', 'history', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.termsAccepted is bool
+        && data.privacyAccepted is bool
+        && data.guidelinesAccepted is bool
+        && (!('ageConfirmed' in data) || data.ageConfirmed is bool)
+        && (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2100))
+        && data.acceptedAtMs is int && data.acceptedAtMs >= 0
+        && data.authMethod in ['email', 'google', 'apple']
+        && data.history is list && data.history.size() <= 50
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
     function canViewProtectedProfile(userId) {
       return isOwner(userId)
         || isAdmin()
@@ -160,7 +185,7 @@ service cloud.firestore {
           'id', 'authorId', 'authorType', 'businessProfileId', 'actorUid', 'attachedProductIds',
           'authorName', 'authorHandle', 'authorAvatar', 'authorVerified',
           'caption', 'imageUrl', 'videoUrl', 'audioUrl', 'linkUrl', 'mediaTitle',
-          'category', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt'
+          'category', 'likesCount', 'commentsCount', 'edited', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.authorId)
@@ -192,6 +217,7 @@ service cloud.firestore {
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
         && data.likesCount is int && data.likesCount >= 0
         && data.commentsCount is int && data.commentsCount >= 0
+        && (!('edited' in data) || data.edited is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -497,13 +523,20 @@ service cloud.firestore {
           'status', 'resolutionAction', 'reviewedBy', 'reviewedAtMs', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.targetType in ['post', 'story', 'comment', 'user', 'chat', 'message']
+        && data.targetType in ['post', 'story', 'comment', 'user', 'chat', 'message', 'podcastRoom', 'businessProfile', 'ad']
         && isValidId(data.targetId)
         && data.targetAuthorUid is string && data.targetAuthorUid.size() <= 128
         && data.targetSummary is string && data.targetSummary.size() <= 240
         && isValidId(data.reporterUid)
         && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
-        && data.category in ['spam', 'harassment', 'misinformation', 'nudity', 'copyright', 'other']
+        && data.category in [
+          'spam', 'harassment', 'hate_speech', 'violence_threats',
+          'sexual_exploitation', 'csam_child_safety', 'nudity',
+          'impersonation', 'scam_fraud', 'misinformation',
+          'dangerous_activities', 'self_harm', 'privacy_doxxing',
+          'copyright', 'trademark', 'illegal_activity',
+          'manipulated_media', 'other'
+        ]
         && data.severity in ['low', 'medium', 'high', 'critical']
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
         && data.status in ['open', 'reviewing', 'resolved', 'dismissed']
@@ -579,8 +612,31 @@ service cloud.firestore {
         && (!('hiddenPostIds' in data) || (data.hiddenPostIds is list && data.hiddenPostIds.size() <= 500))
         && (!('version' in data) || (data.version is string && data.version.size() <= 32))
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 300))
-        && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 5000))
+        && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 40000))
         && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivacyRequest(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'email', 'displayName', 'requestType', 'jurisdiction',
+          'details', 'status', 'reviewerUid', 'reviewerNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'email', 'displayName', 'requestType', 'jurisdiction',
+          'details', 'status', 'reviewerUid', 'reviewerNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.requestType in ['access', 'export', 'correction', 'deletion', 'object_marketing', 'restrict_processing']
+        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 80
+        && data.details is string && data.details.size() >= 10 && data.details.size() <= 1000
+        && data.status in ['submitted', 'in_review', 'completed', 'rejected']
+        && data.reviewerUid is string && data.reviewerUid.size() <= 128
+        && data.reviewerNote is string && data.reviewerNote.size() <= 500
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -1138,21 +1194,38 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidId(userId)
           && isValidId(docId)
-          && isValidPrivateSettings(incoming())
+          && (
+            (docId == 'settings' && isValidPrivateSettings(incoming()))
+            || (docId == 'legal' && isValidPrivateLegalRecord(incoming()))
+          )
           && incoming().updatedAt == request.time;
         allow update: if isVerifiedUser()
           && isOwner(userId)
           && isValidId(userId)
           && isValidId(docId)
-          && isValidPrivateSettings(incoming())
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'email', 'pushEnabled', 'themePreference',
-            'notifyLikes', 'notifyComments', 'notifyMessages',
-            'profileVisibility', 'messagePrivacy',
-            'dataSaver', 'videoAutoplay', 'updatedAt'
-          ]);
+          && (
+            (
+              docId == 'settings'
+              && isValidPrivateSettings(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'email', 'pushEnabled', 'themePreference',
+                'notifyLikes', 'notifyComments', 'notifyMessages',
+                'profileVisibility', 'messagePrivacy',
+                'dataSaver', 'videoAutoplay', 'updatedAt'
+              ])
+            )
+            || (
+              docId == 'legal'
+              && isValidPrivateLegalRecord(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'version', 'termsAccepted', 'privacyAccepted',
+                'guidelinesAccepted', 'ageConfirmed', 'birthYear',
+                'acceptedAtMs', 'authMethod', 'history', 'updatedAt'
+              ])
+            )
+          );
         allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
       }
 
@@ -1265,6 +1338,7 @@ service cloud.firestore {
         && incoming().id == postId
         && incoming().likesCount == 0
         && incoming().commentsCount == 0
+        && (!('edited' in incoming()) || incoming().edited == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -1320,7 +1394,7 @@ service cloud.firestore {
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'caption', 'imageUrl', 'videoUrl', 'audioUrl', 'linkUrl',
-              'mediaTitle', 'category', 'attachedProductIds', 'updatedAt'
+              'mediaTitle', 'category', 'attachedProductIds', 'edited', 'updatedAt'
             ])
           )
           // Action 2: Like counter increment with atomic like subdoc creation (must not already exist)
@@ -1904,6 +1978,33 @@ service cloud.firestore {
         && incoming().appellantUid == existing().appellantUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /privacyRequests/{requestId} {
+      allow get: if isVerifiedUser() && isValidId(requestId) && (isAdmin() || existing().uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidPrivacyRequest(incoming())
+        && incoming().id == requestId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().reviewerUid == ''
+        && incoming().reviewerNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidPrivacyRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().requestType == existing().requestType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewerUid', 'reviewerNote', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
@@ -2667,6 +2768,338 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // --- Live Audio Podcast Rooms ---
+    function isValidPodcastInviteCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9]{4,16}$');
+    }
+
+    function isValidPodcastRoom(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'topic', 'visibility', 'status', 'hostUid',
+          'hostName', 'hostHandle', 'hostAvatar', 'speakerCount',
+          'listenerCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'topic', 'visibility', 'status', 'hostUid',
+          'hostName', 'hostHandle', 'hostAvatar', 'hostVerified', 'inviteCode',
+          'speakerCount', 'listenerCount', 'endedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 90
+        && data.topic is string && data.topic.size() <= 48
+        && data.visibility in ['public', 'private']
+        && data.status in ['live', 'ended']
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.hostHandle is string && data.hostHandle.size() >= 2 && data.hostHandle.size() <= 64
+        && data.hostAvatar is string && data.hostAvatar.size() <= 250000
+        && (!('hostVerified' in data) || data.hostVerified is bool)
+        && (
+          (data.visibility == 'private' && 'inviteCode' in data && isValidPodcastInviteCode(data.inviteCode))
+          || (data.visibility == 'public' && (!('inviteCode' in data) || data.inviteCode == ''))
+        )
+        && data.speakerCount is int && data.speakerCount >= 0 && data.speakerCount <= 50
+        && data.listenerCount is int && data.listenerCount >= 0 && data.listenerCount <= 10000
+        && (!('endedAtMs' in data) || data.endedAtMs == null || (data.endedAtMs is int && data.endedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPodcastParticipant(data, roomId, participantUid) {
+      return data.keys().hasAll([
+          'roomId', 'uid', 'displayName', 'handle', 'avatarUrl',
+          'role', 'handRaised', 'isMuted', 'cfSessionId',
+          'audioTrackName', 'state', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'uid', 'displayName', 'handle', 'avatarUrl', 'isVerified',
+          'role', 'handRaised', 'isMuted', 'cfSessionId',
+          'audioTrackName', 'state', 'inviteCode', 'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.roomId) && data.roomId == roomId
+        && isValidId(data.uid) && data.uid == participantUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.handle is string && data.handle.size() <= 64
+        && data.avatarUrl is string && data.avatarUrl.size() <= 250000
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && data.role in ['host', 'speaker', 'listener']
+        && data.handRaised is bool
+        && data.isMuted is bool
+        && data.cfSessionId is string && data.cfSessionId.size() <= 128
+        && data.audioTrackName is string && data.audioTrackName.size() <= 64
+        && data.state in ['joined', 'left']
+        && (!('inviteCode' in data) || data.inviteCode == '' || isValidPodcastInviteCode(data.inviteCode))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPodcastReaction(data, roomId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'senderUid', 'senderName', 'emoji', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomId', 'senderUid', 'senderName', 'emoji', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.roomId) && data.roomId == roomId
+        && isValidId(data.senderUid) && data.senderUid == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.emoji in ['❤️', '🔥', '👏', '😂', '🙌']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPodcastInviteCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'roomId', 'hostUid', 'status', 'createdAt'])
+        && data.keys().hasOnly(['code', 'roomId', 'hostUid', 'status', 'createdAt'])
+        && isValidPodcastInviteCode(data.code) && data.code == code
+        && isValidId(data.roomId)
+        && isValidId(data.hostUid)
+        && data.status in ['live', 'ended']
+        && data.createdAt is timestamp;
+    }
+
+    function canAccessPodcastRoom(roomId) {
+      return exists(/databases/$(database)/documents/podcastRooms/$(roomId))
+        && (
+          get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.visibility == 'public'
+          || get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
+          || exists(/databases/$(database)/documents/podcastRooms/$(roomId)/participants/$(request.auth.uid))
+          || isAdmin()
+        );
+    }
+
+    match /podcastRooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidId(roomId)
+        && (
+          existing().visibility == 'public'
+          || existing().hostUid == request.auth.uid
+          || exists(/databases/$(database)/documents/podcastRooms/$(roomId)/participants/$(request.auth.uid))
+          || isAdmin()
+        );
+      allow list: if isSignedIn()
+        && (
+          resource.data.visibility == 'public'
+          || resource.data.hostUid == request.auth.uid
+          || isAdmin()
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidPodcastRoom(incoming())
+        && incoming().id == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().speakerCount == 1
+        && incoming().listenerCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidPodcastRoom(incoming())
+        && incoming().id == existing().id
+        && incoming().hostUid == existing().hostUid
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'live'
+            && existing().hostUid == request.auth.uid
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAtMs', 'updatedAt'])
+                && incoming().status == 'ended'
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'speakerCount', 'listenerCount', 'updatedAt'])
+                && incoming().status == 'live'
+              )
+            )
+          )
+          || (
+            existing().status == 'live'
+            && incoming().status == 'live'
+            && (
+              existing().visibility == 'public'
+              || exists(/databases/$(database)/documents/podcastRooms/$(roomId)/participants/$(request.auth.uid))
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['speakerCount', 'listenerCount', 'updatedAt'])
+            && incoming().speakerCount >= existing().speakerCount - 1
+            && incoming().speakerCount <= existing().speakerCount + 1
+            && incoming().listenerCount >= existing().listenerCount - 1
+            && incoming().listenerCount <= existing().listenerCount + 1
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && (existing().hostUid == request.auth.uid || isAdmin());
+
+      match /participants/{participantUid} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(participantUid)
+          && canAccessPodcastRoom(roomId);
+        allow list: if isSignedIn()
+          && isValidId(roomId)
+          && canAccessPodcastRoom(roomId);
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(participantUid)
+          && isOwner(participantUid)
+          && isValidPodcastParticipant(incoming(), roomId, participantUid)
+          && incoming().state == 'joined'
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/podcastRooms/$(roomId))
+          && getAfter(/databases/$(database)/documents/podcastRooms/$(roomId)).data.status == 'live'
+          && (
+            (
+              getAfter(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
+              && incoming().role == 'host'
+            )
+            || (
+              getAfter(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid != request.auth.uid
+              && incoming().role == 'listener'
+              && (
+                getAfter(/databases/$(database)/documents/podcastRooms/$(roomId)).data.visibility == 'public'
+                || (
+                  'inviteCode' in incoming()
+                  && incoming().inviteCode == getAfter(/databases/$(database)/documents/podcastRooms/$(roomId)).data.inviteCode
+                )
+              )
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(participantUid)
+          && isValidPodcastParticipant(incoming(), roomId, participantUid)
+          && incoming().roomId == existing().roomId
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/podcastRooms/$(roomId))
+          && get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.status == 'live'
+          && (
+            isAdmin()
+            || (
+              isOwner(participantUid)
+              && (
+                (
+                  incoming().role == existing().role
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'handRaised', 'isMuted', 'cfSessionId', 'audioTrackName',
+                    'state', 'displayName', 'handle', 'avatarUrl', 'isVerified',
+                    'inviteCode', 'updatedAt'
+                  ])
+                  && (
+                    existing().state == 'joined'
+                    || get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.visibility == 'public'
+                    || get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
+                    || (
+                      'inviteCode' in incoming()
+                      && incoming().inviteCode == get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.inviteCode
+                    )
+                  )
+                )
+                || (
+                  existing().role == 'speaker'
+                  && incoming().role == 'listener'
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'role', 'handRaised', 'isMuted', 'audioTrackName', 'updatedAt'
+                  ])
+                )
+              )
+            )
+            || (
+              get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
+              && participantUid != request.auth.uid
+              && incoming().role in ['speaker', 'listener']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role', 'handRaised', 'isMuted', 'audioTrackName', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(participantUid)
+          && (
+            isOwner(participantUid)
+            || (
+              exists(/databases/$(database)/documents/podcastRooms/$(roomId))
+              && get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
+            )
+            || isAdmin()
+          );
+      }
+
+      match /reactions/{reactionId} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(reactionId)
+          && canAccessPodcastRoom(roomId);
+        allow list: if isSignedIn()
+          && isValidId(roomId)
+          && canAccessPodcastRoom(roomId);
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(reactionId)
+          && isValidPodcastReaction(incoming(), roomId)
+          && incoming().id == reactionId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/podcastRooms/$(roomId))
+          && get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.status == 'live'
+          && exists(/databases/$(database)/documents/podcastRooms/$(roomId)/participants/$(request.auth.uid));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(reactionId)
+          && (existing().senderUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /podcastInviteCodes/{code} {
+      allow get: if isVerifiedUser() && isValidPodcastInviteCode(code);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidPodcastInviteCode(code)
+        && isValidPodcastInviteCodeDoc(incoming(), code)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId))
+        && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.hostUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.visibility == 'private'
+        && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.inviteCode == code;
+      allow update: if isVerifiedUser()
+        && isValidPodcastInviteCode(code)
+        && isValidPodcastInviteCodeDoc(incoming(), code)
+        && (
+          (
+            (existing().hostUid == request.auth.uid || isAdmin())
+            && incoming().code == existing().code
+            && incoming().roomId == existing().roomId
+            && incoming().hostUid == existing().hostUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+          || (
+            existing().status == 'ended'
+            && incoming().code == code
+            && incoming().hostUid == request.auth.uid
+            && incoming().status == 'live'
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId))
+            && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.hostUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.visibility == 'private'
+            && getAfter(/databases/$(database)/documents/podcastRooms/$(incoming().roomId)).data.inviteCode == code
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidPodcastInviteCode(code)
+        && (existing().hostUid == request.auth.uid || isAdmin());
     }
   }
 }

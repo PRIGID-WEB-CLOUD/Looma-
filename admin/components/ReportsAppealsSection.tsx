@@ -2,14 +2,37 @@ import { useState } from 'react';
 import { CheckCircle2, Flag, Scale, Search, XCircle } from 'lucide-react';
 import { formatRelativeTime } from '../../src/utils/socialLogic';
 import {
+  REPORT_CATEGORY_OPTIONS,
   filterAppeals,
   filterReports,
   type AppealStatus,
   type ContentReport,
   type ModerationAppeal,
+  type ReportCategory,
   type ReportSeverity,
   type ReportStatus,
+  type ReportTargetType,
 } from '../adminLogic';
+
+const REPORT_CATEGORY_LABEL_MAP: Record<ReportCategory, string> = REPORT_CATEGORY_OPTIONS.reduce(
+  (acc, item) => {
+    acc[item.value] = item.label;
+    return acc;
+  },
+  {} as Record<ReportCategory, string>
+);
+
+const REPORT_TARGET_LABELS: Record<ReportTargetType, string> = {
+  post: 'Post',
+  story: 'Story',
+  comment: 'Comment',
+  user: 'User',
+  chat: 'Chat',
+  message: 'Message',
+  podcastRoom: 'Live Audio Room',
+  businessProfile: 'Business Profile',
+  ad: 'Sponsored Ad',
+};
 
 interface ReportsAppealsSectionProps {
   reports: ContentReport[];
@@ -192,7 +215,8 @@ export function ReportsAppealsSection({
                         [{rep.severity}]
                       </span>
                       <span className="font-mono uppercase text-slate-500 dark:text-slate-400">
-                        {rep.targetType} · {rep.category}
+                        {REPORT_TARGET_LABELS[rep.targetType] || rep.targetType} ·{' '}
+                        {REPORT_CATEGORY_LABEL_MAP[rep.category] || rep.category}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span

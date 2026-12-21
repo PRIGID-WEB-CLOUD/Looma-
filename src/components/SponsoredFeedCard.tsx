@@ -5,6 +5,7 @@ import {
   Flag,
   Globe,
   ImageOff,
+  Info,
   MoreHorizontal,
   Volume2,
   VolumeX,
@@ -18,6 +19,7 @@ import {
   sanitizeServedAd,
   type ServedAd,
 } from '../utils/adFeedLogic';
+import { openCookiePreferencesModal } from '../utils/cookieConsentLogic';
 import { Avatar } from './Avatar';
 
 export type AdReportReason =
@@ -44,6 +46,7 @@ export function SponsoredFeedCard({ ad, onHideAd, onReportAd }: SponsoredFeedCar
   const isViewableRef = useRef(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [whyModalOpen, setWhyModalOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState<AdReportReason>('misleading');
   const [reportDetails, setReportDetails] = useState('');
@@ -257,6 +260,18 @@ export function SponsoredFeedCard({ ad, onHideAd, onReportAd }: SponsoredFeedCar
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
+                  setWhyModalOpen(true);
+                }}
+                className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer transition-colors"
+              >
+                <Info className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>Why am I seeing this?</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
                   onHideAd(safeAd);
                 }}
                 className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer transition-colors"
@@ -460,6 +475,81 @@ export function SponsoredFeedCard({ ad, onHideAd, onReportAd }: SponsoredFeedCar
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Why Am I Seeing This Ad? Disclosure Modal (DSA Art. 26) */}
+      {whyModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ad transparency disclosure"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setWhyModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h4 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Why you&apos;re seeing this ad
+              </h4>
+              <button
+                type="button"
+                onClick={() => setWhyModalOpen(false)}
+                aria-label="Close ad disclosure"
+                className="min-h-[36px] min-w-[36px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                <strong className="text-slate-900 dark:text-white">Advertiser:</strong>{' '}
+                {safeAd.advertiserName}
+                {destinationHost ? ` (${destinationHost})` : ''}
+              </p>
+              <p>
+                This sponsored placement was selected using contextual feed category, general country region, and device type. Looma does not target ads using sensitive personal data or private message content.
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Frequency capping and ad measurement are strictly controlled by your Cookie &amp; Ad Preferences.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <a
+                href="/legal/advertising"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setWhyModalOpen(false);
+                  window.history.pushState({}, '', '/legal/advertising');
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Advertising Policy
+              </a>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWhyModalOpen(false);
+                    openCookiePreferencesModal();
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Ad Preferences
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWhyModalOpen(false)}
+                  className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </article>

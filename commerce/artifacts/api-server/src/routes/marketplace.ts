@@ -32,6 +32,7 @@ import {
   isOrderDeletableByBuyer,
   logAndFormatBuyerOrderDeleteError,
 } from "../lib/buyerOrderDelete";
+import { formatMarketplaceRouteError } from "../lib/errorSanitizer";
 
 const router = Router();
 
@@ -229,11 +230,11 @@ router.get("/marketplace/products", async (req: Request, res: Response) => {
     const verifiedUid = await tryVerifyOptionalFirebaseUid(req);
 
     const [stores, products, variants, categories, allSettings] = await Promise.all([
-      db.select().from(storesTable).catch(() => []),
-      db.select().from(productsTable).where(eq(productsTable.status, "ACTIVE")).catch(() => []),
-      db.select().from(productVariantsTable).catch(() => []),
-      db.select().from(categoriesTable).catch(() => []),
-      db.select().from(appSettingsTable).catch(() => []),
+      db.select().from(storesTable),
+      db.select().from(productsTable).where(eq(productsTable.status, "ACTIVE")),
+      db.select().from(productVariantsTable),
+      db.select().from(categoriesTable),
+      db.select().from(appSettingsTable),
     ]);
 
     const visibleStoresById = new Map<string, any>();
@@ -388,8 +389,10 @@ router.get("/marketplace/products", async (req: Request, res: Response) => {
       count: catalog.length,
       products: catalog,
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load marketplace products" });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load marketplace products");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load marketplace products.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -513,8 +516,10 @@ router.get("/marketplace/products/:id", async (req: Request, res: Response) => {
         tagline: settings.brand_tagline || settings.tagline || "",
       },
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load marketplace product." });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load marketplace product");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load marketplace product.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -524,10 +529,10 @@ router.get("/marketplace/stores", async (req: Request, res: Response) => {
     const publishedStores = stores.filter((s: any) => isStorePubliclyVisible(s));
 
     const [allSettings, allProducts, allCategories, allReviews] = await Promise.all([
-      db.select().from(appSettingsTable).catch(() => []),
-      db.select().from(productsTable).catch(() => []),
-      db.select().from(categoriesTable).catch(() => []),
-      db.select().from(reviewsTable).catch(() => []),
+      db.select().from(appSettingsTable),
+      db.select().from(productsTable),
+      db.select().from(categoriesTable),
+      db.select().from(reviewsTable),
     ]);
 
     const categoryMap = new Map<string, string>();
@@ -649,18 +654,20 @@ router.get("/marketplace/stores", async (req: Request, res: Response) => {
       count: filteredStores.length,
       stores: filteredStores,
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load marketplace stores" });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load marketplace stores");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load marketplace stores.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
 router.get("/marketplace/stats", async (_req: Request, res: Response) => {
   try {
     const [stores, products, reviews, orders] = await Promise.all([
-      db.select().from(storesTable).catch(() => []),
-      db.select().from(productsTable).catch(() => []),
-      db.select().from(reviewsTable).catch(() => []),
-      db.select().from(ordersTable).catch(() => []),
+      db.select().from(storesTable),
+      db.select().from(productsTable),
+      db.select().from(reviewsTable),
+      db.select().from(ordersTable),
     ]);
 
     const published = stores.filter((s: any) => isStorePubliclyVisible(s));
@@ -691,8 +698,10 @@ router.get("/marketplace/stats", async (_req: Request, res: Response) => {
         clientSatisfaction: satisfaction,
       },
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load stats" });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load marketplace stats");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load marketplace stats.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -717,9 +726,8 @@ router.get("/marketplace/orders/mine", async (req: Request, res: Response) => {
             isNull(ordersTable.deletedByBuyerAt)
           )
         )
-        .orderBy(desc(ordersTable.createdAt))
-        .catch(() => []),
-      db.select().from(storesTable).catch(() => []),
+        .orderBy(desc(ordersTable.createdAt)),
+      db.select().from(storesTable),
     ]);
 
     const storeById = new Map<string, any>();
@@ -743,8 +751,10 @@ router.get("/marketplace/orders/mine", async (req: Request, res: Response) => {
       count: mappedOrders.length,
       orders: mappedOrders,
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load buyer orders." });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load buyer orders");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load buyer orders.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -761,8 +771,7 @@ router.get("/marketplace/orders/selling", async (req: Request, res: Response) =>
     const ownedStores = await db
       .select()
       .from(storesTable)
-      .where(or(eq(storesTable.ownerFirebaseUid, verified.uid), eq(storesTable.ownerId, verified.uid)))
-      .catch(() => []);
+      .where(or(eq(storesTable.ownerFirebaseUid, verified.uid), eq(storesTable.ownerId, verified.uid)));
 
     if (ownedStores.length === 0) {
       return res.json({ success: true, count: 0, orders: [] });
@@ -776,8 +785,7 @@ router.get("/marketplace/orders/selling", async (req: Request, res: Response) =>
       .select()
       .from(ordersTable)
       .where(inArray(ordersTable.storeId, storeIds))
-      .orderBy(desc(ordersTable.createdAt))
-      .catch(() => []);
+      .orderBy(desc(ordersTable.createdAt));
 
     const mappedOrders = orders
       .map((order: any) => mapMarketplaceOrderResponse(order, storeById.get(order.storeId)))
@@ -795,8 +803,10 @@ router.get("/marketplace/orders/selling", async (req: Request, res: Response) =>
       count: mappedOrders.length,
       orders: mappedOrders,
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load seller orders." });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to load seller orders");
+    const formatted = formatMarketplaceRouteError(err, "Failed to load seller orders.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -1214,10 +1224,10 @@ router.post("/marketplace/orders/offline", offlineOrderRateLimiter, async (req: 
       success: true,
       order: mapMarketplaceOrderResponse(created, store),
     });
-  } catch (err: any) {
-    return res.status(err?.statusCode || 500).json({
-      error: err?.message || "Failed to place offline order.",
-    });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to place offline order");
+    const formatted = formatMarketplaceRouteError(err, "Failed to place offline order.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -1384,8 +1394,10 @@ router.put("/marketplace/orders/:id/status", async (req: Request, res: Response)
       success: true,
       order: mapMarketplaceOrderResponse(updatedOrder, store),
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to update order." });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to update order status");
+    const formatted = formatMarketplaceRouteError(err, "Failed to update order.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 
@@ -1518,8 +1530,10 @@ router.post("/marketplace/orders/:id/cancel", async (req: Request, res: Response
       success: true,
       order: mapMarketplaceOrderResponse(updatedOrder, store),
     });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to cancel order." });
+  } catch (err: unknown) {
+    logger.error({ err }, "Failed to cancel order");
+    const formatted = formatMarketplaceRouteError(err, "Failed to cancel order.");
+    return res.status(formatted.status).json(formatted.body);
   }
 });
 

@@ -7,6 +7,7 @@ import {
   Bug,
   Building2,
   Eye,
+  FileText,
   Film,
   Globe,
   HelpCircle,
@@ -14,11 +15,13 @@ import {
   LogOut,
   MessageSquare,
   Palette,
+  Scale,
   ShieldBan,
   ShoppingBag,
   Trash2,
   UserPen,
 } from 'lucide-react';
+import type { MemberModerationRecord, ModerationAppeal } from '../../admin/adminLogic';
 import type { BusinessProfile } from '../types/business';
 import type { PushPermissionState } from '../services/notifications';
 import type {
@@ -29,8 +32,14 @@ import type {
   UserProfile,
   VerificationRequest,
 } from '../types/social';
+import { openCookiePreferencesModal } from '../utils/cookieConsentLogic';
 import { resolveCountryOption } from '../utils/countries';
-import type { LegalDocId } from '../utils/legalLogic';
+import type {
+  LegalDocId,
+  PolicyAcceptanceHistoryEntry,
+  PrivacyRequestRecord,
+  PrivacyRequestType,
+} from '../utils/legalLogic';
 import { readMarketplacePrefs } from '../utils/marketplacePrefs';
 import {
   APP_VERSION,
@@ -49,6 +58,7 @@ import { EditProfileScreen } from './settings/EditProfileScreen';
 import { MarketplaceRegionScreen } from './settings/MarketplaceRegionScreen';
 import { MediaPreferencesScreen } from './settings/MediaPreferencesScreen';
 import { NotificationsScreen } from './settings/NotificationsScreen';
+import { PrivacyDataRightsScreen } from './settings/PrivacyDataRightsScreen';
 import { PrivacyScreen } from './settings/PrivacyScreen';
 import { ReportBugScreen } from './settings/ReportBugScreen';
 import { SecuritySignInScreen } from './settings/SecuritySignInScreen';
@@ -115,6 +125,21 @@ interface ProfileSettingsViewProps {
     links: string[],
     documentUrls?: string[]
   ) => Promise<{ ok: boolean; error?: string }>;
+  policyHistory?: PolicyAcceptanceHistoryEntry[];
+  privacyRequests?: PrivacyRequestRecord[];
+  userAppeals?: ModerationAppeal[];
+  memberModeration?: MemberModerationRecord | null;
+  onExportData?: () => Promise<void>;
+  onSubmitPrivacyRequest?: (input: {
+    requestType: PrivacyRequestType;
+    jurisdiction: string;
+    details: string;
+  }) => Promise<PrivacyRequestRecord>;
+  onSubmitAppeal?: (input: {
+    reason: string;
+    reportId?: string;
+    targetId?: string;
+  }) => Promise<ModerationAppeal>;
 }
 
 export function ProfileSettingsView({
@@ -156,6 +181,13 @@ export function ProfileSettingsView({
   userVerificationRequest,
   onSubmitVerificationRequest,
   onResubmitVerificationRequest,
+  policyHistory = [],
+  privacyRequests = [],
+  userAppeals = [],
+  memberModeration = null,
+  onExportData,
+  onSubmitPrivacyRequest,
+  onSubmitAppeal,
 }: ProfileSettingsViewProps) {
   const [localSection, setLocalSection] = useState<SettingsSubRoute>(activeSection);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
@@ -300,6 +332,32 @@ export function ProfileSettingsView({
       <PrivacyScreen
         privateSettings={privateSettings}
         onUpdatePrivateSettings={onUpdatePrivateSettings}
+        onBack={handleSubScreenBack}
+      />
+    );
+  }
+
+  if (currentSection === 'data-rights') {
+    return (
+      <PrivacyDataRightsScreen
+        policyHistory={policyHistory}
+        privacyRequests={privacyRequests}
+        userAppeals={userAppeals}
+        memberModeration={memberModeration}
+        onExportData={
+          onExportData ||
+          (async () => {
+            throw new Error('Data export is unavailable right now.');
+          })
+        }
+        onSubmitPrivacyRequest={
+          onSubmitPrivacyRequest ||
+          (async () => {
+            throw new Error('Privacy requests are unavailable right now.');
+          })
+        }
+        onSubmitAppeal={onSubmitAppeal}
+        onOpenLegal={onOpenLegal}
         onBack={handleSubScreenBack}
       />
     );
@@ -519,6 +577,13 @@ export function ProfileSettingsView({
           onClick={() => openSection('privacy')}
           testId="settings-row-message-privacy"
         />
+        <SettingsRow
+          icon={<Scale className="w-5 h-5" />}
+          label="Data Rights, Export & Appeals"
+          value={privacyRequests.length > 0 ? `${privacyRequests.length} active` : undefined}
+          onClick={() => openSection('data-rights')}
+          testId="settings-row-data-rights"
+        />
       </SettingsSection>
 
       {/* SHOP */}
@@ -620,28 +685,50 @@ export function ProfileSettingsView({
       {onOpenLegal && (
         <div
           data-testid="settings-legal-row"
-          className="px-4 sm:px-5 pt-6 pb-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400"
+          className="px-4 sm:px-5 pt-6 pb-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400"
         >
           <button
             type="button"
             onClick={() => onOpenLegal('terms')}
-            className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+            className="min-h-[36px] inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
           >
-            Terms
+            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Legal Center</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenLegal('privacy')}
             className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
           >
-            Privacy Policy
+            Privacy
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenLegal('cookies')}
+            className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+          >
+            Cookies
           </button>
           <button
             type="button"
             onClick={() => onOpenLegal('guidelines')}
             className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
           >
-            Community Guidelines
+            Community Standards
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenLegal('child-safety')}
+            className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+          >
+            Child Safety
+          </button>
+          <button
+            type="button"
+            onClick={() => openCookiePreferencesModal()}
+            className="min-h-[36px] inline-flex items-center hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+          >
+            Cookie Settings
           </button>
         </div>
       )}

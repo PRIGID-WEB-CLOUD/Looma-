@@ -16,6 +16,7 @@ import type { ThemeMode, UserProfile } from '../types/social';
 import {
   hasRequiredAccountConsent,
   validateAccountCreationConsent,
+  validateAgeEligibility,
   type AccountConsentState,
   type ConsentAuthMethod,
   type LegalDocId,
@@ -198,6 +199,7 @@ export function AuthView({
   const [password, setPassword] = useState('');
 
   const [nameFieldError, setNameFieldError] = useState<string | null>(null);
+  const [dobFieldError, setDobFieldError] = useState<string | null>(null);
   const [emailFieldError, setEmailFieldError] = useState<string | null>(null);
   const [passwordFieldError, setPasswordFieldError] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -207,6 +209,9 @@ export function AuthView({
   const [internalConsent, setInternalConsent] = useState<AccountConsentState>({
     termsAccepted: false,
     privacyAccepted: false,
+    guidelinesAccepted: false,
+    ageConfirmed: false,
+    dateOfBirth: '',
   });
 
   useEffect(() => {
@@ -229,27 +234,32 @@ export function AuthView({
   }, []);
 
   const activeConsent = controlledConsent ?? internalConsent;
-  const isConsentReady = hasRequiredAccountConsent(activeConsent);
+  const dateOfBirth = activeConsent.dateOfBirth || '';
+  const ageEligibility = dateOfBirth
+    ? validateAgeEligibility(dateOfBirth)
+    : null;
+  const isConsentReady =
+    hasRequiredAccountConsent(activeConsent) &&
+    Boolean(ageEligibility?.eligible);
   const isSignedIn = Boolean(firebaseUser);
   const isBusy = authLoading || submittingEmail;
 
-  const setSingleCheckboxConsent = (accepted: boolean) => {
+  const updateConsent = (patch: Partial<AccountConsentState>) => {
     const next: AccountConsentState = {
-      termsAccepted: accepted,
-      privacyAccepted: accepted,
+      ...activeConsent,
+      ...patch,
     };
     if (onConsentChange) {
       onConsentChange(next);
     } else {
       setInternalConsent(next);
     }
-    if (accepted) {
-      setLocalError(null);
-    }
+    setLocalError(null);
   };
 
   const clearErrors = () => {
     setNameFieldError(null);
+    setDobFieldError(null);
     setEmailFieldError(null);
     setPasswordFieldError(null);
     setLocalError(null);
@@ -290,14 +300,27 @@ export function AuthView({
   const displayGeneralError = localError || mappedRemoteErrors.generalError;
 
   const ensureConsentBeforeAuth = (authMethod: ConsentAuthMethod): boolean => {
+    if (mode === 'signup') {
+      const ageCheck = validateAgeEligibility(dateOfBirth);
+      if (!ageCheck.eligible) {
+        setDobFieldError(ageCheck.error);
+        setLocalError(ageCheck.error);
+        return false;
+      }
+    }
     const check = validateAccountCreationConsent({
       mode,
       authMethod,
-      consent: activeConsent,
+      consent: {
+        ...activeConsent,
+        dateOfBirth,
+        ageConfirmed: mode === 'signup' ? Boolean(ageEligibility?.eligible) : undefined,
+      },
     });
     if (!check.allowed) {
       setLocalError(
-        'Please agree to the Terms, Privacy Policy and Community Guidelines to continue.'
+        check.error ||
+          'Please agree to the Terms of Service, Privacy Policy, and Community Standards to continue.'
       );
       return false;
     }
@@ -741,39 +764,91 @@ export function AuthView({
               {/* Main Email & Password Form */}
               <form onSubmit={handleEmailSubmit} noValidate className="space-y-3.5">
                 {mode === 'signup' && (
-                  <div>
-                    <label
-                      htmlFor="auth-display-name"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      Name
-                    </label>
-                    <input
-                      id="auth-display-name"
-                      type="text"
-                      autoComplete="name"
-                      value={displayName}
-                      onChange={(e) => {
-                        setDisplayName(e.target.value);
-                        if (nameFieldError) setNameFieldError(null);
-                      }}
-                      placeholder="Full name"
-                      aria-invalid={Boolean(nameFieldError)}
-                      aria-describedby={nameFieldError ? 'auth-name-error' : undefined}
-                      className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
-                        nameFieldError ? 'border-red-500' : 'border-slate-200'
-                      }`}
-                    />
-                    {nameFieldError && (
-                      <p
-                        id="auth-name-error"
-                        role="alert"
-                        className="mt-1 text-xs font-medium text-red-600"
+                  <>
+                    <div>
+                      <label
+                        htmlFor="auth-display-name"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        {nameFieldError}
-                      </p>
-                    )}
-                  </div>
+                        Name
+                      </label>
+                      <input
+                        id="auth-display-name"
+                        type="text"
+                        autoComplete="name"
+                        value={displayName}
+                        onChange={(e) => {
+                          setDisplayName(e.target.value);
+                          if (nameFieldError) setNameFieldError(null);
+                        }}
+                        placeholder="Full name"
+                        aria-invalid={Boolean(nameFieldError)}
+                        aria-describedby={nameFieldError ? 'auth-name-error' : undefined}
+                        className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent ${
+                          nameFieldError ? 'border-red-500' : 'border-slate-200'
+                        }`}
+                      />
+                      {nameFieldError && (
+                        <p
+                          id="auth-name-error"
+                          role="alert"
+                          className="mt-1 text-xs font-medium text-red-600"
+                        >
+                          {nameFieldError}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="auth-dob"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Date of birth
+                      </label>
+                      <input
+                        id="auth-dob"
+                        data-testid="auth-dob-input"
+                        type="date"
+                        value={dateOfBirth}
+                        max={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => {
+                          const nextDob = e.target.value;
+                          const check = nextDob ? validateAgeEligibility(nextDob) : null;
+                          setDobFieldError(check && !check.eligible ? check.error : null);
+                          updateConsent({
+                            dateOfBirth: nextDob,
+                            ageConfirmed: Boolean(check?.eligible),
+                          });
+                        }}
+                        aria-invalid={Boolean(dobFieldError)}
+                        aria-describedby={dobFieldError ? 'auth-dob-error' : 'auth-dob-hint'}
+                        className={`w-full min-h-[48px] px-4 rounded-xl bg-slate-50 border text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent tabular-nums ${
+                          dobFieldError ? 'border-red-500' : 'border-slate-200'
+                        }`}
+                      />
+                      {dobFieldError ? (
+                        <p
+                          id="auth-dob-error"
+                          role="alert"
+                          className="mt-1 text-xs font-medium text-red-600"
+                        >
+                          {dobFieldError}
+                        </p>
+                      ) : ageEligibility?.requiresRegionalParentalNotice ? (
+                        <p
+                          id="auth-dob-hint"
+                          className="mt-1 text-[11px] text-amber-700 leading-relaxed"
+                        >
+                          In regions where digital consent requires parental permission under age 16 (such as parts of the EU/EEA), please confirm you have a parent or guardian&apos;s consent.
+                        </p>
+                      ) : (
+                        <p id="auth-dob-hint" className="mt-1 text-[11px] text-slate-500">
+                          Required to verify age eligibility (13+). Never shown publicly on your profile.
+                        </p>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 <div>
@@ -862,58 +937,113 @@ export function AuthView({
                   )}
                 </div>
 
-                {/* Sign up mode: One small consent checkbox (no bordered card) */}
+                {/* Sign up mode: Unbundled Terms/Community Standards & Privacy/Cookies checkboxes */}
                 {mode === 'signup' && (
-                  <label
-                    htmlFor="auth-signup-consent"
-                    className="flex items-start gap-2.5 pt-1 cursor-pointer select-none"
-                  >
-                    <input
-                      id="auth-signup-consent"
-                      type="checkbox"
-                      checked={isConsentReady}
-                      onChange={(e) => setSingleCheckboxConsent(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600 shrink-0 cursor-pointer"
-                    />
-                    <span className="text-xs text-slate-600 leading-relaxed">
-                      I agree to the{' '}
-                      <a
-                        href="/terms"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openLegal('terms');
-                        }}
-                        className="font-semibold text-blue-600 hover:underline"
-                      >
-                        Terms
-                      </a>
-                      ,{' '}
-                      <a
-                        href="/privacy"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openLegal('privacy');
-                        }}
-                        className="font-semibold text-blue-600 hover:underline"
-                      >
-                        Privacy Policy
-                      </a>{' '}
-                      and{' '}
-                      <a
-                        href="/guidelines"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openLegal('guidelines');
-                        }}
-                        className="font-semibold text-blue-600 hover:underline"
-                      >
-                        Community Guidelines
-                      </a>
-                    </span>
-                  </label>
+                  <div className="space-y-2.5 pt-1" data-testid="auth-signup-consents">
+                    <label
+                      htmlFor="auth-signup-terms-consent"
+                      className="flex items-start gap-2.5 cursor-pointer select-none"
+                    >
+                      <input
+                        id="auth-signup-terms-consent"
+                        data-testid="auth-consent-terms"
+                        type="checkbox"
+                        checked={Boolean(
+                          activeConsent.termsAccepted &&
+                            activeConsent.guidelinesAccepted !== false
+                        )}
+                        onChange={(e) =>
+                          updateConsent({
+                            termsAccepted: e.target.checked,
+                            guidelinesAccepted: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600 shrink-0 cursor-pointer"
+                      />
+                      <span className="text-xs text-slate-600 leading-relaxed">
+                        I agree to the{' '}
+                        <a
+                          href="/terms"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLegal('terms');
+                          }}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Terms of Service
+                        </a>
+                        ,{' '}
+                        <a
+                          href="/legal/acceptable-use"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLegal('acceptable-use');
+                          }}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Acceptable Use
+                        </a>
+                        , and{' '}
+                        <a
+                          href="/guidelines"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLegal('guidelines');
+                          }}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Community Standards
+                        </a>
+                        .
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="auth-signup-privacy-consent"
+                      className="flex items-start gap-2.5 cursor-pointer select-none"
+                    >
+                      <input
+                        id="auth-signup-privacy-consent"
+                        data-testid="auth-consent-privacy"
+                        type="checkbox"
+                        checked={Boolean(activeConsent.privacyAccepted)}
+                        onChange={(e) =>
+                          updateConsent({ privacyAccepted: e.target.checked })
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600 shrink-0 cursor-pointer"
+                      />
+                      <span className="text-xs text-slate-600 leading-relaxed">
+                        I have read and acknowledge the{' '}
+                        <a
+                          href="/privacy"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLegal('privacy');
+                          }}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Privacy Policy
+                        </a>{' '}
+                        and{' '}
+                        <a
+                          href="/cookies"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openLegal('cookies');
+                          }}
+                          className="font-semibold text-blue-600 hover:underline"
+                        >
+                          Cookie Policy
+                        </a>
+                        .
+                      </span>
+                    </label>
+                  </div>
                 )}
 
                 {/* Large Primary Submit Button */}
@@ -1016,7 +1146,7 @@ export function AuthView({
             </p>
           )}
 
-          <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-500">
             <a
               href="/terms"
               onClick={(e) => {
@@ -1040,6 +1170,17 @@ export function AuthView({
             </a>
             <span aria-hidden="true">&middot;</span>
             <a
+              href="/cookies"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegal('cookies');
+              }}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Cookies
+            </a>
+            <span aria-hidden="true">&middot;</span>
+            <a
               href="/guidelines"
               onClick={(e) => {
                 e.preventDefault();
@@ -1047,7 +1188,18 @@ export function AuthView({
               }}
               className="hover:text-slate-900 transition-colors"
             >
-              Guidelines
+              Community Standards
+            </a>
+            <span aria-hidden="true">&middot;</span>
+            <a
+              href="/legal/child-safety"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegal('child-safety');
+              }}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Child Safety
             </a>
           </div>
         </div>

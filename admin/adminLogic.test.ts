@@ -5,6 +5,7 @@ import {
   ADMIN_ROLE_PERMISSIONS,
   DEFAULT_COMMUNITY_GUIDELINES,
   DEFAULT_FEATURE_FLAGS,
+  REPORT_CATEGORY_OPTIONS,
   appendAuditEntry,
   assignAdminRole,
   computeCategoryBreakdown,
@@ -17,12 +18,15 @@ import {
   filterAdminPosts,
   filterAppeals,
   filterAuditLogs,
+  filterPrivacyRequests,
   filterReports,
   formatAdminRoleLabel,
   formatStorageBytes,
+  getDefaultReportSeverity,
   removeMemberFromChatIds,
   resolveAdminAuthorization,
   reviewAppealDecision,
+  reviewPrivacyRequestDecision,
   reviewVerificationRequestDecision,
   revokeAdminRole,
   setMemberModerationStatus,
@@ -920,6 +924,79 @@ test('staff admin role grants full operator permissions and formatAdminRoleLabel
     assert.deepEqual(grantedStaff.entry.permissions, ADMIN_ROLE_PERMISSIONS.staff);
   }
 });
+
+test('expanded report categories assign critical severity to CSAM/CSAE, sexual exploitation, and self-harm', () => {
+  assert.equal(REPORT_CATEGORY_OPTIONS.length, 18);
+  assert.equal(getDefaultReportSeverity('csam_child_safety'), 'critical');
+  assert.equal(getDefaultReportSeverity('sexual_exploitation'), 'critical');
+  assert.equal(getDefaultReportSeverity('self_harm'), 'critical');
+  assert.equal(getDefaultReportSeverity('violence_threats'), 'high');
+  assert.equal(getDefaultReportSeverity('hate_speech'), 'high');
+  assert.equal(getDefaultReportSeverity('spam'), 'medium');
+});
+
+test('validateLegalConfigInput allows full legal documents up to 40,000 characters', () => {
+  const longBody = '1. Clause Heading\n' + 'A'.repeat(12000);
+  const res = validateLegalConfigInput('terms', '2026-12-18', 'Full production legal policy update.', longBody);
+  assert.equal(res.valid, true);
+
+  const tooLong = validateLegalConfigInput('terms', '2026-12-18', 'Oversized test.', 'B'.repeat(40001));
+  assert.equal(tooLong.valid, false);
+});
+
+test('filterPrivacyRequests and reviewPrivacyRequestDecision sort open DSARs first and enforce rejection notes', () => {
+  const queue = [
+    {
+      id: 'dsar_done',
+      uid: 'u_1',
+      email: 'one@example.com',
+      displayName: 'User One',
+      requestType: 'access' as const,
+      jurisdiction: 'Ghana (Act 843)',
+      details: 'Please provide copy of all account records.',
+      status: 'completed' as const,
+      reviewerUid: 'u_admin',
+      reviewerNote: 'Export delivered.',
+      createdAtMs: 5000,
+      updatedAtMs: 6000,
+    },
+    {
+      id: 'dsar_new',
+      uid: 'u_2',
+      email: 'two@example.com',
+      displayName: 'User Two',
+      requestType: 'deletion' as const,
+      jurisdiction: 'EU / EEA (GDPR)',
+      details: 'Please erase my personal data under GDPR Art. 17.',
+      status: 'submitted' as const,
+      reviewerUid: '',
+      reviewerNote: '',
+      createdAtMs: 7000,
+      updatedAtMs: 7000,
+    },
+  ];
+
+  const sorted = filterPrivacyRequests(queue, 'all');
+  assert.deepEqual(sorted.map((r) => r.id), ['dsar_new', 'dsar_done']);
+
+  const badReject = reviewPrivacyRequestDecision(queue, 'dsar_new', 'rejected', 'u_admin', '');
+  assert.equal(badReject.ok, false);
+
+  const moved = reviewPrivacyRequestDecision(
+    queue,
+    'dsar_new',
+    'in_review',
+    'u_admin',
+    'Identity verified; gathering records.',
+    9000
+  );
+  assert.equal(moved.ok, true);
+  if (moved.ok) {
+    assert.equal(moved.updated.status, 'in_review');
+    assert.equal(moved.updated.reviewerUid, 'u_admin');
+  }
+});
+
 
 
 

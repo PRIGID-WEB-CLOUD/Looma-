@@ -112,6 +112,7 @@ export interface Post {
   category: PostCategory;
   likesCount: number;
   commentsCount: number;
+  edited?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -331,5 +332,60 @@ export interface VerificationRequest {
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export type PodcastVisibility = 'public' | 'private';
+
+export type PodcastRoomStatus = 'live' | 'ended';
+
+export type PodcastRole = 'host' | 'speaker' | 'listener';
+
+export type PodcastReactionEmoji = '❤️' | '🔥' | '👏' | '😂' | '🙌';
+
+export interface PodcastRoom {
+  id: string;
+  title: string;
+  topic: string;
+  visibility: PodcastVisibility;
+  status: PodcastRoomStatus;
+  hostUid: string;
+  hostName: string;
+  hostHandle: string;
+  hostAvatar: string;
+  hostVerified?: boolean;
+  inviteCode?: string;
+  speakerCount: number;
+  listenerCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  endedAtMs?: number | null;
+}
+
+export interface PodcastParticipant {
+  roomId: string;
+  uid: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string;
+  isVerified?: boolean;
+  role: PodcastRole;
+  handRaised: boolean;
+  isMuted: boolean;
+  cfSessionId: string;
+  audioTrackName: string;
+  state: 'joined' | 'left';
+  inviteCode?: string;
+  joinedAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface PodcastReaction {
+  id: string;
+  roomId: string;
+  senderUid: string;
+  senderName: string;
+  emoji: PodcastReactionEmoji;
+  createdAtMs: number;
+}
+
 
 
