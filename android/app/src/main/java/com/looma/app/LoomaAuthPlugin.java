@@ -50,7 +50,6 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -377,7 +376,7 @@ public class LoomaAuthPlugin extends Plugin {
                         googleIdTokenCredential = GoogleIdTokenCredential.createFrom(
                             credential.getData()
                         );
-                    } catch (GoogleIdTokenParsingException ex) {
+                    } catch (Exception ex) {
                         call.reject("Unable to parse Google ID token credential.", ex);
                         return;
                     }
