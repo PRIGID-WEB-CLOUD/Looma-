@@ -203,7 +203,9 @@ export function AuthView({
   const [emailFieldError, setEmailFieldError] = useState<string | null>(null);
   const [passwordFieldError, setPasswordFieldError] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [submittingEmail, setSubmittingEmail] = useState(false);
+  const [activeAuthMethod, setActiveAuthMethod] = useState<
+    'email' | 'google' | 'apple' | null
+  >(null);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
 
   const [internalConsent, setInternalConsent] = useState<AccountConsentState>({
@@ -233,6 +235,12 @@ export function AuthView({
     return () => window.removeEventListener('popstate', syncFromLocation);
   }, []);
 
+  useEffect(() => {
+    if (firebaseUser) {
+      setActiveAuthMethod(null);
+    }
+  }, [firebaseUser]);
+
   const activeConsent = controlledConsent ?? internalConsent;
   const dateOfBirth = activeConsent.dateOfBirth || '';
   const ageEligibility = dateOfBirth
@@ -242,7 +250,10 @@ export function AuthView({
     hasRequiredAccountConsent(activeConsent) &&
     Boolean(ageEligibility?.eligible);
   const isSignedIn = Boolean(firebaseUser);
-  const isBusy = authLoading || submittingEmail;
+  const isEmailBusy = activeAuthMethod === 'email';
+  const isGoogleBusy = activeAuthMethod === 'google';
+  const isAppleBusy = activeAuthMethod === 'apple';
+  const isBusy = activeAuthMethod !== null || authLoading;
 
   const updateConsent = (patch: Partial<AccountConsentState>) => {
     const next: AccountConsentState = {
@@ -328,12 +339,14 @@ export function AuthView({
   };
 
   const handleGoogleAction = async () => {
+    if (isBusy) return;
     clearErrors();
     if (mode === 'signup' && !registrationsOpen) {
       setLocalError('New registrations are currently paused by administrators.');
       return;
     }
     if (!ensureConsentBeforeAuth('google')) return;
+    setActiveAuthMethod('google');
     try {
       await onLoginGoogle({
         isSignup: mode === 'signup',
@@ -343,16 +356,20 @@ export function AuthView({
       setLocalError(
         err instanceof Error ? err.message : 'Google authentication failed.'
       );
+    } finally {
+      setActiveAuthMethod((current) => (current === 'google' ? null : current));
     }
   };
 
   const handleAppleAction = async () => {
+    if (isBusy) return;
     clearErrors();
     if (mode === 'signup' && !registrationsOpen) {
       setLocalError('New registrations are currently paused by administrators.');
       return;
     }
     if (!ensureConsentBeforeAuth('apple')) return;
+    setActiveAuthMethod('apple');
     try {
       await onLoginApple({
         isSignup: mode === 'signup',
@@ -362,11 +379,14 @@ export function AuthView({
       setLocalError(
         err instanceof Error ? err.message : 'Apple authentication failed.'
       );
+    } finally {
+      setActiveAuthMethod((current) => (current === 'apple' ? null : current));
     }
   };
 
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     clearErrors();
 
     if (mode === 'signup' && !registrationsOpen) {
@@ -399,7 +419,7 @@ export function AuthView({
     if (hasValidationError) return;
     if (!ensureConsentBeforeAuth('email')) return;
 
-    setSubmittingEmail(true);
+    setActiveAuthMethod('email');
     try {
       if (mode === 'signin') {
         await onLoginEmail(cleanEmail, password);
@@ -413,7 +433,7 @@ export function AuthView({
       if (classified.passwordError) setPasswordFieldError(classified.passwordError);
       if (classified.generalError) setLocalError(classified.generalError);
     } finally {
-      setSubmittingEmail(false);
+      setActiveAuthMethod((current) => (current === 'email' ? null : current));
     }
   };
 
@@ -1049,20 +1069,21 @@ export function AuthView({
                 {/* Large Primary Submit Button */}
                 <button
                   type="submit"
+                  aria-busy={isEmailBusy}
                   disabled={
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
                   className="w-full min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
-                  {isBusy && (
+                  {isEmailBusy && (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
                   )}
                   <span>
                     {mode === 'signin'
-                      ? isBusy
+                      ? isEmailBusy
                         ? 'Logging in...'
                         : 'Log in'
-                      : isBusy
+                      : isEmailBusy
                         ? 'Creating account...'
                         : 'Create account'}
                   </span>
@@ -1101,25 +1122,43 @@ export function AuthView({
                 <button
                   type="button"
                   aria-label="Continue with Google"
+                  aria-busy={isGoogleBusy}
+                  data-testid="auth-social-google"
                   disabled={
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
                   onClick={handleGoogleAction}
                   className="w-12 h-12 rounded-full border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs"
                 >
-                  <GoogleMark />
+                  {isGoogleBusy ? (
+                    <Loader2
+                      className="w-5 h-5 animate-spin text-blue-600"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <GoogleMark />
+                  )}
                 </button>
 
                 <button
                   type="button"
                   aria-label="Continue with Apple"
+                  aria-busy={isAppleBusy}
+                  data-testid="auth-social-apple"
                   disabled={
                     mode === 'signin' ? isBusy : isSignupActionDisabled
                   }
                   onClick={handleAppleAction}
                   className="w-12 h-12 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs"
                 >
-                  <AppleMark />
+                  {isAppleBusy ? (
+                    <Loader2
+                      className="w-5 h-5 animate-spin text-slate-900"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <AppleMark />
+                  )}
                 </button>
               </div>
             </div>

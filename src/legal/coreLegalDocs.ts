@@ -444,7 +444,7 @@ export const CORE_LEGAL_DOCS: Record<
         number: '04',
         title: 'Voluntary Identity & Business Verification',
         paragraphs: [
-          'Eligible personal creators and Business Profiles may apply for a Verified badge through Profile Settings by submitting a reason, reference links, and (where requested) supporting documentation. Verification confirms authenticity and notability/business legitimacy; it does not imply Looma’s endorsement of a user’s views or products.',
+          'Eligible personal creators may apply for a Verified badge in Settings > Help > Verification status (and Business Profiles through Business Settings) by submitting a reason, reference links, and (where requested) supporting documentation. Verification confirms authenticity and notability/business legitimacy; it does not imply Looma’s endorsement of a user’s views or products.',
           'Verification badges may be revoked without prior notice if obtained through forged documents, if the account changes identity/ownership deceptively, or following serious policy violations.',
         ],
       },

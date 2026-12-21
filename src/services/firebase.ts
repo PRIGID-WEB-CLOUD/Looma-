@@ -442,6 +442,28 @@ export async function completePendingNativeMobileAuth(): Promise<User | null> {
   return redeemMobileAuthCallbackUrl(callbackUrl, saved.state);
 }
 
+function withAuthTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function signInWithNativeMobileBrowser(
   provider: MobileAuthProvider
 ): Promise<User> {
@@ -459,16 +481,27 @@ async function signInWithNativeMobileBrowser(
 
   return new Promise<User>((resolve, reject) => {
     let settled = false;
+    let browserOpened = false;
+    let leftForeground = false;
     let listenerHandle: LoomaAuthListenerHandle | null = null;
     let returnCancelTimer: ReturnType<typeof setTimeout> | null = null;
+    let overallTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanup = () => {
       if (returnCancelTimer) {
         clearTimeout(returnCancelTimer);
         returnCancelTimer = null;
       }
+      if (overallTimeoutTimer) {
+        clearTimeout(overallTimeoutTimer);
+        overallTimeoutTimer = null;
+      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', handleWindowBlur);
+        window.removeEventListener('focus', handleWindowFocus);
       }
       if (listenerHandle) {
         void Promise.resolve(listenerHandle.remove()).catch(() => {});
@@ -491,8 +524,8 @@ async function signInWithNativeMobileBrowser(
       reject(err instanceof Error ? err : new Error(String(err)));
     };
 
-    const handleVisibilityChange = () => {
-      if (settled || document.visibilityState !== 'visible') return;
+    const scheduleReturnCancel = () => {
+      if (settled || !browserOpened) return;
       if (returnCancelTimer) clearTimeout(returnCancelTimer);
       returnCancelTimer = setTimeout(() => {
         if (!settled) {
@@ -500,6 +533,33 @@ async function signInWithNativeMobileBrowser(
         }
       }, 2500);
     };
+
+    const handleWindowBlur = () => {
+      leftForeground = true;
+    };
+
+    const handleWindowFocus = () => {
+      if (!settled && browserOpened && leftForeground) {
+        scheduleReturnCancel();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (settled) return;
+      if (document.visibilityState !== 'visible') {
+        leftForeground = true;
+        return;
+      }
+      scheduleReturnCancel();
+    };
+
+    overallTimeoutTimer = setTimeout(() => {
+      if (!settled) {
+        finishReject(
+          new Error(`${providerLabel} sign-in timed out. Please try again.`)
+        );
+      }
+    }, 90_000);
 
     Promise.resolve(
       plugin.addListener('authCallback', (event) => {
@@ -522,7 +582,13 @@ async function signInWithNativeMobileBrowser(
         if (typeof document !== 'undefined') {
           document.addEventListener('visibilitychange', handleVisibilityChange);
         }
-        return plugin.openAuthBrowser({ url: browserUrl });
+        if (typeof window !== 'undefined') {
+          window.addEventListener('blur', handleWindowBlur);
+          window.addEventListener('focus', handleWindowFocus);
+        }
+        return plugin.openAuthBrowser({ url: browserUrl }).then(() => {
+          browserOpened = true;
+        });
       })
       .catch(finishReject);
   });
@@ -538,7 +604,11 @@ async function signInWithNativeGoogleSdk(): Promise<User> {
 
   let rawResult: NativeGoogleSignInPluginResult;
   try {
-    rawResult = await plugin.signInWithGoogleNative();
+    rawResult = await withAuthTimeout(
+      plugin.signInWithGoogleNative(),
+      45_000,
+      'Google sign-in timed out. Please try again.'
+    );
   } catch (err) {
     throw new Error(mapNativeGoogleAuthError(err));
   }
@@ -549,7 +619,11 @@ async function signInWithNativeGoogleSdk(): Promise<User> {
   }
 
   const credential = GoogleAuthProvider.credential(parsed.idToken);
-  const result = await signInWithCredential(auth, credential);
+  const result = await withAuthTimeout(
+    signInWithCredential(auth, credential),
+    30_000,
+    'Completing Google sign-in timed out. Please check your connection and try again.'
+  );
   clearPendingMobileAuthState();
   return result.user;
 }
@@ -559,7 +633,11 @@ export async function signInWithGoogle(): Promise<User> {
   if (strategy === 'native-sdk') {
     return signInWithNativeGoogleSdk();
   }
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await withAuthTimeout(
+    signInWithPopup(auth, googleProvider),
+    60_000,
+    'Google sign-in timed out. If the sign-in window was closed or blocked, please try again.'
+  );
   return result.user;
 }
 
@@ -567,7 +645,11 @@ export async function signInWithApple(): Promise<User> {
   if (isCapacitorNativeApp()) {
     return signInWithNativeMobileBrowser('apple');
   }
-  const result = await signInWithPopup(auth, appleProvider);
+  const result = await withAuthTimeout(
+    signInWithPopup(auth, appleProvider),
+    60_000,
+    'Apple sign-in timed out. If the sign-in window was closed or blocked, please try again.'
+  );
   return result.user;
 }
 

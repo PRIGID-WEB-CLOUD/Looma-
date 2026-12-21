@@ -3314,12 +3314,14 @@ export function useSocialStore() {
       setAuthLoading(true);
       try {
         await signInWithGoogle();
+        return true;
       } catch (err) {
         const msg =
           err instanceof Error
             ? err.message
             : 'Google sign-in popup was closed or blocked.';
         setAuthError(msg);
+        return false;
       } finally {
         setAuthLoading(false);
       }
@@ -3350,12 +3352,14 @@ export function useSocialStore() {
       setAuthLoading(true);
       try {
         await signInWithApple();
+        return true;
       } catch (err) {
         const msg =
           err instanceof Error
             ? err.message
             : 'Apple sign-in popup was closed or blocked.';
         setAuthError(msg);
+        return false;
       } finally {
         setAuthLoading(false);
       }

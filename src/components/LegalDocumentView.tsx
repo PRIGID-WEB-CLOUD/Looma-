@@ -1,18 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Cookie,
-  FileText,
   Mail,
-  Menu,
   Moon,
-  Printer,
+  MoreVertical,
   Search,
-  Shield,
   Sun,
   X,
 } from 'lucide-react';
@@ -29,7 +25,6 @@ import {
   type LegalConfigInput,
   type LegalDocId,
 } from '../utils/legalLogic';
-import { LoomaLogo } from './LoomaLogo';
 
 interface LegalDocumentViewProps {
   activeDocId: LegalDocId;
@@ -45,17 +40,11 @@ interface LegalDocumentViewProps {
   onAcceptAndReturn?: () => void;
 }
 
-const QUICK_NAV_DOCS: LegalDocId[] = [
-  'terms',
-  'privacy',
-  'cookies',
-  'guidelines',
-  'child-safety',
-  'business',
-  'advertising',
-];
-
-function SeverityLabel({ severity }: { severity: CommunityGuidelineCategoryRule['severity'] }) {
+function SeverityLabel({
+  severity,
+}: {
+  severity: CommunityGuidelineCategoryRule['severity'];
+}) {
   const colorClass =
     severity === 'critical'
       ? 'text-red-700 dark:text-red-400'
@@ -68,7 +57,7 @@ function SeverityLabel({ severity }: { severity: CommunityGuidelineCategoryRule[
       : severity === 'high'
         ? 'High Severity'
         : 'Standard Enforcement';
-  return <span className={`text-xs font-semibold ${colorClass}`}>{text}</span>;
+  return <span className={`text-sm font-semibold ${colorClass}`}>{text}</span>;
 }
 
 export function LegalDocumentView({
@@ -84,11 +73,17 @@ export function LegalDocumentView({
   onBack,
   onAcceptAndReturn,
 }: LegalDocumentViewProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [allPoliciesOpen, setAllPoliciesOpen] = useState(false);
+  const [jumpToSectionOpen, setJumpToSectionOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [guidelineFilter, setGuidelineFilter] = useState<'all' | 'critical' | 'high' | 'medium'>('all');
-  const [expandedGuidelineId, setExpandedGuidelineId] = useState<string | null>('harassment-bullying');
+  const [guidelineFilter, setGuidelineFilter] = useState<
+    'all' | 'critical' | 'high' | 'medium'
+  >('all');
+  const [expandedGuidelineId, setExpandedGuidelineId] = useState<string | null>(
+    'harassment-bullying'
+  );
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeConfig =
     activeDocId === 'terms'
@@ -100,6 +95,53 @@ export function LegalDocumentView({
           : null;
 
   const doc = buildLiveLegalDocument(activeDocId, activeConfig);
+
+  useEffect(() => {
+    setJumpToSectionOpen(false);
+    setMenuOpen(false);
+  }, [activeDocId]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (
+        menuContainerRef.current &&
+        event.target instanceof Node &&
+        !menuContainerRef.current.contains(event.target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!allPoliciesOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAllPoliciesOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [allPoliciesOpen]);
 
   const searchResults = useMemo(() => {
     const trimmed = searchQuery.trim();
@@ -120,288 +162,214 @@ export function LegalDocumentView({
 
   const handleSelectDocument = (docId: LegalDocId) => {
     onSelectDoc(docId);
-    setMobileNavOpen(false);
+    setAllPoliciesOpen(false);
+    setSearchQuery('');
+    setJumpToSectionOpen(false);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  const handleCopyLink = async () => {
-    if (typeof window === 'undefined') return;
-    const url = `${window.location.origin}${doc.path}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      // Clipboard unavailable in restricted context
-    }
-  };
-
-  const handlePrint = () => {
-    if (typeof window !== 'undefined') {
-      window.print();
+  const handleJumpToSection = (elementId: string) => {
+    setJumpToSectionOpen(false);
+    if (typeof document !== 'undefined') {
+      const target = document.getElementById(elementId);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   };
 
   const currentDocIndex = ALL_LEGAL_DOC_IDS.indexOf(activeDocId);
-  const prevDocId = currentDocIndex > 0 ? ALL_LEGAL_DOC_IDS[currentDocIndex - 1] : null;
+  const prevDocId =
+    currentDocIndex > 0 ? ALL_LEGAL_DOC_IDS[currentDocIndex - 1] : null;
   const nextDocId =
     currentDocIndex >= 0 && currentDocIndex < ALL_LEGAL_DOC_IDS.length - 1
       ? ALL_LEGAL_DOC_IDS[currentDocIndex + 1]
       : null;
 
-  const renderSidebarNavigation = () => (
-    <div className="space-y-4">
-      <div className="relative">
-        <Search
-          className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-          aria-hidden="true"
-        />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search 22 policies & rules..."
-          aria-label="Search Looma legal documents"
-          data-testid="legal-search-input"
-          className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
-        />
-      </div>
-
-      {searchResults ? (
-        <div className="space-y-1.5" data-testid="legal-search-results">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-            {searchResults.length} matching {searchResults.length === 1 ? 'document' : 'documents'}
-          </p>
-          {searchResults.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
-              No legal documents matched &ldquo;{searchQuery.trim()}&rdquo;.
-            </p>
-          ) : (
-            <div className="space-y-1">
-              {searchResults.map((hit) => {
-                const isActive = hit.docId === activeDocId;
-                return (
-                  <button
-                    key={hit.docId}
-                    type="button"
-                    onClick={() => handleSelectDocument(hit.docId)}
-                    className={`w-full text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
-                      isActive
-                        ? 'border-blue-600/40 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                        : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <p className="text-xs font-semibold">{hit.title}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
-                      {hit.matchedExcerpt}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : (
-        <nav aria-label="Legal and policy library" className="space-y-4">
-          {LEGAL_CATEGORIES.map((category) => (
-            <div key={category.id} className="space-y-1">
-              <p className="px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {category.label}
-              </p>
-              <ul className="space-y-0.5">
-                {category.docIds.map((id) => {
-                  const item = LEGAL_DOCUMENTS[id];
-                  const isActive = id === activeDocId;
-                  return (
-                    <li key={id}>
-                      <button
-                        type="button"
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => handleSelectDocument(id)}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                          isActive
-                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 font-medium'
-                        }`}
-                      >
-                        <span className="truncate">{item.title}</span>
-                        {isActive && (
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </nav>
-      )}
-    </div>
-  );
-
   return (
     <div
       data-testid="legal-document-page"
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors looma-stage-enter"
+      className="min-h-[100dvh] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors"
     >
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md print:hidden">
-        <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 md:px-8 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Single Slim Sticky Header */}
+      <header
+        data-testid="legal-slim-header"
+        className="sticky top-0 z-30 pt-[var(--looma-safe-top,0px)] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md print:hidden"
+      >
+        <div className="max-w-3xl mx-auto h-14 px-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Go back"
+            data-testid="legal-back-button"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          </button>
+
+          <span
+            data-testid="legal-header-title"
+            className="flex-1 min-w-0 font-display text-base font-semibold text-slate-900 dark:text-white truncate"
+          >
+            {doc.title}
+          </span>
+
+          <div ref={menuContainerRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={onBack}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="More options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              data-testid="legal-overflow-menu-button"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Back</span>
-            </button>
-            <LoomaLogo />
-            <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
-              /
-            </span>
-            <span className="hidden md:inline text-xs font-semibold text-slate-600 dark:text-slate-400 truncate">
-              Legal &amp; Trust Center
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-              aria-expanded={mobileNavOpen}
-              aria-label="Browse all 22 legal documents"
-              className="lg:hidden min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {mobileNavOpen ? (
-                <X className="w-4 h-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <Menu className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
-              <span>Policies ({ALL_LEGAL_DOC_IDS.length})</span>
+              <MoreVertical className="w-5 h-5" aria-hidden="true" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => openCookiePreferencesModal()}
-              className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Cookie className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Cookie Preferences</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSetTheme(theme === 'dark' ? 'light' : 'dark')}
-              aria-label={
-                theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
-              }
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Moon className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Horizontal Quick Links Strip */}
-        <div className="border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50">
-          <div className="max-w-7xl mx-auto px-4 md:px-8 py-2 flex items-center gap-4 overflow-x-auto no-scrollbar">
-            {QUICK_NAV_DOCS.map((id) => {
-              const item = LEGAL_DOCUMENTS[id];
-              const isActive = id === activeDocId;
-              return (
+            {menuOpen && (
+              <div
+                role="menu"
+                data-testid="legal-overflow-menu"
+                className="absolute right-0 mt-1.5 w-56 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg py-1.5 z-40"
+              >
                 <button
-                  key={id}
                   type="button"
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => handleSelectDocument(id)}
-                  className={`text-xs whitespace-nowrap py-1 border-b-2 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'border-blue-600 dark:border-blue-400 text-blue-700 dark:text-blue-300 font-semibold'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
-                  }`}
+                  role="menuitem"
+                  data-testid="legal-menu-cookies"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openCookiePreferencesModal();
+                  }}
+                  className="w-full min-h-[44px] px-4 text-left text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-3 cursor-pointer"
                 >
-                  {item.shortTitle}
+                  <Cookie className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                  <span>Cookie Preferences</span>
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="legal-menu-theme"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSetTheme(theme === 'dark' ? 'light' : 'dark');
+                  }}
+                  className="w-full min-h-[44px] px-4 text-left text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-3 cursor-pointer"
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Mobile Full Policy Directory Drawer */}
-      {mobileNavOpen && (
-        <div className="lg:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-4 print:hidden">
-          {renderSidebarNavigation()}
-        </div>
-      )}
+      {/* Main Full-Width Reading Surface (16px horizontal padding, no card border) */}
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 pt-6 pb-[calc(2.5rem+var(--looma-safe-bottom,0px))]">
+        <article className="space-y-6 min-w-0">
+          {/* Document Title & Metadata */}
+          <header className="space-y-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{activeCategoryMeta?.label || 'Looma Legal'}</span>
+              <span aria-hidden="true"> · </span>
+              <span>Version {doc.version}</span>
+              <span aria-hidden="true"> · </span>
+              <span>Effective {doc.effectiveDate}</span>
+            </p>
 
-      {/* Main Content Grid */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 md:px-8 py-6 md:py-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Desktop Policy Library Sidebar */}
-        <aside
-          aria-label="Policy directory"
-          className="hidden lg:block lg:col-span-3 space-y-5 lg:sticky lg:top-28 print:hidden"
-        >
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 max-h-[calc(100vh-8.5rem)] overflow-y-auto">
-            {renderSidebarNavigation()}
-          </div>
-        </aside>
-
-        {/* Primary Legal Document Reading Surface */}
-        <article className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8 space-y-8 min-w-0">
-          <header className="pb-6 border-b border-slate-200/80 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>{activeCategoryMeta?.label || 'Looma Legal'}</span>
-                <span aria-hidden="true"> · </span>
-                <span>Version {doc.version}</span>
-                <span aria-hidden="true"> · </span>
-                <span>Effective {doc.effectiveDate}</span>
-              </p>
-
-              <div className="flex items-center gap-1.5 print:hidden">
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedLink ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Print</span>
-                </button>
-              </div>
-            </div>
-
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
+            <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight text-balance">
               {doc.title}
             </h1>
 
-            <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 leading-relaxed max-w-[68ch]">
+            {/* All policies row directly under the title */}
+            <div className="pt-1 print:hidden">
+              <button
+                type="button"
+                data-testid="legal-all-policies-row"
+                onClick={() => setAllPoliciesOpen(true)}
+                className="w-full min-h-[48px] py-3 border-y border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-left text-[16px] leading-[1.6] font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+              >
+                <span>All policies</span>
+                <ChevronRight
+                  className="w-5 h-5 text-slate-400 shrink-0"
+                  aria-hidden="true"
+                />
+              </button>
+
+              {/* Collapsed Jump to section row at top */}
+              <div className="border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  data-testid="legal-jump-to-section-row"
+                  aria-expanded={jumpToSectionOpen}
+                  aria-controls="legal-jump-to-section-list"
+                  onClick={() => setJumpToSectionOpen((prev) => !prev)}
+                  className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left text-[16px] leading-[1.6] font-medium text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                >
+                  <span>Jump to section</span>
+                  <ChevronDown
+                    className={`w-5 h-5 text-slate-400 shrink-0 transition-transform ${
+                      jumpToSectionOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {jumpToSectionOpen && (
+                  <nav
+                    id="legal-jump-to-section-list"
+                    aria-label="Document sections"
+                    className="pb-3 space-y-1"
+                  >
+                    {doc.sections.map((section) => (
+                      <a
+                        key={section.id}
+                        href={`#legal-${section.id}`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          handleJumpToSection(`legal-${section.id}`);
+                        }}
+                        className="min-h-[44px] py-2 flex items-baseline gap-2.5 text-[16px] leading-[1.6] text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                      >
+                        <span className="font-semibold tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                          {section.number}.
+                        </span>
+                        <span>{section.title}</span>
+                      </a>
+                    ))}
+                    {doc.guidelineCategories && doc.guidelineCategories.length > 0 && (
+                      <a
+                        href="#legal-community-categories"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          handleJumpToSection('legal-community-categories');
+                        }}
+                        className="min-h-[44px] py-2 flex items-center text-[16px] leading-[1.6] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Category-by-Category Rules ({doc.guidelineCategories.length})
+                      </a>
+                    )}
+                  </nav>
+                )}
+              </div>
+            </div>
+
+            <p className="pt-2 text-[16px] leading-[1.6] text-slate-600 dark:text-slate-300">
               {doc.summary}
             </p>
 
             {doc.jurisdictionNote && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1 leading-relaxed max-w-[68ch]">
-                <strong className="font-semibold text-slate-700 dark:text-slate-300">
+              <p className="text-[16px] leading-[1.6] text-slate-600 dark:text-slate-400">
+                <strong className="font-semibold text-slate-900 dark:text-slate-200">
                   Jurisdictional Scope:{' '}
                 </strong>
                 {doc.jurisdictionNote}
@@ -410,14 +378,14 @@ export function LegalDocumentView({
           </header>
 
           {/* Standard Policy Sections */}
-          <div className="space-y-8">
+          <div className="space-y-8 pt-2">
             {doc.sections.map((section) => (
               <section
                 key={section.id}
                 id={`legal-${section.id}`}
-                className="scroll-mt-28 space-y-3"
+                className="scroll-mt-20 space-y-3"
               >
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                <h2 className="font-display text-[20px] leading-[1.35] font-bold text-slate-900 dark:text-white">
                   <span className="text-blue-600 dark:text-blue-400 tabular-nums mr-2">
                     {section.number}.
                   </span>
@@ -427,22 +395,22 @@ export function LegalDocumentView({
                 {section.paragraphs.map((paragraph, idx) => (
                   <p
                     key={idx}
-                    className="text-sm sm:text-[15px] text-slate-700 dark:text-slate-300 leading-relaxed max-w-[68ch]"
+                    className="text-[16px] leading-[1.6] text-slate-700 dark:text-slate-300"
                   >
                     {paragraph}
                   </p>
                 ))}
 
                 {section.bullets && section.bullets.length > 0 && (
-                  <ul className="space-y-2 pt-1 max-w-[68ch]">
+                  <ul className="space-y-2.5 pt-1">
                     {section.bullets.map((bullet, idx) => (
                       <li
                         key={idx}
-                        className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed"
+                        className="flex items-start gap-3 text-[16px] leading-[1.6] text-slate-700 dark:text-slate-300"
                       >
                         <span
                           aria-hidden="true"
-                          className="mt-2 w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"
+                          className="mt-[10px] w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"
                         />
                         <span>{bullet}</span>
                       </li>
@@ -458,22 +426,20 @@ export function LegalDocumentView({
             <section
               id="legal-community-categories"
               data-testid="community-standards-categories"
-              className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-5 scroll-mt-28"
+              className="pt-8 border-t border-slate-200 dark:border-slate-800 space-y-5 scroll-mt-20"
             >
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                    Category-by-Category Rules ({doc.guidelineCategories.length} Categories)
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Every category details what is prohibited, what is permitted, examples of violations, enforcement actions, and applicable exceptions.
-                  </p>
-                </div>
+              <div className="space-y-3">
+                <h2 className="font-display text-[20px] leading-[1.35] font-bold text-slate-900 dark:text-white">
+                  Category-by-Category Rules ({doc.guidelineCategories.length} Categories)
+                </h2>
+                <p className="text-[16px] leading-[1.6] text-slate-600 dark:text-slate-300">
+                  Every category details what is prohibited, what is permitted, examples of violations, enforcement actions, and applicable exceptions.
+                </p>
 
                 <div
                   role="tablist"
                   aria-label="Filter community standards by severity"
-                  className="flex items-center gap-1 border border-slate-200 dark:border-slate-800 rounded-xl p-1 bg-slate-50 dark:bg-slate-950 shrink-0 self-start"
+                  className="inline-flex flex-wrap items-center gap-1 border border-slate-200 dark:border-slate-800 rounded-xl p-1 bg-slate-50 dark:bg-slate-900"
                 >
                   {(
                     [
@@ -489,7 +455,7 @@ export function LegalDocumentView({
                       role="tab"
                       aria-selected={guidelineFilter === tab.id}
                       onClick={() => setGuidelineFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         guidelineFilter === tab.id
                           ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -501,15 +467,11 @@ export function LegalDocumentView({
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
                 {filteredGuidelines.map((cat) => {
                   const isOpen = expandedGuidelineId === cat.id;
                   return (
-                    <div
-                      key={cat.id}
-                      id={`guideline-cat-${cat.id}`}
-                      className="bg-white dark:bg-slate-900"
-                    >
+                    <div key={cat.id} id={`guideline-cat-${cat.id}`}>
                       <button
                         type="button"
                         aria-expanded={isOpen}
@@ -518,24 +480,27 @@ export function LegalDocumentView({
                             prev === cat.id ? null : cat.id
                           )
                         }
-                        className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        className="w-full min-h-[52px] py-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold tabular-nums text-blue-600 dark:text-blue-400">
+                            <span className="text-sm font-bold tabular-nums text-blue-600 dark:text-blue-400">
                               {cat.number}
                             </span>
-                            <span className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white">
+                            <span className="text-[16px] leading-[1.4] font-bold text-slate-900 dark:text-white">
                               {cat.title}
                             </span>
-                            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                            <span
+                              aria-hidden="true"
+                              className="text-slate-300 dark:text-slate-700"
+                            >
                               ·
                             </span>
                             <SeverityLabel severity={cat.severity} />
                           </div>
                         </div>
                         <ChevronDown
-                          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                          className={`w-5 h-5 text-slate-400 shrink-0 transition-transform ${
                             isOpen ? 'rotate-180' : ''
                           }`}
                           aria-hidden="true"
@@ -543,15 +508,18 @@ export function LegalDocumentView({
                       </button>
 
                       {isOpen && (
-                        <div className="px-4 sm:px-5 pb-5 pt-1 space-y-4 border-t border-slate-100 dark:border-slate-800/80 text-xs sm:text-sm">
+                        <div className="pb-5 pt-1 space-y-5 text-[16px] leading-[1.6]">
                           <div>
-                            <h3 className="font-semibold text-red-700 dark:text-red-400 mb-1.5">
+                            <h3 className="font-semibold text-red-700 dark:text-red-400 mb-2">
                               What Is Prohibited
                             </h3>
-                            <ul className="space-y-1.5 text-slate-700 dark:text-slate-300">
+                            <ul className="space-y-2 text-slate-700 dark:text-slate-300">
                               {cat.prohibited.map((item, idx) => (
-                                <li key={idx} className="flex items-start gap-2">
-                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
+                                <li key={idx} className="flex items-start gap-3">
+                                  <span
+                                    className="mt-[10px] w-1.5 h-1.5 rounded-full bg-red-500 shrink-0"
+                                    aria-hidden="true"
+                                  />
                                   <span>{item}</span>
                                 </li>
                               ))}
@@ -559,13 +527,16 @@ export function LegalDocumentView({
                           </div>
 
                           <div>
-                            <h3 className="font-semibold text-emerald-700 dark:text-emerald-400 mb-1.5">
+                            <h3 className="font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
                               What Is Permitted
                             </h3>
-                            <ul className="space-y-1.5 text-slate-700 dark:text-slate-300">
+                            <ul className="space-y-2 text-slate-700 dark:text-slate-300">
                               {cat.permitted.map((item, idx) => (
-                                <li key={idx} className="flex items-start gap-2">
-                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                                <li key={idx} className="flex items-start gap-3">
+                                  <span
+                                    className="mt-[10px] w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                                    aria-hidden="true"
+                                  />
                                   <span>{item}</span>
                                 </li>
                               ))}
@@ -573,13 +544,16 @@ export function LegalDocumentView({
                           </div>
 
                           <div>
-                            <h3 className="font-semibold text-slate-900 dark:text-slate-200 mb-1.5">
+                            <h3 className="font-semibold text-slate-900 dark:text-slate-200 mb-2">
                               Examples of Violations
                             </h3>
-                            <ul className="space-y-1.5 text-slate-600 dark:text-slate-400">
+                            <ul className="space-y-2 text-slate-600 dark:text-slate-400">
                               {cat.examples.map((item, idx) => (
-                                <li key={idx} className="flex items-start gap-2">
-                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
+                                <li key={idx} className="flex items-start gap-3">
+                                  <span
+                                    className="mt-[10px] w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
                                   <span>{item}</span>
                                 </li>
                               ))}
@@ -587,13 +561,16 @@ export function LegalDocumentView({
                           </div>
 
                           <div>
-                            <h3 className="font-semibold text-slate-900 dark:text-slate-200 mb-1.5">
+                            <h3 className="font-semibold text-slate-900 dark:text-slate-200 mb-2">
                               Enforcement Actions
                             </h3>
-                            <ul className="space-y-1.5 text-slate-700 dark:text-slate-300">
+                            <ul className="space-y-2 text-slate-700 dark:text-slate-300">
                               {cat.enforcementActions.map((item, idx) => (
-                                <li key={idx} className="flex items-start gap-2">
-                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0" aria-hidden="true" />
+                                <li key={idx} className="flex items-start gap-3">
+                                  <span
+                                    className="mt-[10px] w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
                                   <span>{item}</span>
                                 </li>
                               ))}
@@ -601,7 +578,7 @@ export function LegalDocumentView({
                           </div>
 
                           <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
-                            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                            <p className="text-slate-600 dark:text-slate-400">
                               <strong className="font-semibold text-slate-900 dark:text-slate-200">
                                 Exceptions &amp; Context:{' '}
                               </strong>
@@ -617,130 +594,226 @@ export function LegalDocumentView({
             </section>
           )}
 
-          {/* Previous / Next Document & Auth Return Actions */}
-          <footer className="pt-6 border-t border-slate-200/80 dark:border-slate-800 space-y-5 print:hidden">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {prevDocId ? (
+          {/* Footer: Stacked Prev/Next buttons, normal-size Cookie link, single Legal & Safety Contact at bottom */}
+          <footer
+            data-testid="legal-document-footer"
+            className="pt-8 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-6 print:hidden"
+          >
+            {fromAuthSignup && onAcceptAndReturn && (
+              <button
+                type="button"
+                onClick={onAcceptAndReturn}
+                className="w-full min-h-[48px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-[16px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Check className="w-5 h-5" aria-hidden="true" />
+                <span>
+                  {consentAlreadyAccepted
+                    ? 'Accepted · Return to Sign Up'
+                    : 'Accept & Return to Sign Up'}
+                </span>
+              </button>
+            )}
+
+            <div className="flex flex-col gap-3">
+              {prevDocId && (
                 <button
                   type="button"
+                  data-testid="legal-prev-policy"
                   onClick={() => handleSelectDocument(prevDocId)}
-                  className="text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                  className="w-full min-h-[56px] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 text-left transition-colors cursor-pointer"
                 >
-                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
                     Previous policy
                   </span>
-                  <span className="block text-xs font-semibold text-slate-900 dark:text-white mt-0.5 truncate">
+                  <span className="block text-[16px] leading-[1.4] font-semibold text-slate-900 dark:text-white mt-0.5">
                     {LEGAL_DOCUMENTS[prevDocId].title}
                   </span>
                 </button>
-              ) : (
-                <div />
               )}
+
               {nextDocId && (
                 <button
                   type="button"
+                  data-testid="legal-next-policy"
                   onClick={() => handleSelectDocument(nextDocId)}
-                  className="text-left sm:text-right p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                  className="w-full min-h-[56px] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 text-left transition-colors cursor-pointer"
                 >
-                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
                     Next policy
                   </span>
-                  <span className="block text-xs font-semibold text-slate-900 dark:text-white mt-0.5 truncate">
+                  <span className="block text-[16px] leading-[1.4] font-semibold text-slate-900 dark:text-white mt-0.5">
                     {LEGAL_DOCUMENTS[nextDocId].title}
                   </span>
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
               <button
                 type="button"
+                data-testid="legal-manage-cookies-link"
                 onClick={() => openCookiePreferencesModal()}
-                className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline cursor-pointer"
+                className="min-h-[44px] inline-flex items-center text-[16px] leading-[1.6] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               >
                 Manage Cookie &amp; Ad Preferences
               </button>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                {fromAuthSignup && onAcceptAndReturn && (
-                  <button
-                    type="button"
-                    onClick={onAcceptAndReturn}
-                    className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Check className="w-4 h-4" aria-hidden="true" />
-                    <span>
-                      {consentAlreadyAccepted
-                        ? 'Accepted · Return to Sign Up'
-                        : 'Accept & Return to Sign Up'}
-                    </span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  {fromAuthSignup ? 'Back to Auth' : 'Close'}
-                </button>
-              </div>
-            </div>
-          </footer>
-        </article>
-
-        {/* Right Table of Contents & Legal Contact Rail */}
-        <aside
-          aria-label="On this page"
-          className="lg:col-span-3 space-y-4 lg:sticky lg:top-28 print:hidden"
-        >
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-              <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              <span>On This Page</span>
             </div>
 
-            <nav aria-label="Document sections" className="space-y-1">
-              {doc.sections.map((section) => (
-                <a
-                  key={section.id}
-                  href={`#legal-${section.id}`}
-                  className="block py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  <span className="font-semibold tabular-nums text-slate-400 dark:text-slate-500 mr-1.5">
-                    {section.number}.
-                  </span>
-                  <span>{section.title}</span>
-                </a>
-              ))}
-              {doc.guidelineCategories && doc.guidelineCategories.length > 0 && (
-                <a
-                  href="#legal-community-categories"
-                  className="block py-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  16 Rule Categories ↓
-                </a>
-              )}
-            </nav>
-
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
-                <Shield className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
-                <span>Legal &amp; Safety Contact</span>
-              </div>
-              <p className="leading-relaxed">
+            <div
+              data-testid="legal-safety-contact"
+              className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-2"
+            >
+              <h2 className="font-display text-[16px] font-semibold text-slate-900 dark:text-white">
+                Legal &amp; Safety Contact
+              </h2>
+              <p className="text-[16px] leading-[1.6] text-slate-600 dark:text-slate-400">
                 For privacy requests, copyright notices, safety escalations, or legal inquiries:
               </p>
               <a
                 href={`mailto:${LEGAL_CONTACT_EMAIL}`}
-                className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline break-all font-medium"
+                className="min-h-[44px] inline-flex items-center gap-2 text-[16px] leading-[1.6] text-blue-600 dark:text-blue-400 hover:underline break-all font-medium"
               >
-                <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{LEGAL_CONTACT_EMAIL}</span>
               </a>
             </div>
-          </div>
-        </aside>
+          </footer>
+        </article>
       </main>
+
+      {/* Full-Screen All Policies Modal */}
+      {allPoliciesOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="All policies"
+          data-testid="legal-all-policies-dialog"
+          className="fixed inset-0 z-[60] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col print:hidden"
+        >
+          <div className="pt-[var(--looma-safe-top,0px)] border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0">
+            <div className="max-w-3xl mx-auto h-14 px-2 flex items-center justify-between gap-2">
+              <span className="pl-2 font-display text-lg font-bold text-slate-900 dark:text-white">
+                All policies
+              </span>
+              <button
+                type="button"
+                onClick={() => setAllPoliciesOpen(false)}
+                aria-label="Close all policies"
+                data-testid="legal-all-policies-close"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-3xl mx-auto px-4 pt-4 pb-[calc(2rem+var(--looma-safe-bottom,0px))] space-y-6">
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Search ${ALL_LEGAL_DOC_IDS.length} policies...`}
+                  aria-label="Search Looma legal documents"
+                  data-testid="legal-search-input"
+                  className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[16px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              {searchResults ? (
+                <div className="space-y-2" data-testid="legal-search-results">
+                  <p className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                    {searchResults.length} matching{' '}
+                    {searchResults.length === 1 ? 'policy' : 'policies'}
+                  </p>
+                  {searchResults.length === 0 ? (
+                    <p className="text-[16px] leading-[1.6] text-slate-500 dark:text-slate-400 py-4">
+                      No policies matched &ldquo;{searchQuery.trim()}&rdquo;.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {searchResults.map((hit) => {
+                        const isActive = hit.docId === activeDocId;
+                        return (
+                          <button
+                            key={hit.docId}
+                            type="button"
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => handleSelectDocument(hit.docId)}
+                            className={`w-full min-h-[52px] text-left px-4 py-3 rounded-xl transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                              isActive
+                                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                : 'hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[16px] font-semibold leading-snug">
+                                {hit.title}
+                              </p>
+                              <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
+                                {hit.matchedExcerpt}
+                              </p>
+                            </div>
+                            {isActive && (
+                              <Check
+                                className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <nav aria-label="All Looma policies" className="space-y-6">
+                  {LEGAL_CATEGORIES.map((category) => (
+                    <div key={category.id} className="space-y-1.5">
+                      <p className="px-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {category.label}
+                      </p>
+                      <ul className="space-y-1">
+                        {category.docIds.map((id) => {
+                          const item = LEGAL_DOCUMENTS[id];
+                          const isActive = id === activeDocId;
+                          return (
+                            <li key={id}>
+                              <button
+                                type="button"
+                                aria-current={isActive ? 'page' : undefined}
+                                onClick={() => handleSelectDocument(id)}
+                                className={`w-full min-h-[48px] text-left px-3.5 py-2.5 rounded-xl text-[16px] leading-[1.4] transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                                  isActive
+                                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
+                                    : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 font-medium'
+                                }`}
+                              >
+                                <span>{item.title}</span>
+                                {isActive && (
+                                  <Check
+                                    className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </nav>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

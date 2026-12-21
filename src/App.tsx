@@ -351,7 +351,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const isUserAdmin = Boolean(
     store.firebaseUser?.email && isAllowlistedAdminEmail(store.firebaseUser.email)
   );
-  const legalReturnPathRef = useRef<string>('/');
+  const legalReturnPathRef = useRef<string | null>(null);
+  const legalReturnTabRef = useRef<TabId | null>(null);
+  const legalReturnAuthModeRef = useRef<AuthMode | null>(null);
   const pendingProtectedPathRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -809,11 +811,15 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     const barTheme = isOnAuthSurface ? 'light' : store.theme;
     const pageBgColor = isOnAuthSurface
       ? '#FFFFFF'
-      : store.theme === 'dark'
-        ? '#080C14'
-        : '#F8F9FC';
+      : activeLegalDoc
+        ? store.theme === 'dark'
+          ? '#020617'
+          : '#FFFFFF'
+        : store.theme === 'dark'
+          ? '#080C14'
+          : '#F8F9FC';
     void syncSystemBarsAndSafeArea(barTheme, pageBgColor);
-  }, [isOnAuthSurface, store.theme, isAudioRoomExpanded]);
+  }, [isOnAuthSurface, activeLegalDoc, store.theme, isAudioRoomExpanded]);
 
   // Keep workspace activeTab & URL sub-params aligned and block personal-only routes/deep links in Business mode
   useEffect(() => {
@@ -1216,27 +1222,49 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   }, [activeTab, selectedPublicProfile?.uid, store.isLocalAutostart]);
 
   const openLegalDocument = (docId: LegalDocId) => {
-    if (typeof window !== 'undefined') {
-      const currentLegal = parseLegalRoute(
-        window.location.pathname,
-        window.location.search
-      );
-      if (!currentLegal) {
-        legalReturnPathRef.current =
-          `${window.location.pathname}${window.location.search}` || '/';
-      }
+    const alreadyOnLegal =
+      typeof window !== 'undefined' &&
+      Boolean(parseLegalRoute(window.location.pathname, window.location.search));
+    if (typeof window !== 'undefined' && !alreadyOnLegal) {
+      const currentPath = `${window.location.pathname}${window.location.search}` || '/';
+      legalReturnPathRef.current = currentPath;
+      legalReturnTabRef.current = activeTab;
+      legalReturnAuthModeRef.current = authMode;
     }
-    navigateToPath(getLegalRoutePath(docId));
+    navigateToPath(getLegalRoutePath(docId), alreadyOnLegal);
   };
 
   const closeLegalDocument = () => {
+    const savedReturnPath = legalReturnPathRef.current;
+    const savedReturnTab = legalReturnTabRef.current;
+    const savedReturnAuthMode = legalReturnAuthModeRef.current;
+    legalReturnPathRef.current = null;
+    legalReturnTabRef.current = null;
+    legalReturnAuthModeRef.current = null;
+
+    if (!store.isAuthorized && savedReturnAuthMode) {
+      setAuthMode(savedReturnAuthMode);
+    } else if (store.isAuthorized && savedReturnTab) {
+      setActiveTab(savedReturnTab);
+    }
+
     if (typeof window !== 'undefined') {
       const currentLegal = parseLegalRoute(
         window.location.pathname,
         window.location.search
       );
       if (currentLegal) {
-        const target = legalReturnPathRef.current || '/';
+        const fallbackTarget = store.isAuthorized
+          ? savedReturnTab
+            ? getTabRoutePath(savedReturnTab)
+            : '/feed'
+          : savedReturnAuthMode === 'signup'
+            ? '/signup'
+            : '/auth';
+        const target =
+          savedReturnPath && !parseLegalRoute(savedReturnPath.split('?')[0] || '/', '')
+            ? savedReturnPath
+            : fallbackTarget;
         navigateToPath(target);
         return;
       }
@@ -1713,12 +1741,12 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           theme={store.theme}
           onSetTheme={store.setThemeExplicit}
           onLoginGoogle={async (options) => {
-            await store.loginWithGoogle(options);
-            navigateAfterAuthentication();
+            const ok = await store.loginWithGoogle(options);
+            if (ok) navigateAfterAuthentication();
           }}
           onLoginApple={async (options) => {
-            await store.loginWithApple(options);
-            navigateAfterAuthentication();
+            const ok = await store.loginWithApple(options);
+            if (ok) navigateAfterAuthentication();
           }}
           onLoginEmail={async (email, pass) => {
             await store.loginWithEmail(email, pass);
