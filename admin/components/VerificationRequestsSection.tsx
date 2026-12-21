@@ -12,10 +12,11 @@ import {
 } from 'lucide-react';
 import { Avatar } from '../../src/components/Avatar';
 import { VerifiedBadge } from '../../src/components/VerifiedBadge';
-import type {
-  VerificationDecision,
-  VerificationRequest,
-  VerificationRequestStatus,
+import {
+  sanitizeAdminExternalUrl,
+  type VerificationDecision,
+  type VerificationRequest,
+  type VerificationRequestStatus,
 } from '../adminLogic';
 
 interface VerificationRequestsSectionProps {
@@ -245,18 +246,31 @@ export function VerificationRequestsSection({
                       Reference Links
                     </p>
                     <div className="flex flex-col gap-1.5">
-                      {req.links.map((link, idx) => (
-                        <a
-                          key={idx}
-                          href={link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline break-all"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>{link}</span>
-                        </a>
-                      ))}
+                      {req.links.map((link, idx) => {
+                        const safeHref = sanitizeAdminExternalUrl(link);
+                        if (!safeHref) {
+                          return (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1.5 text-xs text-slate-400 break-all"
+                            >
+                              Blocked invalid URL
+                            </span>
+                          );
+                        }
+                        return (
+                          <a
+                            key={idx}
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline break-all"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{safeHref}</span>
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -267,18 +281,34 @@ export function VerificationRequestsSection({
                       Supporting Documents ({req.documentUrls.length})
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {req.documentUrls.map((docUrl, idx) => (
-                        <a
-                          key={idx}
-                          href={docUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>Document #{idx + 1}</span>
-                        </a>
-                      ))}
+                      {req.documentUrls.map((docUrl, idx) => {
+                        const safeDocHref = sanitizeAdminExternalUrl(docUrl, {
+                          allowRelativeStorage: true,
+                        });
+                        if (!safeDocHref) {
+                          return (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-400"
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Document #{idx + 1} (Blocked URL)</span>
+                            </span>
+                          );
+                        }
+                        return (
+                          <a
+                            key={idx}
+                            href={safeDocHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Document #{idx + 1}</span>
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

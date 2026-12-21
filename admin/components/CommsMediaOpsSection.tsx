@@ -15,6 +15,7 @@ import type { ChatThread, UserProfile } from '../../src/types/social';
 import { formatRelativeTime } from '../../src/utils/socialLogic';
 import {
   formatStorageBytes,
+  sanitizeAdminExternalUrl,
   type AdminCallRoomSummary,
   type R2MediaObjectItem,
 } from '../adminLogic';
@@ -559,15 +560,23 @@ export function CommsMediaOpsSection({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Inspect</span>
-                      </a>
+                      {(() => {
+                        const safeInspectUrl = sanitizeAdminExternalUrl(item.url, {
+                          allowRelativeStorage: true,
+                        });
+                        if (!safeInspectUrl) return null;
+                        return (
+                          <a
+                            href={safeInspectUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Inspect</span>
+                          </a>
+                        );
+                      })()}
 
                       {confirming ? (
                         <div className="inline-flex items-center gap-1.5">

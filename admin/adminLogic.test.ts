@@ -23,12 +23,17 @@ import {
   formatAdminRoleLabel,
   formatStorageBytes,
   getDefaultReportSeverity,
+  hasAdminPermission,
+  isSafeAdminMediaUrl,
+  isStaffAdminRole,
   removeMemberFromChatIds,
   resolveAdminAuthorization,
+  resolveEffectiveAdminRole,
   reviewAppealDecision,
   reviewPrivacyRequestDecision,
   reviewVerificationRequestDecision,
   revokeAdminRole,
+  sanitizeAdminExternalUrl,
   setMemberModerationStatus,
   sortVerificationRequests,
   toggleHiddenPostId,
@@ -996,6 +1001,122 @@ test('filterPrivacyRequests and reviewPrivacyRequestDecision sort open DSARs fir
     assert.equal(moved.updated.reviewerUid, 'u_admin');
   }
 });
+
+test('admin role resolution and permission checks block privilege escalation by analysts and moderators', () => {
+  const roles: AdminRoleEntry[] = [
+    {
+      uid: 'u_analyst',
+      email: 'analyst@looma.app',
+      displayName: 'Read-Only Analyst',
+      role: 'analyst',
+      permissions: [...ADMIN_ROLE_PERMISSIONS.analyst],
+      grantedBy: 'u_staff',
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      uid: 'u_mod',
+      email: 'mod@looma.app',
+      displayName: 'Community Mod',
+      role: 'moderator',
+      permissions: [...ADMIN_ROLE_PERMISSIONS.moderator],
+      grantedBy: 'u_staff',
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      uid: 'u_staff',
+      email: 'staff@looma.app',
+      displayName: 'Staff Lead',
+      role: 'staff',
+      permissions: [...ADMIN_ROLE_PERMISSIONS.staff],
+      grantedBy: 'u_staff',
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+  ];
+
+  const analystRole = resolveEffectiveAdminRole('ok-admin-doc', roles, 'u_analyst', 'analyst');
+  assert.equal(analystRole, 'analyst');
+  assert.equal(isStaffAdminRole(analystRole), false);
+  assert.equal(hasAdminPermission(analystRole, 'roles.assign'), false);
+  assert.equal(hasAdminPermission(analystRole, 'users.manage'), false);
+  assert.equal(hasAdminPermission(analystRole, 'content.moderate'), false);
+  assert.equal(hasAdminPermission(analystRole, 'flags.toggle'), false);
+  assert.equal(hasAdminPermission(analystRole, 'system.ops'), true);
+
+  const modRole = resolveEffectiveAdminRole('ok-admin-doc', roles, 'u_mod', 'moderator');
+  assert.equal(modRole, 'moderator');
+  assert.equal(isStaffAdminRole(modRole), false);
+  assert.equal(hasAdminPermission(modRole, 'content.moderate'), true);
+  assert.equal(hasAdminPermission(modRole, 'reports.resolve'), true);
+  assert.equal(hasAdminPermission(modRole, 'roles.assign'), false);
+  assert.equal(hasAdminPermission(modRole, 'flags.toggle'), false);
+  assert.equal(hasAdminPermission(modRole, 'guidelines.edit'), false);
+
+  const staffRole = resolveEffectiveAdminRole('ok-admin-doc', roles, 'u_staff', 'staff');
+  assert.equal(staffRole, 'staff');
+  assert.equal(isStaffAdminRole(staffRole), true);
+  assert.equal(hasAdminPermission(staffRole, 'roles.assign'), true);
+  assert.equal(hasAdminPermission(staffRole, 'flags.toggle'), true);
+
+  // Unknown doc without loaded role fails closed
+  assert.equal(resolveEffectiveAdminRole('ok-admin-doc', [], 'u_unknown', null), null);
+  // Allowlisted bootstrap operator resolves to staff
+  assert.equal(resolveEffectiveAdminRole('ok-allowlist', [], 'u_bootstrap', null), 'staff');
+});
+
+test('sanitizeAdminExternalUrl and validateProfileSanitizeInput block javascript:, vbscript:, SVG XSS, and path traversal', () => {
+  assert.equal(sanitizeAdminExternalUrl('javascript:alert(document.cookie)'), null);
+  assert.equal(sanitizeAdminExternalUrl('JAVASCRIPT:alert(1)'), null);
+  assert.equal(sanitizeAdminExternalUrl('vbscript:msgbox(1)'), null);
+  assert.equal(sanitizeAdminExternalUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeAdminExternalUrl('//evil.example/phish'), null);
+  assert.equal(sanitizeAdminExternalUrl('https://looma.app/verify\nmalicious'), null);
+  assert.equal(
+    sanitizeAdminExternalUrl('/api/storage/uploads/u1/doc.pdf', { allowRelativeStorage: false }),
+    null
+  );
+  assert.equal(
+    sanitizeAdminExternalUrl('/api/storage/uploads/u1/../secret.pdf', { allowRelativeStorage: true }),
+    null
+  );
+  assert.equal(
+    sanitizeAdminExternalUrl('/api/storage/uploads/u1/doc.pdf', { allowRelativeStorage: true }),
+    '/api/storage/uploads/u1/doc.pdf'
+  );
+  assert.equal(
+    sanitizeAdminExternalUrl('https://looma.app/press'),
+    'https://looma.app/press'
+  );
+
+  // Media URL safety
+  assert.equal(isSafeAdminMediaUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeAdminMediaUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), false);
+  assert.equal(isSafeAdminMediaUrl('data:text/html;base64,PHNjcmlwdD4='), false);
+  assert.equal(isSafeAdminMediaUrl('//evil.example/x.png'), false);
+  assert.equal(isSafeAdminMediaUrl('/api/storage/uploads/u1/avatar.jpg'), true);
+  assert.equal(isSafeAdminMediaUrl('data:image/png;base64,iVBORw0KGgo='), true);
+
+  const xssAvatar = validateProfileSanitizeInput({
+    displayName: 'Alice',
+    handle: 'alice_ok',
+    bio: 'Bio text',
+    location: 'Accra',
+    avatarUrl: 'javascript:alert(1)',
+  });
+  assert.equal(xssAvatar.valid, false);
+
+  const svgAvatar = validateProfileSanitizeInput({
+    displayName: 'Alice',
+    handle: 'alice_ok',
+    bio: 'Bio text',
+    location: 'Accra',
+    avatarUrl: 'data:image/svg+xml;base64,PHN2Zy8+',
+  });
+  assert.equal(svgAvatar.valid, false);
+});
+
 
 
 

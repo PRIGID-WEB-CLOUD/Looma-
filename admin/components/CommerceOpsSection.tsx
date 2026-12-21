@@ -40,6 +40,7 @@ import {
 } from '../../src/services/marketplaceCatalogAssets';
 import { formatRelativeTime } from '../../src/utils/socialLogic';
 import { VerifiedBadge } from '../../src/components/VerifiedBadge';
+import { sanitizeAdminExternalUrl } from '../adminLogic';
 
 interface CommerceOpsSectionProps {
   currentProfile: UserProfile;
@@ -569,17 +570,21 @@ export function CommerceOpsSection({
             <span>Sync Proxy</span>
           </button>
 
-          {proxyStatus?.adminDashboardUrl && (
-            <a
-              href={proxyStatus.adminDashboardUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Ecommerce Dashboard</span>
-            </a>
-          )}
+          {(() => {
+            const safeDashboardUrl = sanitizeAdminExternalUrl(proxyStatus?.adminDashboardUrl);
+            if (!safeDashboardUrl) return null;
+            return (
+              <a
+                href={safeDashboardUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ecommerce Dashboard</span>
+              </a>
+            );
+          })()}
 
           <button
             type="button"

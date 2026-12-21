@@ -1,0 +1,28 @@
+import java.net.URI
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+// Route Maven Central requests through Google's official Maven Central mirror in CI
+// to prevent HTTP 429 rate-limit failures from shared GitHub Actions runner IPs.
+def googleMavenCentralMirror = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+
+def redirectMavenCentral = { repos ->
+    repos.all { repo ->
+        if (repo instanceof MavenArtifactRepository) {
+            def currentUrl = repo.url?.toString() ?: ''
+            if (currentUrl.startsWith('https://repo.maven.apache.org/maven2') ||
+                currentUrl.startsWith('https://repo1.maven.org/maven2')) {
+                repo.setUrl(googleMavenCentralMirror)
+            }
+        }
+    }
+}
+
+gradle.settingsEvaluated { settings ->
+    redirectMavenCentral(settings.pluginManagement.repositories)
+    redirectMavenCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects { project ->
+    redirectMavenCentral(project.buildscript.repositories)
+    redirectMavenCentral(project.repositories)
+}

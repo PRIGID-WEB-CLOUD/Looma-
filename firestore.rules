@@ -27,18 +27,39 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'prigidwebcloud@gmail.com',
+          'prigidholdings@gmail.com',
+          'pocketmoofficial@gmail.com'
+        ];
+    }
+
+    function hasAdminRoleDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isStaffAdmin() {
+      return isBootstrapAdmin()
+        || (
+          hasAdminRoleDoc()
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['staff', 'super_admin']
+        );
+    }
+
+    function isModeratorOrStaff() {
+      return isBootstrapAdmin()
+        || (
+          hasAdminRoleDoc()
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['staff', 'super_admin', 'moderator']
+        );
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        (
-          request.auth.token.email is string
-          && request.auth.token.email.lower() in [
-            'prigidwebcloud@gmail.com',
-            'prigidholdings@gmail.com',
-            'pocketmoofficial@gmail.com'
-          ]
-        )
-        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrapAdmin() || hasAdminRoleDoc();
     }
 
     function isValidId(id) {
@@ -719,7 +740,11 @@ service cloud.firestore {
         && (!('documentUrls' in data) || (
           data.documentUrls is list
           && data.documentUrls.size() <= 5
-          && (data.documentUrls.size() == 0 || isValidDocumentUrl(data.documentUrls[0]))
+          && (data.documentUrls.size() <= 0 || isValidDocumentUrl(data.documentUrls[0]))
+          && (data.documentUrls.size() <= 1 || isValidDocumentUrl(data.documentUrls[1]))
+          && (data.documentUrls.size() <= 2 || isValidDocumentUrl(data.documentUrls[2]))
+          && (data.documentUrls.size() <= 3 || isValidDocumentUrl(data.documentUrls[3]))
+          && (data.documentUrls.size() <= 4 || isValidDocumentUrl(data.documentUrls[4]))
         ))
         && data.status in ['pending', 'under_review', 'approved', 'rejected', 'more_info_required']
         && data.reviewerUid is string && data.reviewerUid.size() <= 128
@@ -1148,7 +1173,7 @@ service cloud.firestore {
         && isValidId(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == userId
-        && (!('isVerified' in incoming()) || incoming().isVerified == false || isAdmin())
+        && (!('isVerified' in incoming()) || incoming().isVerified == false || isModeratorOrStaff())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if (
@@ -1162,7 +1187,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           !incoming().diff(existing()).affectedKeys().hasAny(['isVerified'])
-          || isAdmin()
+          || isModeratorOrStaff()
         )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'handle', 'bio', 'avatarUrl', 'location',
@@ -1171,7 +1196,7 @@ service cloud.firestore {
           'profileVisibility', 'messagePrivacy', 'updatedAt'
         ])
       ) || (
-        isAdmin()
+        isModeratorOrStaff()
         && isValidId(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
@@ -1185,7 +1210,7 @@ service cloud.firestore {
         ])
       );
       allow delete: if (isVerifiedUser() && isOwner(userId) && isValidId(userId))
-        || (isAdmin() && isValidId(userId) && userId != request.auth.uid);
+        || (isStaffAdmin() && isValidId(userId) && userId != request.auth.uid);
 
       match /private/{docId} {
         allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
@@ -1251,7 +1276,7 @@ service cloud.firestore {
           && (
             (isOwner(userId) && incoming().actorId == request.auth.uid)
             || (incoming().type in ['like', 'comment', 'follow', 'mention', 'call'] && incoming().actorId == request.auth.uid)
-            || isAdmin()
+            || isModeratorOrStaff()
           )
           && isValidId(userId)
           && isValidId(notificationId)
@@ -1350,7 +1375,7 @@ service cloud.firestore {
             && (
               !('authorVerified' in incoming())
               || incoming().authorVerified == false
-              || isAdmin()
+              || isModeratorOrStaff()
               || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isVerified == true
             )
           )
@@ -1364,7 +1389,7 @@ service cloud.firestore {
             && (
               !('authorVerified' in incoming())
               || incoming().authorVerified == false
-              || isAdmin()
+              || isModeratorOrStaff()
               || get(/databases/$(database)/documents/businessProfiles/$(incoming().businessProfileId)).data.verified == true
             )
           )
@@ -1390,7 +1415,7 @@ service cloud.firestore {
                 && 'businessProfileId' in existing()
                 && canPublishBusinessPost(existing().businessProfileId)
               )
-              || isAdmin()
+              || isModeratorOrStaff()
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'caption', 'imageUrl', 'videoUrl', 'audioUrl', 'linkUrl',
@@ -1434,7 +1459,7 @@ service cloud.firestore {
             && 'businessProfileId' in existing()
             && canPublishBusinessPost(existing().businessProfileId)
           )
-          || isAdmin()
+          || isModeratorOrStaff()
         );
 
       match /likes/{userId} {
@@ -1472,7 +1497,7 @@ service cloud.firestore {
               && (
                 !('authorVerified' in incoming())
                 || incoming().authorVerified == false
-                || isAdmin()
+                || isModeratorOrStaff()
                 || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isVerified == true
               )
             )
@@ -1485,7 +1510,7 @@ service cloud.firestore {
               && (
                 !('authorVerified' in incoming())
                 || incoming().authorVerified == false
-                || isAdmin()
+                || isModeratorOrStaff()
                 || get(/databases/$(database)/documents/businessProfiles/$(incoming().businessProfileId)).data.verified == true
               )
             )
@@ -1511,7 +1536,7 @@ service cloud.firestore {
                   && 'businessProfileId' in existing()
                   && canPublishBusinessPost(existing().businessProfileId)
                 )
-                || isAdmin()
+                || isModeratorOrStaff()
               )
               && incoming().edited == true
               && incoming().updatedAt == request.time
@@ -1555,7 +1580,7 @@ service cloud.firestore {
               && 'businessProfileId' in get(/databases/$(database)/documents/posts/$(postId)).data
               && canPublishBusinessPost(get(/databases/$(database)/documents/posts/$(postId)).data.businessProfileId)
             )
-            || isAdmin()
+            || isModeratorOrStaff()
           );
 
         match /likes/{userId} {
@@ -1606,7 +1631,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(chatId)
         && isValidChatThread(incoming())
-        && (request.auth.uid in existing().memberIds || isAdmin())
+        && (request.auth.uid in existing().memberIds || isModeratorOrStaff())
         && incoming().id == existing().id
         && incoming().isGroup == existing().isGroup
         && incoming().createdAt == existing().createdAt
@@ -1650,7 +1675,7 @@ service cloud.firestore {
           )
           // Action 3: Platform administrator moderates abusive group thread metadata/membership
           || (
-            isAdmin()
+            isModeratorOrStaff()
             && incoming().memberIds.size() >= 1
             && incoming().memberIds.size() <= 10
             && (!('adminIds' in incoming()) || incoming().memberIds.hasAll(incoming().adminIds))
@@ -1659,7 +1684,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isAdmin() && isValidId(chatId);
+      allow delete: if isModeratorOrStaff() && isValidId(chatId);
 
       match /messages/{messageId} {
         allow get: if isVerifiedUser()
@@ -1681,7 +1706,7 @@ service cloud.firestore {
           && isValidId(chatId)
           && isValidId(messageId)
           && (
-            isAdmin()
+            isModeratorOrStaff()
             || (
               existing().senderId == request.auth.uid
               && request.auth.uid in existing().memberIds
@@ -1758,7 +1783,7 @@ service cloud.firestore {
             && (
               !('authorVerified' in incoming())
               || incoming().authorVerified == false
-              || isAdmin()
+              || isModeratorOrStaff()
               || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isVerified == true
             )
           )
@@ -1772,7 +1797,7 @@ service cloud.firestore {
             && (
               !('authorVerified' in incoming())
               || incoming().authorVerified == false
-              || isAdmin()
+              || isModeratorOrStaff()
               || get(/databases/$(database)/documents/businessProfiles/$(incoming().businessProfileId)).data.verified == true
             )
           )
@@ -1788,7 +1813,7 @@ service cloud.firestore {
             && 'businessProfileId' in existing()
             && canPublishBusinessPost(existing().businessProfileId)
           )
-          || isAdmin()
+          || isModeratorOrStaff()
         );
     }
 
@@ -1808,7 +1833,8 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['online', 'lastSeenAtMs', 'updatedAt']);
-      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+      allow delete: if (isVerifiedUser() && isOwner(userId) && isValidId(userId))
+        || (isStaffAdmin() && isValidId(userId));
     }
 
     match /calls/{callId} {
@@ -1826,7 +1852,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(callId)
         && isValidCallRoom(incoming())
-        && (request.auth.uid in existing().memberIds || isAdmin())
+        && (request.auth.uid in existing().memberIds || isModeratorOrStaff())
         && !(existing().status in ['ended', 'declined', 'cancelled', 'no_answer'])
         && incoming().id == existing().id
         && incoming().chatId == existing().chatId
@@ -1835,7 +1861,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredAt', 'endedAt', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(callId);
+      allow delete: if isModeratorOrStaff() && isValidId(callId);
 
       match /peers/{peerUid} {
         allow get: if isVerifiedUser()
@@ -1880,60 +1906,60 @@ service cloud.firestore {
         && incoming().tag == tagId
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(tagId);
+      allow delete: if isModeratorOrStaff() && isValidId(tagId);
     }
 
     match /categories/{categoryId} {
       allow get: if isSignedIn() && isValidId(categoryId);
       allow list: if isSignedIn();
-      allow create: if isAdmin()
+      allow create: if isModeratorOrStaff()
         && isValidId(categoryId)
         && isValidPostCategory(incoming())
         && incoming().id == categoryId
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(categoryId)
         && isValidPostCategory(incoming())
         && incoming().id == existing().id
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(categoryId);
+      allow delete: if isModeratorOrStaff() && isValidId(categoryId);
     }
 
     // --- Platform Administration Collections ---
     match /admins/{adminUid} {
       allow get: if isVerifiedUser() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow create: if isStaffAdmin()
         && isValidId(adminUid)
         && isValidAdminRole(incoming())
         && incoming().uid == adminUid
         && incoming().grantedBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isStaffAdmin()
         && isValidId(adminUid)
         && isValidAdminRole(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(adminUid) && adminUid != request.auth.uid;
+      allow delete: if isStaffAdmin() && isValidId(adminUid) && adminUid != request.auth.uid;
     }
 
     match /userModeration/{targetUid} {
       allow get: if isVerifiedUser() && isValidId(targetUid) && (isOwner(targetUid) || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if isAdmin()
+      allow create, update: if isModeratorOrStaff()
         && isValidId(targetUid)
         && targetUid != request.auth.uid
         && isValidMemberModeration(incoming())
         && incoming().uid == targetUid
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(targetUid) && targetUid != request.auth.uid;
+      allow delete: if isModeratorOrStaff() && isValidId(targetUid) && targetUid != request.auth.uid;
     }
 
     match /reports/{reportId} {
@@ -1949,7 +1975,7 @@ service cloud.firestore {
         && incoming().reviewedAtMs == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(reportId)
         && isValidModerationReport(incoming())
         && incoming().id == existing().id
@@ -1971,7 +1997,7 @@ service cloud.firestore {
         && incoming().reviewerUid == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(appealId)
         && isValidModerationAppeal(incoming())
         && incoming().id == existing().id
@@ -1994,7 +2020,7 @@ service cloud.firestore {
         && incoming().reviewerNote == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(requestId)
         && isValidPrivacyRequest(incoming())
         && incoming().id == existing().id
@@ -2011,21 +2037,21 @@ service cloud.firestore {
     match /announcements/{announcementId} {
       allow get: if isVerifiedUser() && isValidId(announcementId) && (existing().active == true || isAdmin());
       allow list: if isVerifiedUser() && (resource.data.active == true || isAdmin());
-      allow create: if isAdmin()
+      allow create: if isModeratorOrStaff()
         && isValidId(announcementId)
         && isValidPlatformAnnouncement(incoming())
         && incoming().id == announcementId
         && incoming().authorUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(announcementId)
         && isValidPlatformAnnouncement(incoming())
         && incoming().id == existing().id
         && incoming().authorUid == existing().authorUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(announcementId);
+      allow delete: if isModeratorOrStaff() && isValidId(announcementId);
     }
 
     match /adminConfig/{configId} {
@@ -2034,7 +2060,10 @@ service cloud.firestore {
         || configId in ['featureFlags', 'guidelines', 'terms', 'privacy']
       );
       allow list: if isAdmin();
-      allow create, update: if isAdmin()
+      allow create, update: if (
+          isStaffAdmin()
+          || (configId == 'hiddenPosts' && isModeratorOrStaff())
+        )
         && isValidId(configId)
         && isValidAdminConfigDoc(incoming())
         && incoming().id == configId
@@ -2064,13 +2093,13 @@ service cloud.firestore {
         && incoming().reviewedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(inquiryId)
         && isValidAccessInquiry(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(inquiryId);
+      allow delete: if isStaffAdmin() && isValidId(inquiryId);
     }
 
     match /verificationRequests/{requestId} {
@@ -2116,7 +2145,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            isAdmin()
+            isModeratorOrStaff()
             && existing().status in ['pending', 'under_review', 'more_info_required']
             && incoming().status in ['under_review', 'approved', 'rejected', 'more_info_required']
             && incoming().reviewerUid == request.auth.uid
@@ -2161,7 +2190,7 @@ service cloud.firestore {
         );
       allow list: if resource.data.publishStatus == 'PUBLISHED'
         || (isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin()));
-      allow create: if isAdmin()
+      allow create: if isStaffAdmin()
         && isValidId(storeId)
         && isValidMarketplaceStore(incoming())
         && incoming().id == storeId
@@ -2175,7 +2204,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             (
               ('businessProfileId' in existing() && isBusinessOwnerOrAdmin(existing().businessProfileId))
@@ -2195,7 +2224,7 @@ service cloud.firestore {
             && (!('externalStoreId' in existing()) || incoming().externalStoreId == existing().externalStoreId)
           )
         );
-      allow delete: if isAdmin() && isValidId(storeId);
+      allow delete: if isStaffAdmin() && isValidId(storeId);
     }
 
     match /marketplaceProducts/{productId} {
@@ -2221,7 +2250,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/marketplaceStores/$(incoming().storeId))
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             incoming().featured == false
             && 'businessProfileId' in incoming()
@@ -2238,7 +2267,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             (
               ('businessProfileId' in existing() && canPublishBusinessPost(existing().businessProfileId))
@@ -2258,7 +2287,7 @@ service cloud.firestore {
         && (
           ('businessProfileId' in existing() && canPublishBusinessPost(existing().businessProfileId))
           || (!('businessProfileId' in existing()) && existing().ownerUid == request.auth.uid && isBusinessAccount())
-          || isAdmin()
+          || isStaffAdmin()
         );
     }
 
@@ -2303,7 +2332,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             (
               ('storeBusinessProfileId' in existing() && canPublishBusinessPost(existing().storeBusinessProfileId))
@@ -2322,7 +2351,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(orderId)
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             existing().buyerUid == request.auth.uid
             && (
@@ -2362,7 +2391,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isModeratorOrStaff()
           || (
             isBusinessOwnerOrAdmin(bpId)
             && existing().status == 'ACTIVE'
@@ -2390,7 +2419,7 @@ service cloud.firestore {
             && !existsAfter(/databases/$(database)/documents/businessProfiles/$(bpId)/followers/$(request.auth.uid))
           )
         );
-      allow delete: if isVerifiedUser() && isValidId(bpId) && (isBusinessOwner(bpId) || isAdmin());
+      allow delete: if isVerifiedUser() && isValidId(bpId) && (isBusinessOwner(bpId) || isStaffAdmin());
 
       match /followers/{followerUid} {
         allow get: if isVerifiedUser() && isValidId(bpId) && isValidId(followerUid);
@@ -2416,7 +2445,7 @@ service cloud.firestore {
           && incoming().actorId == request.auth.uid
           && incoming().createdAt == request.time
           && (
-            isAdmin()
+            isModeratorOrStaff()
             || isBusinessMember(bpId)
             || incoming().type in ['follow', 'comment', 'like', 'mention']
           );
@@ -2424,13 +2453,13 @@ service cloud.firestore {
           && isValidId(bpId)
           && isValidId(notificationId)
           && isValidBusinessNotification(incoming(), bpId)
-          && (isBusinessMember(bpId) || isAdmin())
+          && (isBusinessMember(bpId) || isModeratorOrStaff())
           && incoming().id == existing().id
           && incoming().businessProfileId == existing().businessProfileId
           && incoming().actorId == existing().actorId
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-        allow delete: if isVerifiedUser() && isValidId(bpId) && isValidId(notificationId) && (isBusinessOwnerOrAdmin(bpId) || canPublishBusinessPost(bpId) || isAdmin());
+        allow delete: if isVerifiedUser() && isValidId(bpId) && isValidId(notificationId) && (isBusinessOwnerOrAdmin(bpId) || canPublishBusinessPost(bpId) || isModeratorOrStaff());
       }
       match /messagingSettings/{docId} {
         allow get: if isVerifiedUser() && isValidId(bpId) && isValidId(docId);
@@ -2440,7 +2469,7 @@ service cloud.firestore {
           && isValidId(docId)
           && docId == 'config'
           && isValidBusinessMessagingSettings(incoming(), bpId)
-          && (isBusinessOwnerOrAdmin(bpId) || canPublishBusinessPost(bpId) || isAdmin())
+          && (isBusinessOwnerOrAdmin(bpId) || canPublishBusinessPost(bpId) || isModeratorOrStaff())
           && incoming().updatedByUid == request.auth.uid
           && incoming().updatedAt == request.time;
         allow delete: if false;
@@ -2462,7 +2491,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidMarketplaceSlug(slug)
         && isValidBusinessHandle(incoming())
-        && (isBusinessOwnerOrAdmin(existing().businessProfileId) || isAdmin())
+        && (isBusinessOwnerOrAdmin(existing().businessProfileId) || isModeratorOrStaff())
         && incoming().slug == existing().slug
         && incoming().businessProfileId == existing().businessProfileId
         && incoming().ownerUid == existing().ownerUid
@@ -2471,7 +2500,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['isAlias', 'targetSlug', 'updatedAt']);
       allow delete: if isVerifiedUser()
         && isValidMarketplaceSlug(slug)
-        && (existing().ownerUid == request.auth.uid || isAdmin());
+        && (existing().ownerUid == request.auth.uid || isStaffAdmin());
     }
 
     match /businessMemberships/{membershipId} {
@@ -2488,7 +2517,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             incoming().uid == request.auth.uid
             && incoming().role == 'OWNER'
@@ -2524,7 +2553,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             isBusinessOwnerOrAdmin(existing().businessProfileId)
             && existing().role != 'OWNER'
@@ -2534,7 +2563,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(membershipId)
         && (
-          isAdmin()
+          isStaffAdmin()
           || (
             existing().role != 'OWNER'
             && (existing().uid == request.auth.uid || isBusinessOwnerOrAdmin(existing().businessProfileId))
@@ -2580,11 +2609,11 @@ service cloud.firestore {
             && incoming().status == 'ACCEPTED'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
           )
-          || isAdmin()
+          || isStaffAdmin()
         );
       allow delete: if isVerifiedUser()
         && isValidId(inviteId)
-        && (isBusinessOwnerOrAdmin(existing().businessProfileId) || isAdmin());
+        && (isBusinessOwnerOrAdmin(existing().businessProfileId) || isStaffAdmin());
     }
 
     // --- Independent Business Customer Messaging Collections ---
@@ -2620,7 +2649,7 @@ service cloud.firestore {
             && 'customerBusinessProfileId' in incoming()
             && canPublishBusinessPost(incoming().customerBusinessProfileId)
           )
-          || isAdmin()
+          || isModeratorOrStaff()
         );
       allow update: if isVerifiedUser()
         && isValidId(chatId)
@@ -2634,7 +2663,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isModeratorOrStaff()
           || (
             (
               existing().customerUid == request.auth.uid
@@ -2666,7 +2695,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(chatId)
         && (
-          isAdmin()
+          isModeratorOrStaff()
           || isBusinessOwnerOrAdmin(existing().businessProfileId)
         );
 
@@ -2712,7 +2741,7 @@ service cloud.firestore {
             || (
               incoming().senderType == 'business'
               && incoming().senderUid == request.auth.uid
-              && (canPublishBusinessPost(incoming().businessProfileId) || isAdmin())
+              && (canPublishBusinessPost(incoming().businessProfileId) || isModeratorOrStaff())
             )
             || (
               incoming().senderType == 'system'
@@ -2720,7 +2749,7 @@ service cloud.firestore {
               && (
                 incoming().customerUid == request.auth.uid
                 || canPublishBusinessPost(incoming().businessProfileId)
-                || isAdmin()
+                || isModeratorOrStaff()
               )
             )
           );
@@ -2729,7 +2758,7 @@ service cloud.firestore {
           && isValidId(chatId)
           && isValidId(messageId)
           && (
-            isAdmin()
+            isModeratorOrStaff()
             || canPublishBusinessPost(existing().businessProfileId)
             || (
               existing().senderType == 'customer'
@@ -2759,7 +2788,7 @@ service cloud.firestore {
         && incoming().status == 'open'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isModeratorOrStaff()
         && isValidId(reportId)
         && isValidBugReport(incoming())
         && incoming().id == existing().id
@@ -2767,7 +2796,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(reportId);
+      allow delete: if isModeratorOrStaff() && isValidId(reportId);
     }
 
     // --- Live Audio Podcast Rooms ---
@@ -2904,7 +2933,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          isModeratorOrStaff()
           || (
             existing().status == 'live'
             && existing().hostUid == request.auth.uid
@@ -2935,7 +2964,7 @@ service cloud.firestore {
         );
       allow delete: if isVerifiedUser()
         && isValidId(roomId)
-        && (existing().hostUid == request.auth.uid || isAdmin());
+        && (existing().hostUid == request.auth.uid || isModeratorOrStaff());
 
       match /participants/{participantUid} {
         allow get: if isSignedIn()
@@ -2983,7 +3012,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/podcastRooms/$(roomId))
           && get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.status == 'live'
           && (
-            isAdmin()
+            isModeratorOrStaff()
             || (
               isOwner(participantUid)
               && (
@@ -3031,7 +3060,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/podcastRooms/$(roomId))
               && get(/databases/$(database)/documents/podcastRooms/$(roomId)).data.hostUid == request.auth.uid
             )
-            || isAdmin()
+            || isModeratorOrStaff()
           );
       }
 
@@ -3056,7 +3085,7 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(roomId)
           && isValidId(reactionId)
-          && (existing().senderUid == request.auth.uid || isAdmin());
+          && (existing().senderUid == request.auth.uid || isModeratorOrStaff());
       }
     }
 
@@ -3078,7 +3107,7 @@ service cloud.firestore {
         && isValidPodcastInviteCodeDoc(incoming(), code)
         && (
           (
-            (existing().hostUid == request.auth.uid || isAdmin())
+            (existing().hostUid == request.auth.uid || isModeratorOrStaff())
             && incoming().code == existing().code
             && incoming().roomId == existing().roomId
             && incoming().hostUid == existing().hostUid
@@ -3099,7 +3128,7 @@ service cloud.firestore {
         );
       allow delete: if isVerifiedUser()
         && isValidPodcastInviteCode(code)
-        && (existing().hostUid == request.auth.uid || isAdmin());
+        && (existing().hostUid == request.auth.uid || isModeratorOrStaff());
     }
   }
 }

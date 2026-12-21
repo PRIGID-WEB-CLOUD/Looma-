@@ -93,12 +93,17 @@ import {
   appendAuditEntry,
   assignAdminRole,
   countExpiredStories,
+  hasAdminPermission,
   isAllowlistedAdminEmail,
+  isSafeAdminMediaUrl,
+  isStaffAdminRole,
   removeMemberFromChatIds,
+  resolveEffectiveAdminRole,
   reviewAppealDecision,
   reviewPrivacyRequestDecision,
   reviewVerificationRequestDecision,
   revokeAdminRole,
+  sanitizeAdminExternalUrl,
   setMemberModerationStatus,
   sortVerificationRequests,
   toggleHiddenPostId,
@@ -116,6 +121,7 @@ import {
   type AdminCommentItem,
   type AdminFeatureFlags,
   type AdminModerationState,
+  type AdminPermissionKey,
   type AdminRoleEntry,
   type AdminRoleLevel,
   type AnnouncementAudience,
@@ -147,6 +153,19 @@ function mirrorAdminStorage(key: string, value: unknown) {
     }
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+function clearSensitiveAdminStorage() {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('looma_verification_requests_v1');
+      window.localStorage.removeItem(ADMIN_SYNC_STORAGE_KEYS.REPORTS);
+      window.localStorage.removeItem(ADMIN_SYNC_STORAGE_KEYS.APPEALS);
+      window.localStorage.removeItem(ADMIN_SYNC_STORAGE_KEYS.USER_MODERATION);
+    }
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -362,16 +381,19 @@ function AdminAppInner(_props: AdminAppProps) {
   }, [announcements]);
 
   useEffect(() => {
+    if (!firebaseUser) return;
     mirrorAdminStorage(ADMIN_SYNC_STORAGE_KEYS.USER_MODERATION, memberModerationRecords);
-  }, [memberModerationRecords]);
+  }, [firebaseUser, memberModerationRecords]);
 
   useEffect(() => {
+    if (!firebaseUser) return;
     mirrorAdminStorage(ADMIN_SYNC_STORAGE_KEYS.REPORTS, reports);
-  }, [reports]);
+  }, [firebaseUser, reports]);
 
   useEffect(() => {
+    if (!firebaseUser) return;
     mirrorAdminStorage(ADMIN_SYNC_STORAGE_KEYS.APPEALS, appeals);
-  }, [appeals]);
+  }, [appeals, firebaseUser]);
 
   const runHealthProbes = useCallback(async () => {
     setCheckingHealth(true);
@@ -562,6 +584,33 @@ function AdminAppInner(_props: AdminAppProps) {
     firebaseUser,
   });
 
+  const effectiveAdminRole = useMemo(
+    () =>
+      resolveEffectiveAdminRole(
+        adminAuth.reason,
+        adminRoles,
+        firebaseUser?.uid,
+        adminAuth.adminDocRole
+      ),
+    [adminAuth.adminDocRole, adminAuth.reason, adminRoles, firebaseUser?.uid]
+  );
+
+  const requirePermission = useCallback(
+    (permission: AdminPermissionKey, requireStaff = false): string | null => {
+      if (!firebaseUser || !adminAuth.isAdmin) {
+        return 'Administrator authentication is required.';
+      }
+      if (requireStaff && !isStaffAdminRole(effectiveAdminRole)) {
+        return 'Staff administrator privileges are required for this action.';
+      }
+      if (!hasAdminPermission(effectiveAdminRole, permission)) {
+        return 'Your assigned admin role does not have permission for this action.';
+      }
+      return null;
+    },
+    [adminAuth.isAdmin, effectiveAdminRole, firebaseUser]
+  );
+
   const reportSyncError = useCallback((err: unknown, path: string) => {
     const message = err instanceof Error ? err.message : String(err);
     try {
@@ -591,6 +640,7 @@ function AdminAppInner(_props: AdminAppProps) {
       setChats([]);
       setCalls([]);
       setDynamicHashtags([]);
+      setCategories([]);
       setOnlineUserIds([]);
       setModeration({ hiddenPostIds: [], restrictedUids: [] });
       setMemberModerationRecords({});
@@ -605,10 +655,15 @@ function AdminAppInner(_props: AdminAppProps) {
       setAuditLogs([]);
       setInquiries([]);
       setPrivacyRequests([]);
+      setVerificationRequests([]);
+      setMarketplaceStores([]);
+      setMarketplaceProducts([]);
+      setMarketplaceOrders([]);
       setR2Objects([]);
       setR2TotalBytes(0);
       setR2Error(null);
       setSyncErrors({});
+      clearSensitiveAdminStorage();
       return;
     }
 
@@ -1271,26 +1326,22 @@ function AdminAppInner(_props: AdminAppProps) {
           createdAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `adminAuditLogs/${id}`);
+        try {
+          handleFirestoreError(err, OperationType.CREATE, `adminAuditLogs/${id}`);
+        } catch {
+          // Audit log write errors are logged without interrupting completed admin mutations.
+        }
       }
     },
     [adminAuth.isAdmin, currentProfile.handle, firebaseUser]
   );
 
   const handleToggleHidePost = (postId: string) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
-    const currentlyHidden = moderation.hiddenPostIds.includes(postId);
-    const nextHidden = toggleHiddenPostId(moderation.hiddenPostIds, postId);
+    if (requirePermission('content.moderate') || !firebaseUser) return;
+    const prevHidden = moderation.hiddenPostIds;
+    const currentlyHidden = prevHidden.includes(postId);
+    const nextHidden = toggleHiddenPostId(prevHidden, postId);
     setModeration((prev) => ({ ...prev, hiddenPostIds: nextHidden }));
-
-    void recordAudit(
-      currentlyHidden ? 'post.restore' : 'post.hide',
-      'post',
-      postId,
-      currentlyHidden
-        ? `Restored post ${postId} to public feeds.`
-        : `Hid post ${postId} from public feeds.`
-    );
 
     void setDoc(
       doc(db, 'adminConfig', 'hiddenPosts'),
@@ -1301,7 +1352,25 @@ function AdminAppInner(_props: AdminAppProps) {
         updatedAt: serverTimestamp(),
       },
       { merge: true }
-    ).catch((err) => handleFirestoreError(err, OperationType.WRITE, 'adminConfig/hiddenPosts'));
+    )
+      .then(() =>
+        recordAudit(
+          currentlyHidden ? 'post.restore' : 'post.hide',
+          'post',
+          postId,
+          currentlyHidden
+            ? `Restored post ${postId} to public feeds.`
+            : `Hid post ${postId} from public feeds.`
+        )
+      )
+      .catch((err) => {
+        setModeration((prev) => ({ ...prev, hiddenPostIds: prevHidden }));
+        try {
+          handleFirestoreError(err, OperationType.WRITE, 'adminConfig/hiddenPosts');
+        } catch {
+          // Logged by handleFirestoreError
+        }
+      });
   };
 
   const handleEditPost = async (
@@ -1314,8 +1383,9 @@ function AdminAppInner(_props: AdminAppProps) {
       mediaTitle?: string;
     }
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const existing = posts.find((p) => p.id === postId);
     const cleanCaption = updates.caption.trim();
@@ -1338,27 +1408,17 @@ function AdminAppInner(_props: AdminAppProps) {
     if (cleanLinkUrl.length > 1000) {
       return { ok: false, error: 'Link URL cannot exceed 1000 characters.' };
     }
+    if (cleanLinkUrl && !sanitizeAdminExternalUrl(cleanLinkUrl)) {
+      return { ok: false, error: 'Link URL must be a valid http:// or https:// URL.' };
+    }
+    if (cleanImageUrl && !isSafeAdminMediaUrl(cleanImageUrl)) {
+      return { ok: false, error: 'Image URL must be a valid http(s), relative, or raster image URL.' };
+    }
     if (cleanMediaTitle.length > 120) {
       return { ok: false, error: 'Media title cannot exceed 120 characters.' };
     }
 
     const now = Date.now();
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? {
-              ...p,
-              caption: cleanCaption,
-              category: updates.category,
-              imageUrl: cleanImageUrl,
-              linkUrl: cleanLinkUrl || undefined,
-              mediaTitle: cleanMediaTitle || undefined,
-              updatedAtMs: now,
-            }
-          : p
-      )
-    );
-
     try {
       await updateDoc(doc(db, 'posts', postId), {
         caption: cleanCaption,
@@ -1368,6 +1428,21 @@ function AdminAppInner(_props: AdminAppProps) {
         mediaTitle: cleanMediaTitle,
         updatedAt: serverTimestamp(),
       });
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                caption: cleanCaption,
+                category: updates.category,
+                imageUrl: cleanImageUrl,
+                linkUrl: cleanLinkUrl || undefined,
+                mediaTitle: cleanMediaTitle || undefined,
+                updatedAtMs: now,
+              }
+            : p
+        )
+      );
       await recordAudit(
         'post.edit',
         'post',
@@ -1379,20 +1454,28 @@ function AdminAppInner(_props: AdminAppProps) {
       }
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
 
   const handleDeletePost = async (postId: string) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
-    setComments((prev) => prev.filter((c) => c.postId !== postId));
-    await recordAudit('post.delete', 'post', postId, `Deleted post ${postId}.`);
+    if (requirePermission('content.moderate') || !firebaseUser) return;
     try {
       await deleteDoc(doc(db, 'posts', postId));
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      setComments((prev) => prev.filter((c) => c.postId !== postId));
+      await recordAudit('post.delete', 'post', postId, `Deleted post ${postId}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `posts/${postId}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `posts/${postId}`);
+      } catch {
+        // Logged
+      }
     }
   };
 
@@ -1400,23 +1483,24 @@ function AdminAppInner(_props: AdminAppProps) {
     postId: string,
     commentId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const parentPost = posts.find((p) => p.id === postId);
-    setComments((prev) =>
-      prev.filter((c) => !(c.id === commentId && c.postId === postId))
-    );
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? { ...p, commentsCount: Math.max(0, (p.commentsCount || 0) - 1) }
-          : p
-      )
-    );
 
     try {
       await deleteDoc(doc(db, 'posts', postId, 'comments', commentId));
+      setComments((prev) =>
+        prev.filter((c) => !(c.id === commentId && c.postId === postId))
+      );
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? { ...p, commentsCount: Math.max(0, (p.commentsCount || 0) - 1) }
+            : p
+        )
+      );
       if (parentPost && parentPost.commentsCount >= 1) {
         await updateDoc(doc(db, 'posts', postId), {
           commentsCount: increment(-1),
@@ -1431,30 +1515,38 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.DELETE,
-        `posts/${postId}/comments/${commentId}`
-      );
+      try {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `posts/${postId}/comments/${commentId}`
+        );
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
 
   const handleDeleteStory = async (storyId: string) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
-    setStoryGroups((prev) =>
-      prev
-        .map((group) => ({
-          ...group,
-          items: group.items.filter((s) => s.id !== storyId),
-        }))
-        .filter((g) => g.items.length > 0)
-    );
-    await recordAudit('story.delete', 'story', storyId, `Removed story frame ${storyId}.`);
+    if (requirePermission('content.moderate') || !firebaseUser) return;
     try {
       await deleteDoc(doc(db, 'stories', storyId));
+      setStoryGroups((prev) =>
+        prev
+          .map((group) => ({
+            ...group,
+            items: group.items.filter((s) => s.id !== storyId),
+          }))
+          .filter((g) => g.items.length > 0)
+      );
+      await recordAudit('story.delete', 'story', storyId, `Removed story frame ${storyId}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `stories/${storyId}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `stories/${storyId}`);
+      } catch {
+        // Logged
+      }
     }
   };
 
@@ -1463,8 +1555,9 @@ function AdminAppInner(_props: AdminAppProps) {
     status: MemberAccountStatus,
     reason: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = setMemberModerationStatus(
       memberModerationRecords,
@@ -1475,22 +1568,6 @@ function AdminAppInner(_props: AdminAppProps) {
     );
     if (!res.ok) return { ok: false, error: res.error };
 
-    setMemberModerationRecords(res.records);
-    setModeration((prev) => {
-      const nextRestricted =
-        status === 'restricted'
-          ? Array.from(new Set([...prev.restrictedUids, targetUid]))
-          : prev.restrictedUids.filter((id) => id !== targetUid);
-      return { ...prev, restrictedUids: nextRestricted };
-    });
-
-    await recordAudit(
-      `member.${status}`,
-      'user',
-      targetUid,
-      `Set member ${targetUid} status to ${status}: ${reason}`
-    );
-
     try {
       await setDoc(doc(db, 'userModeration', targetUid), {
         uid: targetUid,
@@ -1499,11 +1576,29 @@ function AdminAppInner(_props: AdminAppProps) {
         updatedBy: firebaseUser.uid,
         updatedAt: serverTimestamp(),
       });
+      setMemberModerationRecords(res.records);
+      setModeration((prev) => {
+        const nextRestricted =
+          status === 'restricted'
+            ? Array.from(new Set([...prev.restrictedUids, targetUid]))
+            : prev.restrictedUids.filter((id) => id !== targetUid);
+        return { ...prev, restrictedUids: nextRestricted };
+      });
+      await recordAudit(
+        `member.${status}`,
+        'user',
+        targetUid,
+        `Set member ${targetUid} status to ${status}: ${reason}`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `userModeration/${targetUid}`);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `userModeration/${targetUid}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-
-    return { ok: true };
   };
 
   const handleAssignRole = async (input: {
@@ -1512,19 +1607,12 @@ function AdminAppInner(_props: AdminAppProps) {
     displayName: string;
     role: AdminRoleLevel;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('roles.assign', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = assignAdminRole(adminRoles, input, firebaseUser.uid);
     if (!res.ok) return { ok: false, error: res.error };
-
-    setAdminRoles(res.roles);
-    await recordAudit(
-      'role.assign',
-      'admin',
-      res.entry.uid,
-      `Assigned ${res.entry.role} role to ${res.entry.email}.`
-    );
 
     try {
       await setDoc(doc(db, 'admins', res.entry.uid), {
@@ -1537,28 +1625,45 @@ function AdminAppInner(_props: AdminAppProps) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      setAdminRoles(res.roles);
+      await recordAudit(
+        'role.assign',
+        'admin',
+        res.entry.uid,
+        `Assigned ${res.entry.role} role to ${res.entry.email}.`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${res.entry.uid}`);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `admins/${res.entry.uid}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleRevokeRole = async (targetUid: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('roles.assign', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = revokeAdminRole(adminRoles, targetUid, firebaseUser.uid);
     if (!res.ok) return { ok: false, error: res.error };
 
-    setAdminRoles(res.roles);
-    await recordAudit('role.revoke', 'admin', targetUid, `Revoked operator role for ${targetUid}.`);
-
     try {
       await deleteDoc(doc(db, 'admins', targetUid));
+      setAdminRoles(res.roles);
+      await recordAudit('role.revoke', 'admin', targetUid, `Revoked operator role for ${targetUid}.`);
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `admins/${targetUid}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `admins/${targetUid}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleResolveReport = async (
@@ -1567,30 +1672,8 @@ function AdminAppInner(_props: AdminAppProps) {
     resolutionAction: string,
     extraAction?: 'hide-post' | 'restrict-author'
   ) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
+    if (requirePermission('reports.resolve') || !firebaseUser) return;
     const targetReport = reports.find((r) => r.id === reportId);
-    setReports((prev) =>
-      updateReportResolution(prev, reportId, status, resolutionAction, firebaseUser.uid)
-    );
-
-    if (extraAction === 'hide-post' && targetReport?.targetId) {
-      if (!moderation.hiddenPostIds.includes(targetReport.targetId)) {
-        handleToggleHidePost(targetReport.targetId);
-      }
-    } else if (extraAction === 'restrict-author' && targetReport?.targetAuthorUid) {
-      await handleSetMemberStatus(
-        targetReport.targetAuthorUid,
-        'restricted',
-        `Restricted via report ${reportId}: ${resolutionAction}`
-      );
-    }
-
-    await recordAudit(
-      `report.${status}`,
-      'report',
-      reportId,
-      `Report ${reportId} -> ${status}: ${resolutionAction}`
-    );
 
     try {
       await updateDoc(doc(db, 'reports', reportId), {
@@ -1600,8 +1683,34 @@ function AdminAppInner(_props: AdminAppProps) {
         reviewedAtMs: status === 'open' ? 0 : Date.now(),
         updatedAt: serverTimestamp(),
       });
+      setReports((prev) =>
+        updateReportResolution(prev, reportId, status, resolutionAction, firebaseUser.uid)
+      );
+
+      if (extraAction === 'hide-post' && targetReport?.targetId) {
+        if (!moderation.hiddenPostIds.includes(targetReport.targetId)) {
+          handleToggleHidePost(targetReport.targetId);
+        }
+      } else if (extraAction === 'restrict-author' && targetReport?.targetAuthorUid) {
+        await handleSetMemberStatus(
+          targetReport.targetAuthorUid,
+          'restricted',
+          `Restricted via report ${reportId}: ${resolutionAction}`
+        );
+      }
+
+      await recordAudit(
+        `report.${status}`,
+        'report',
+        reportId,
+        `Report ${reportId} -> ${status}: ${resolutionAction}`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
+      } catch {
+        // Logged
+      }
     }
   };
 
@@ -1610,8 +1719,9 @@ function AdminAppInner(_props: AdminAppProps) {
     decision: 'approved' | 'rejected',
     reviewerNote: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('appeals.review');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = reviewAppealDecision(
       appeals,
@@ -1622,23 +1732,6 @@ function AdminAppInner(_props: AdminAppProps) {
     );
     if (!res.ok) return { ok: false, error: res.error };
 
-    setAppeals(res.appeals);
-
-    if (decision === 'approved' && res.updated?.appellantUid) {
-      await handleSetMemberStatus(
-        res.updated.appellantUid,
-        'active',
-        `Appeal ${appealId} approved: ${reviewerNote}`
-      );
-    }
-
-    await recordAudit(
-      `appeal.${decision}`,
-      'appeal',
-      appealId,
-      `Appeal ${appealId} ${decision}: ${reviewerNote}`
-    );
-
     try {
       await updateDoc(doc(db, 'appeals', appealId), {
         status: decision,
@@ -1646,38 +1739,64 @@ function AdminAppInner(_props: AdminAppProps) {
         reviewerNote: reviewerNote.trim(),
         updatedAt: serverTimestamp(),
       });
+      setAppeals(res.appeals);
+
+      if (decision === 'approved' && res.updated?.appellantUid) {
+        await handleSetMemberStatus(
+          res.updated.appellantUid,
+          'active',
+          `Appeal ${appealId} approved: ${reviewerNote}`
+        );
+      }
+
+      await recordAudit(
+        `appeal.${decision}`,
+        'appeal',
+        appealId,
+        `Appeal ${appealId} ${decision}: ${reviewerNote}`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `appeals/${appealId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `appeals/${appealId}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleToggleVerify = async (
     targetUid: string,
     isVerified: boolean
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
-    setCommunityUsers((prev) =>
-      prev.map((u) => (u.uid === targetUid ? { ...u, isVerified } : u))
-    );
-    await recordAudit(
-      isVerified ? 'user.verify' : 'user.revokeVerify',
-      'user',
-      targetUid,
-      `${isVerified ? 'Granted' : 'Revoked'} verified blue tick badge for ${targetUid}.`
-    );
     try {
       await updateDoc(doc(db, 'users', targetUid), {
         isVerified,
         updatedAt: serverTimestamp(),
       });
+      setCommunityUsers((prev) =>
+        prev.map((u) => (u.uid === targetUid ? { ...u, isVerified } : u))
+      );
+      await recordAudit(
+        isVerified ? 'user.verify' : 'user.revokeVerify',
+        'user',
+        targetUid,
+        `${isVerified ? 'Granted' : 'Revoked'} verified blue tick badge for ${targetUid}.`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleReviewVerificationRequest = async (
@@ -1686,8 +1805,9 @@ function AdminAppInner(_props: AdminAppProps) {
     decision: 'under_review' | 'approved' | 'rejected' | 'more_info_required',
     note: string = ''
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = reviewVerificationRequestDecision(
       verificationRequests,
@@ -1700,9 +1820,6 @@ function AdminAppInner(_props: AdminAppProps) {
       return { ok: false, error: res.error };
     }
 
-    setVerificationRequests(res.requests);
-    mirrorAdminStorage('looma_verification_requests_v1', res.requests);
-
     try {
       await updateDoc(doc(db, 'verificationRequests', requestId), {
         status: decision,
@@ -1710,8 +1827,14 @@ function AdminAppInner(_props: AdminAppProps) {
         reviewerNote: res.updated.reviewerNote || '',
         updatedAt: serverTimestamp(),
       });
+      setVerificationRequests(res.requests);
+      mirrorAdminStorage('looma_verification_requests_v1', res.requests);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${requestId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${requestId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
 
@@ -1828,14 +1951,14 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleCreateHashtag = async (
     rawTag: string
   ): Promise<{ ok: boolean; tag?: string; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const clean = normalizeHashtag(rawTag);
     if (!clean) {
       return { ok: false, error: 'Enter 1-40 lowercase letters, numbers, or underscores.' };
     }
-    setSavedHashtags((prev) => mergeSavedHashtags(prev, [clean]));
     try {
       const ref = doc(db, 'hashtags', clean);
       const snap = await getDoc(ref);
@@ -1845,11 +1968,16 @@ function AdminAppInner(_props: AdminAppProps) {
           createdBy: firebaseUser.uid,
           createdAt: serverTimestamp(),
         });
+        setSavedHashtags((prev) => mergeSavedHashtags(prev, [clean]));
         await recordAudit('hashtag.create', 'hashtag', clean, `Saved community hashtag #${clean}.`);
       }
       return { ok: true, tag: clean };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `hashtags/${clean}`);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `hashtags/${clean}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -1857,18 +1985,19 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteHashtag = async (
     rawTag: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const clean = normalizeHashtag(rawTag);
     if (!clean) {
       return { ok: false, error: 'Invalid hashtag identifier.' };
     }
-    const nextDynamic = dynamicHashtags.filter((t) => t.toLowerCase() !== clean);
-    setDynamicHashtags(nextDynamic);
-    setSavedHashtags(mergeSavedHashtags(POPULAR_HASHTAGS, nextDynamic));
     try {
       await deleteDoc(doc(db, 'hashtags', clean));
+      const nextDynamic = dynamicHashtags.filter((t) => t.toLowerCase() !== clean);
+      setDynamicHashtags(nextDynamic);
+      setSavedHashtags(mergeSavedHashtags(POPULAR_HASHTAGS, nextDynamic));
       await recordAudit(
         'hashtag.delete',
         'hashtag',
@@ -1877,7 +2006,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `hashtags/${clean}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `hashtags/${clean}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -1886,8 +2019,9 @@ function AdminAppInner(_props: AdminAppProps) {
     rawName: string,
     rawDesc: string
   ): Promise<{ ok: boolean; category?: PostCategoryRecord; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const check = validateCategoryInput(rawName, rawDesc, categories);
     if (!check.valid) {
@@ -1911,7 +2045,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `categories/${categoryId}`);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `categories/${categoryId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -1919,8 +2057,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteCategory = async (
     categoryId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     try {
       await deleteDoc(doc(db, 'categories', categoryId));
@@ -1932,7 +2071,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `categories/${categoryId}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `categories/${categoryId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -1941,8 +2084,9 @@ function AdminAppInner(_props: AdminAppProps) {
     file: File,
     folder: 'posts' | 'stories'
   ): Promise<{ ok: boolean; url?: string; kind?: string; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     try {
       const uploaded = await uploadMediaToCloudflareR2(file, folder);
@@ -1963,8 +2107,9 @@ function AdminAppInner(_props: AdminAppProps) {
     linkUrl?: string;
     mediaTitle?: string;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const cleanCaption = input.caption.trim();
     const cleanImageUrl = input.imageUrl.trim();
@@ -1975,13 +2120,22 @@ function AdminAppInner(_props: AdminAppProps) {
     if (!cleanCaption && !cleanImageUrl && !cleanVideoUrl && !cleanLinkUrl) {
       return { ok: false, error: 'Post caption, media, or reference link is required.' };
     }
+    if (cleanLinkUrl && !sanitizeAdminExternalUrl(cleanLinkUrl)) {
+      return { ok: false, error: 'Reference link must be a valid http:// or https:// URL.' };
+    }
+    if (cleanImageUrl && !isSafeAdminMediaUrl(cleanImageUrl)) {
+      return { ok: false, error: 'Image URL must be a valid http(s), relative, or raster image URL.' };
+    }
+    if (cleanVideoUrl && !isSafeAdminMediaUrl(cleanVideoUrl)) {
+      return { ok: false, error: 'Video URL must be a valid http(s) or relative storage URL.' };
+    }
     const now = Date.now();
     const postId = `post_${now}_${Math.random().toString(36).slice(2, 6)}`;
     const safeHandle = sanitizeAdminHandle(currentProfile.handle);
     const isMasterAdmin = Boolean(
       firebaseUser.email && isAllowlistedAdminEmail(firebaseUser.email)
     );
-    const authorVerified = isMasterAdmin || Boolean(currentProfile.isVerified) || true;
+    const authorVerified = isMasterAdmin || Boolean(currentProfile.isVerified);
 
     const newPost: Post = {
       id: postId,
@@ -2002,14 +2156,6 @@ function AdminAppInner(_props: AdminAppProps) {
       updatedAtMs: now,
     };
 
-    setPosts((prev) => [newPost, ...prev]);
-    await recordAudit(
-      'post.create',
-      'post',
-      postId,
-      `Admin published post "${(cleanCaption || cleanMediaTitle || 'Media post').slice(0, 40)}..."`
-    );
-
     try {
       await setDoc(doc(db, 'posts', postId), {
         id: postId,
@@ -2029,6 +2175,14 @@ function AdminAppInner(_props: AdminAppProps) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      setPosts((prev) => [newPost, ...prev]);
+      await recordAudit(
+        'post.create',
+        'post',
+        postId,
+        `Admin published post "${(cleanCaption || cleanMediaTitle || 'Media post').slice(0, 40)}..."`
+      );
 
       // Persist new hashtags automatically
       const tags = extractHashtags(cleanCaption);
@@ -2060,7 +2214,11 @@ function AdminAppInner(_props: AdminAppProps) {
         }
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
+      try {
+        handleFirestoreError(err, OperationType.CREATE, `posts/${postId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
     return { ok: true };
@@ -2070,13 +2228,17 @@ function AdminAppInner(_props: AdminAppProps) {
     caption: string;
     imageUrl: string;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const cleanCaption = input.caption.trim().slice(0, 280);
     const cleanImageUrl = input.imageUrl.trim();
     if (!cleanImageUrl && !cleanCaption) {
       return { ok: false, error: 'Story image URL or caption is required.' };
+    }
+    if (cleanImageUrl && !isSafeAdminMediaUrl(cleanImageUrl)) {
+      return { ok: false, error: 'Story image URL must be a valid http(s), relative, or raster image URL.' };
     }
     const now = Date.now();
     const expiresAtMs = now + 86_400_000;
@@ -2095,33 +2257,6 @@ function AdminAppInner(_props: AdminAppProps) {
       expiresAtMs,
     };
 
-    setStoryGroups((prev) => {
-      const existing = prev.find((g) => g.authorId === firebaseUser.uid);
-      if (!existing) {
-        return [
-          {
-            authorId: firebaseUser.uid,
-            authorName: currentProfile.displayName,
-            authorHandle: safeHandle,
-            authorAvatar: currentProfile.avatarUrl || '',
-            items: [storyItem],
-            hasUnviewed: true,
-            latestCreatedAtMs: now,
-          },
-          ...prev,
-        ];
-      }
-      return prev.map((g) =>
-        g.authorId === firebaseUser.uid
-          ? {
-              ...g,
-              latestCreatedAtMs: now,
-              items: [storyItem, ...g.items],
-            }
-          : g
-      );
-    });
-
     try {
       await setDoc(doc(db, 'stories', storyId), {
         id: storyId,
@@ -2134,6 +2269,32 @@ function AdminAppInner(_props: AdminAppProps) {
         expiresAtMs,
         createdAt: serverTimestamp(),
       });
+      setStoryGroups((prev) => {
+        const existing = prev.find((g) => g.authorId === firebaseUser.uid);
+        if (!existing) {
+          return [
+            {
+              authorId: firebaseUser.uid,
+              authorName: currentProfile.displayName,
+              authorHandle: safeHandle,
+              authorAvatar: currentProfile.avatarUrl || '',
+              items: [storyItem],
+              hasUnviewed: true,
+              latestCreatedAtMs: now,
+            },
+            ...prev,
+          ];
+        }
+        return prev.map((g) =>
+          g.authorId === firebaseUser.uid
+            ? {
+                ...g,
+                latestCreatedAtMs: now,
+                items: [storyItem, ...g.items],
+              }
+            : g
+        );
+      });
       await recordAudit(
         'story.create',
         'story',
@@ -2142,7 +2303,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `stories/${storyId}`);
+      try {
+        handleFirestoreError(err, OperationType.CREATE, `stories/${storyId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2157,36 +2322,12 @@ function AdminAppInner(_props: AdminAppProps) {
       avatarUrl: string;
     }
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const check = validateProfileSanitizeInput(input);
     if (!check.valid) return { ok: false, error: check.error };
-
-    setCommunityUsers((prev) =>
-      prev.map((u) =>
-        u.uid === targetUid ? { ...u, ...check.data, updatedAtMs: Date.now() } : u
-      )
-    );
-    if (targetUid === firebaseUser.uid) {
-      setCurrentProfile((prev) => {
-        const updatedSelf: UserProfile = {
-          ...prev,
-          ...check.data,
-          updatedAtMs: Date.now(),
-        };
-        if (typeof BroadcastChannel !== 'undefined') {
-          try {
-            const ch = new BroadcastChannel('looma_realtime_sync');
-            ch.postMessage({ type: 'profile:updated', profile: updatedSelf });
-            ch.close();
-          } catch {
-            // Ignore cross-tab channel errors
-          }
-        }
-        return updatedSelf;
-      });
-    }
 
     try {
       await updateDoc(doc(db, 'users', targetUid), {
@@ -2197,7 +2338,29 @@ function AdminAppInner(_props: AdminAppProps) {
         avatarUrl: check.data.avatarUrl,
         updatedAt: serverTimestamp(),
       });
+      setCommunityUsers((prev) =>
+        prev.map((u) =>
+          u.uid === targetUid ? { ...u, ...check.data, updatedAtMs: Date.now() } : u
+        )
+      );
       if (targetUid === firebaseUser.uid) {
+        setCurrentProfile((prev) => {
+          const updatedSelf: UserProfile = {
+            ...prev,
+            ...check.data,
+            updatedAtMs: Date.now(),
+          };
+          if (typeof BroadcastChannel !== 'undefined') {
+            try {
+              const ch = new BroadcastChannel('looma_realtime_sync');
+              ch.postMessage({ type: 'profile:updated', profile: updatedSelf });
+              ch.close();
+            } catch {
+              // Ignore cross-tab channel errors
+            }
+          }
+          return updatedSelf;
+        });
         void updateAuthUserProfile(
           check.data.displayName,
           check.data.avatarUrl
@@ -2215,7 +2378,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2225,8 +2392,9 @@ function AdminAppInner(_props: AdminAppProps) {
     title: string,
     body: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const check = validateDirectWarningInput(targetUid, title, body);
     if (!check.valid) return { ok: false, error: check.error };
@@ -2254,11 +2422,15 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.CREATE,
-        `users/${targetUid}/notifications/${notifId}`
-      );
+      try {
+        handleFirestoreError(
+          err,
+          OperationType.CREATE,
+          `users/${targetUid}/notifications/${notifId}`
+        );
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2266,8 +2438,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handlePurgeUserAccount = async (
     targetUid: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('users.manage', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     if (!targetUid || targetUid === firebaseUser.uid) {
       return { ok: false, error: 'Administrators cannot purge their own account.' };
@@ -2288,10 +2461,42 @@ function AdminAppInner(_props: AdminAppProps) {
         await deleteDoc(doc(db, 'stories', storyDoc.id));
       }
 
+      // Revoke operator privileges & clean up presence + moderation records
+      await deleteDoc(doc(db, 'admins', targetUid)).catch(() => {});
+      await deleteDoc(doc(db, 'presence', targetUid)).catch(() => {});
       await deleteDoc(doc(db, 'userModeration', targetUid)).catch(() => {});
       await deleteDoc(doc(db, 'users', targetUid));
 
+      // Best-effort purge of user's uploaded media objects in Cloudflare R2
+      let deletedMediaCount = 0;
+      try {
+        const token = await firebaseUser.getIdToken();
+        const listRes = await fetch(
+          `/api/admin/storage/list?prefix=${encodeURIComponent(`uploads/${targetUid}/`)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (listRes.ok) {
+          const listData = (await listRes.json().catch(() => ({}))) as {
+            items?: R2MediaObjectItem[];
+          };
+          for (const item of listData.items || []) {
+            const delRes = await fetch(
+              `/api/admin/storage/file?key=${encodeURIComponent(item.key)}`,
+              {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` },
+              }
+            );
+            if (delRes.ok) deletedMediaCount += 1;
+          }
+        }
+      } catch {
+        // R2 cleanup is best-effort if storage is unavailable in local dev
+      }
+
       setCommunityUsers((prev) => prev.filter((u) => u.uid !== targetUid));
+      setAdminRoles((prev) => prev.filter((r) => r.uid !== targetUid));
+      setOnlineUserIds((prev) => prev.filter((id) => id !== targetUid));
       setPosts((prev) => prev.filter((p) => p.authorId !== targetUid));
       setStoryGroups((prev) => prev.filter((g) => g.authorId !== targetUid));
       setComments((prev) => prev.filter((c) => c.authorId !== targetUid));
@@ -2305,11 +2510,15 @@ function AdminAppInner(_props: AdminAppProps) {
         'user.purge',
         'user',
         targetUid,
-        `Purged account ${targetUid} (${userPostsSnap.size} posts, ${userStoriesSnap.size} stories).`
+        `Purged account ${targetUid} (${userPostsSnap.size} posts, ${userStoriesSnap.size} stories, ${deletedMediaCount} media files).`
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `users/${targetUid}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `users/${targetUid}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2320,8 +2529,9 @@ function AdminAppInner(_props: AdminAppProps) {
     severity: AnnouncementSeverity;
     audience: AnnouncementAudience;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('announcements.publish');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const check = validateAnnouncementInput(input.title, input.body);
     if (!check.valid) return { ok: false, error: check.error };
@@ -2341,14 +2551,6 @@ function AdminAppInner(_props: AdminAppProps) {
       updatedAtMs: now,
     };
 
-    setAnnouncements((prev) => [item, ...prev]);
-    await recordAudit(
-      'announcement.publish',
-      'announcement',
-      id,
-      `Published announcement: ${check.title}`
-    );
-
     try {
       await setDoc(doc(db, 'announcements', id), {
         id,
@@ -2362,52 +2564,71 @@ function AdminAppInner(_props: AdminAppProps) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      setAnnouncements((prev) => [item, ...prev]);
+      await recordAudit(
+        'announcement.publish',
+        'announcement',
+        id,
+        `Published announcement: ${check.title}`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `announcements/${id}`);
+      try {
+        handleFirestoreError(err, OperationType.CREATE, `announcements/${id}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleToggleAnnouncement = async (id: string) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
+    if (requirePermission('announcements.publish') || !firebaseUser) return;
     const existing = announcements.find((a) => a.id === id);
     if (!existing) return;
     const nextActive = !existing.active;
-
-    setAnnouncements((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, active: nextActive, updatedAtMs: Date.now() } : a))
-    );
-    await recordAudit(
-      nextActive ? 'announcement.activate' : 'announcement.pause',
-      'announcement',
-      id,
-      `${nextActive ? 'Activated' : 'Paused'} announcement "${existing.title}".`
-    );
 
     try {
       await updateDoc(doc(db, 'announcements', id), {
         active: nextActive,
         updatedAt: serverTimestamp(),
       });
+      setAnnouncements((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, active: nextActive, updatedAtMs: Date.now() } : a))
+      );
+      await recordAudit(
+        nextActive ? 'announcement.activate' : 'announcement.pause',
+        'announcement',
+        id,
+        `${nextActive ? 'Activated' : 'Paused'} announcement "${existing.title}".`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `announcements/${id}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `announcements/${id}`);
+      } catch {
+        // Logged
+      }
     }
   };
 
   const handleDeleteAnnouncement = async (id: string) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
+    if (requirePermission('announcements.publish') || !firebaseUser) return;
     const existing = announcements.find((a) => a.id === id);
-    setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-    await recordAudit(
-      'announcement.delete',
-      'announcement',
-      id,
-      `Deleted announcement "${existing?.title || id}".`
-    );
     try {
       await deleteDoc(doc(db, 'announcements', id));
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      await recordAudit(
+        'announcement.delete',
+        'announcement',
+        id,
+        `Deleted announcement "${existing?.title || id}".`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`);
+      } catch {
+        // Logged
+      }
     }
   };
 
@@ -2419,8 +2640,9 @@ function AdminAppInner(_props: AdminAppProps) {
       rulesText: string;
     }
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('guidelines.edit', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     const check = validateLegalConfigInput(docId, input.version, input.summary, input.rulesText);
     if (!check.valid) return { ok: false, error: check.error };
@@ -2432,20 +2654,6 @@ function AdminAppInner(_props: AdminAppProps) {
       updatedBy: firebaseUser.uid,
       updatedAtMs: Date.now(),
     };
-    if (docId === 'terms') {
-      setTermsConfig(next);
-    } else if (docId === 'privacy') {
-      setPrivacyConfig(next);
-    } else {
-      setGuidelines(next);
-    }
-
-    await recordAudit(
-      `${docId}.update`,
-      'config',
-      docId,
-      `Updated ${docId} policy document to revision v${check.version}.`
-    );
 
     try {
       await setDoc(doc(db, 'adminConfig', docId), {
@@ -2456,10 +2664,28 @@ function AdminAppInner(_props: AdminAppProps) {
         updatedBy: firebaseUser.uid,
         updatedAt: serverTimestamp(),
       });
+      if (docId === 'terms') {
+        setTermsConfig(next);
+      } else if (docId === 'privacy') {
+        setPrivacyConfig(next);
+      } else {
+        setGuidelines(next);
+      }
+      await recordAudit(
+        `${docId}.update`,
+        'config',
+        docId,
+        `Updated ${docId} policy document to revision v${check.version}.`
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `adminConfig/${docId}`);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `adminConfig/${docId}`);
+      } catch {
+        // Logged
+      }
+      return { ok: false, error: (err as Error).message || String(err) };
     }
-    return { ok: true };
   };
 
   const handleReviewPrivacyRequest = async (
@@ -2467,8 +2693,9 @@ function AdminAppInner(_props: AdminAppProps) {
     status: Exclude<PrivacyRequestStatus, 'submitted'>,
     reviewerNote: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('reports.resolve');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const res = reviewPrivacyRequestDecision(
       privacyRequests,
@@ -2479,7 +2706,6 @@ function AdminAppInner(_props: AdminAppProps) {
     );
     if (!res.ok) return { ok: false, error: res.error };
 
-    setPrivacyRequests(res.requests);
     try {
       await updateDoc(doc(db, 'privacyRequests', requestId), {
         status: res.updated.status,
@@ -2487,6 +2713,7 @@ function AdminAppInner(_props: AdminAppProps) {
         reviewerNote: res.updated.reviewerNote || '',
         updatedAt: serverTimestamp(),
       });
+      setPrivacyRequests(res.requests);
       await recordAudit(
         `privacy_request.${status}`,
         'privacyRequest',
@@ -2495,7 +2722,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `privacyRequests/${requestId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `privacyRequests/${requestId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || 'Could not update privacy request.' };
     }
   };
@@ -2504,24 +2735,29 @@ function AdminAppInner(_props: AdminAppProps) {
     chatId: string,
     nextTitle: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const check = validateGroupChatModerationTitle(nextTitle);
     if (!check.valid) return { ok: false, error: check.error };
 
-    setChats((prev) =>
-      prev.map((c) => (c.id === chatId ? { ...c, title: check.title, updatedAtMs: Date.now() } : c))
-    );
     try {
       await updateDoc(doc(db, 'chats', chatId), {
         title: check.title,
         updatedAt: serverTimestamp(),
       });
+      setChats((prev) =>
+        prev.map((c) => (c.id === chatId ? { ...c, title: check.title, updatedAtMs: Date.now() } : c))
+      );
       await recordAudit('chat.rename', 'chat', chatId, `Renamed conversation ${chatId} to "${check.title}".`);
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2529,16 +2765,21 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteChatThread = async (
     chatId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
-    setChats((prev) => prev.filter((c) => c.id !== chatId));
     try {
       await deleteDoc(doc(db, 'chats', chatId));
+      setChats((prev) => prev.filter((c) => c.id !== chatId));
       await recordAudit('chat.delete', 'chat', chatId, `Deleted conversation thread ${chatId}.`);
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `chats/${chatId}`);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `chats/${chatId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2547,8 +2788,9 @@ function AdminAppInner(_props: AdminAppProps) {
     chatId: string,
     targetUid: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const targetChat = chats.find((c) => c.id === chatId);
     if (!targetChat) {
@@ -2563,25 +2805,24 @@ function AdminAppInner(_props: AdminAppProps) {
       return handleDeleteChatThread(chatId);
     }
 
-    setChats((prev) =>
-      prev.map((c) =>
-        c.id === chatId
-          ? {
-              ...c,
-              memberIds: updatedMembership.memberIds,
-              adminIds: updatedMembership.adminIds,
-              updatedAtMs: Date.now(),
-            }
-          : c
-      )
-    );
-
     try {
       await updateDoc(doc(db, 'chats', chatId), {
         memberIds: updatedMembership.memberIds,
         adminIds: updatedMembership.adminIds,
         updatedAt: serverTimestamp(),
       });
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === chatId
+            ? {
+                ...c,
+                memberIds: updatedMembership.memberIds,
+                adminIds: updatedMembership.adminIds,
+                updatedAtMs: Date.now(),
+              }
+            : c
+        )
+      );
       await recordAudit(
         'chat.removeMember',
         'chat',
@@ -2590,7 +2831,11 @@ function AdminAppInner(_props: AdminAppProps) {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2598,27 +2843,32 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleForceEndCall = async (
     callId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('content.moderate');
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Administrator authentication is required.' };
     }
     const target = calls.find((c) => c.id === callId);
     if (target?.status === 'ended') {
       return { ok: true };
     }
-    setCalls((prev) =>
-      prev.map((c) =>
-        c.id === callId ? { ...c, status: 'ended', updatedAtMs: Date.now() } : c
-      )
-    );
     try {
       await updateDoc(doc(db, 'calls', callId), {
         status: 'ended',
         updatedAt: serverTimestamp(),
       });
+      setCalls((prev) =>
+        prev.map((c) =>
+          c.id === callId ? { ...c, status: 'ended', updatedAtMs: Date.now() } : c
+        )
+      );
       await recordAudit('call.end', 'call', callId, `Force-ended WebRTC call room ${callId}.`);
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `calls/${callId}`);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `calls/${callId}`);
+      } catch {
+        // Logged
+      }
       return { ok: false, error: (err as Error).message || String(err) };
     }
   };
@@ -2673,8 +2923,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteR2Object = async (
     key: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       const token = await firebaseUser.getIdToken();
@@ -2701,21 +2952,33 @@ function AdminAppInner(_props: AdminAppProps) {
   };
 
   const handleUpdateInquiryStatus = (id: string, status: AdminAccessInquiry['status']) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
+    if (requirePermission('reports.resolve') || !firebaseUser) return;
+    const prevInquiries = inquiries;
     setInquiries((prev) => updateAccessInquiryStatus(prev, id, status));
-    void recordAudit('inquiry.update', 'inquiry', id, `Marked inquiry ${id} as ${status}.`);
 
     void updateDoc(doc(db, 'accessInquiries', id), {
       status,
       reviewedBy: firebaseUser.uid,
       updatedAt: serverTimestamp(),
-    }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `accessInquiries/${id}`));
+    })
+      .then(() =>
+        recordAudit('inquiry.update', 'inquiry', id, `Marked inquiry ${id} as ${status}.`)
+      )
+      .catch((err) => {
+        setInquiries(prevInquiries);
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, `accessInquiries/${id}`);
+        } catch {
+          // Logged
+        }
+      });
   };
 
   const handleToggleFeatureFlag = async (
     key: keyof Omit<AdminFeatureFlags, 'updatedBy' | 'updatedAtMs'>
   ) => {
-    if (!firebaseUser || !adminAuth.isAdmin) return;
+    if (requirePermission('flags.toggle', true) || !firebaseUser) return;
+    const prevFlags = featureFlags;
     const nextFlags: AdminFeatureFlags = {
       ...featureFlags,
       [key]: !featureFlags[key],
@@ -2723,13 +2986,6 @@ function AdminAppInner(_props: AdminAppProps) {
       updatedAtMs: Date.now(),
     };
     setFeatureFlags(nextFlags);
-
-    await recordAudit(
-      'flags.toggle',
-      'config',
-      'featureFlags',
-      `Toggled ${key} to ${nextFlags[key] ? 'ON' : 'OFF'}.`
-    );
 
     try {
       await setDoc(doc(db, 'adminConfig', 'featureFlags'), {
@@ -2744,16 +3000,28 @@ function AdminAppInner(_props: AdminAppProps) {
         updatedBy: firebaseUser.uid,
         updatedAt: serverTimestamp(),
       });
+      await recordAudit(
+        'flags.toggle',
+        'config',
+        'featureFlags',
+        `Toggled ${key} to ${nextFlags[key] ? 'ON' : 'OFF'}.`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'adminConfig/featureFlags');
+      setFeatureFlags(prevFlags);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, 'adminConfig/featureFlags');
+      } catch {
+        // Logged
+      }
     }
   };
 
   const handleDeleteMarketplaceStore = async (
     storeId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       await deleteMarketplaceStoreRecord(storeId);
@@ -2775,8 +3043,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteMarketplaceOrder = async (
     orderId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       await Promise.all([
@@ -2806,8 +3075,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleCleanupCommerceDatabase = async (options?: {
     clearAllOrders?: boolean;
   }): Promise<{ ok: boolean; summary?: string; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       const pgRes = await runAdminCommerceCleanup({
@@ -2875,8 +3145,9 @@ function AdminAppInner(_props: AdminAppProps) {
     featured: boolean;
     isCreate: boolean;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       const id = await saveMarketplaceStoreRecord(input);
@@ -2914,8 +3185,9 @@ function AdminAppInner(_props: AdminAppProps) {
     tag?: string;
     isCreate: boolean;
   }): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       const id = await saveMarketplaceProductRecord(input);
@@ -2937,8 +3209,9 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleDeleteMarketplaceProduct = async (
     productId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       await deleteMarketplaceProductRecord(productId);
@@ -2961,8 +3234,9 @@ function AdminAppInner(_props: AdminAppProps) {
     orderId: string,
     updates: { status: OrderStatus; paymentStatus: PaymentStatus }
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (!firebaseUser || !adminAuth.isAdmin) {
-      return { ok: false, error: 'Administrator authentication is required.' };
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
     }
     try {
       await updateMarketplaceOrderAdmin(orderId, updates);
@@ -2984,6 +3258,12 @@ function AdminAppInner(_props: AdminAppProps) {
   const handleRunBackgroundJob = useCallback(
     async (jobId: string) => {
       if (!firebaseUser || !adminAuth.isAdmin) return;
+      if (jobId === 'job_expired_stories' && requirePermission('content.moderate')) {
+        return;
+      }
+      if (jobId !== 'job_expired_stories' && requirePermission('system.ops')) {
+        return;
+      }
       setJobs((prev) =>
         prev.map((j) => (j.id === jobId ? { ...j, lastStatus: 'running' } : j))
       );
@@ -2996,19 +3276,25 @@ function AdminAppInner(_props: AdminAppProps) {
             if (s.expiresAtMs <= now) expiredIds.push(s.id);
           }
         }
+        let purgedCount = 0;
         for (const sid of expiredIds) {
-          setStoryGroups((prev) =>
-            prev
-              .map((group) => ({
-                ...group,
-                items: group.items.filter((s) => s.id !== sid),
-              }))
-              .filter((g) => g.items.length > 0)
-          );
           try {
             await deleteDoc(doc(db, 'stories', sid));
+            purgedCount += 1;
+            setStoryGroups((prev) =>
+              prev
+                .map((group) => ({
+                  ...group,
+                  items: group.items.filter((s) => s.id !== sid),
+                }))
+                .filter((g) => g.items.length > 0)
+            );
           } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `stories/${sid}`);
+            try {
+              handleFirestoreError(err, OperationType.DELETE, `stories/${sid}`);
+            } catch {
+              // Logged
+            }
           }
         }
         setJobs((prev) =>
@@ -3018,7 +3304,7 @@ function AdminAppInner(_props: AdminAppProps) {
                   ...j,
                   lastStatus: 'completed',
                   lastRunAtMs: Date.now(),
-                  lastSummary: `Purged ${expiredIds.length} expired story frames`,
+                  lastSummary: `Purged ${purgedCount} expired story frames`,
                 }
               : j
           )
@@ -3027,7 +3313,7 @@ function AdminAppInner(_props: AdminAppProps) {
           'job.execute',
           'job',
           jobId,
-          `Executed expired story cleanup (${expiredIds.length} removed).`
+          `Executed expired story cleanup (${purgedCount} removed).`
         );
         return;
       }
@@ -3053,7 +3339,7 @@ function AdminAppInner(_props: AdminAppProps) {
         'Verified governance & flags schema consistency.'
       );
     },
-    [adminAuth.isAdmin, announcements, firebaseUser, guidelines.version, recordAudit, storyGroups]
+    [adminAuth.isAdmin, announcements, firebaseUser, guidelines.version, recordAudit, requirePermission, storyGroups]
   );
 
   // Optional 5-minute automated maintenance sweep for expired stories

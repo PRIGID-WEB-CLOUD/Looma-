@@ -2764,5 +2764,205 @@ test('Worker sanitizes upstream 5xx marketplace errors, enforces auth on /api/li
   }
 });
 
+test('Worker admin endpoints enforce staff tier on destructive ops, allow pocketmoofficial allowlist, and confine R2 storage listing to uploads/', async () => {
+  const originalFetch = globalThis.fetch;
+  const origStoragePath = process.env.SSO_SECRET_STORAGE_PATH;
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'worker-admin-rbac-'));
+  process.env.SSO_SECRET_STORAGE_PATH = pathMod.join(tmpDir, 'sso-secret.json');
+  clearJwkCacheForTests();
+
+  const analystAuth = await setupAuthFixture('analyst_uid', true, 'analyst@looma.app');
+  const modAuth = await setupAuthFixture('mod_uid', true, 'mod@looma.app');
+  const staffAuth = await setupAuthFixture('staff_uid', true, 'staff@looma.app');
+  const pocketmoAuth = await setupAuthFixture('pocketmo_uid', true, 'pocketmoofficial@gmail.com');
+
+  const bucket = createMockR2Bucket();
+  await bucket.put('uploads/u1/posts/photo.jpg', new Uint8Array([1, 2, 3]), {
+    httpMetadata: { contentType: 'image/jpeg' },
+  });
+  await bucket.put('internal-secrets/config.json', new Uint8Array([4, 5, 6]), {
+    httpMetadata: { contentType: 'application/json' },
+  });
+
+  const tokenToProfile = new Map([
+    [analystAuth.token, { uid: 'analyst_uid', email: 'analyst@looma.app', role: 'analyst' }],
+    [modAuth.token, { uid: 'mod_uid', email: 'mod@looma.app', role: 'moderator' }],
+    [staffAuth.token, { uid: 'staff_uid', email: 'staff@looma.app', role: 'staff' }],
+    [pocketmoAuth.token, { uid: 'pocketmo_uid', email: 'pocketmoofficial@gmail.com', role: null }],
+  ]);
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url.includes('googleapis.com/service_accounts/v1/jwk/securetoken')) {
+      return new Response(
+        JSON.stringify({
+          keys: [analystAuth.publicJwk, modAuth.publicJwk, staffAuth.publicJwk, pocketmoAuth.publicJwk],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300' } }
+      );
+    }
+
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+      const profile = tokenToProfile.get(parsedBody.idToken || '');
+      return new Response(
+        JSON.stringify({
+          users: profile
+            ? [{ localId: profile.uid, email: profile.email, emailVerified: true, disabled: false }]
+            : [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('/documents/admins/')) {
+      if (url.endsWith('/admins/analyst_uid')) {
+        return new Response(
+          JSON.stringify({ fields: { role: { stringValue: 'analyst' } } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/admins/mod_uid')) {
+        return new Response(
+          JSON.stringify({ fields: { role: { stringValue: 'moderator' } } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/admins/staff_uid')) {
+        return new Response(
+          JSON.stringify({ fields: { role: { stringValue: 'staff' } } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND' } }), { status: 404 });
+    }
+
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const app = createWorkerApp();
+    const env: WorkerEnv = {
+      ASSETS: createMockAssets(),
+      R2_BUCKET: bucket,
+      FIREBASE_PROJECT_ID: staffAuth.projectId,
+      FIREBASE_API_KEY: 'test-api-key',
+      COMMERCE_API_URL: 'https://looma-commerce-api.prigidcollection.workers.dev',
+      COMMERCE_INTERNAL_SSO_SECRET: 'test_sso_secret_value_rbac',
+    };
+
+    // 1. Analyst can read R2 listing (confined strictly to uploads/) and SSO status
+    const analystStatus = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/commerce/sso/status', {
+        headers: { Authorization: `Bearer ${analystAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(analystStatus.status, 200);
+
+    const analystListAll = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/storage/list?prefix=all', {
+        headers: { Authorization: `Bearer ${analystAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(analystListAll.status, 200);
+    const listJson = (await analystListAll.json()) as {
+      ok: boolean;
+      items: Array<{ key: string }>;
+      totalCount: number;
+    };
+    assert.equal(listJson.ok, true);
+    assert.equal(listJson.totalCount, 1);
+    assert.deepEqual(
+      listJson.items.map((i) => i.key),
+      ['uploads/u1/posts/photo.jpg']
+    );
+
+    // 2. Path traversal and non-uploads prefixes in R2 storage listing are rejected with 400
+    const traversalRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/storage/list?prefix=uploads/../internal-secrets/', {
+        headers: { Authorization: `Bearer ${staffAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(traversalRes.status, 400);
+
+    const outsidePrefixRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/storage/list?prefix=internal-secrets/', {
+        headers: { Authorization: `Bearer ${staffAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(outsidePrefixRes.status, 400);
+
+    // 3. Analyst & Moderator are blocked (403) from destructive staff-only routes
+    for (const restrictedToken of [analystAuth.token, modAuth.token]) {
+      const rotateDenied = await app.fetch(
+        new Request('https://looma.prigidcollection.workers.dev/api/admin/commerce/sso/rotate', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${restrictedToken}` },
+        }),
+        env
+      );
+      assert.equal(rotateDenied.status, 403);
+
+      const deleteFileDenied = await app.fetch(
+        new Request(
+          'https://looma.prigidcollection.workers.dev/api/admin/storage/file?key=uploads/u1/posts/photo.jpg',
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${restrictedToken}` },
+          }
+        ),
+        env
+      );
+      assert.equal(deleteFileDenied.status, 403);
+
+      const cleanupDenied = await app.fetch(
+        new Request('https://looma.prigidcollection.workers.dev/api/admin/commerce/cleanup', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${restrictedToken}` },
+        }),
+        env
+      );
+      assert.equal(cleanupDenied.status, 403);
+    }
+
+    // 4. Staff operator and pocketmoofficial allowlist operator can perform staff operations
+    const pocketmoRotate = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/commerce/sso/rotate', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${pocketmoAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(pocketmoRotate.status, 200);
+
+    const staffDeleteFile = await app.fetch(
+      new Request(
+        'https://looma.prigidcollection.workers.dev/api/admin/storage/file?key=uploads/u1/posts/photo.jpg',
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${staffAuth.token}` },
+        }
+      ),
+      env
+    );
+    assert.equal(staffDeleteFile.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (origStoragePath !== undefined) process.env.SSO_SECRET_STORAGE_PATH = origStoragePath;
+    else delete process.env.SSO_SECRET_STORAGE_PATH;
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+    clearJwkCacheForTests();
+  }
+});
+
+
 
 

@@ -35,9 +35,12 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Build Android Debug APK
         working-directory: ./android
-        run: ./gradlew assembleDebug
+        run: ./gradlew --init-script maven-mirror.init.gradle assembleDebug --no-daemon
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4

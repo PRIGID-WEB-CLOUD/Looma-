@@ -83,6 +83,100 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRoleLevel, AdminPermissionKey[]
   analyst: ['system.ops'],
 };
 
+export function isValidAdminRoleLevel(value: unknown): value is AdminRoleLevel {
+  return (
+    value === 'staff' ||
+    value === 'super_admin' ||
+    value === 'moderator' ||
+    value === 'analyst'
+  );
+}
+
+export function isStaffAdminRole(role: AdminRoleLevel | null | undefined): boolean {
+  return role === 'staff' || role === 'super_admin';
+}
+
+export function hasAdminPermission(
+  role: AdminRoleLevel | null | undefined,
+  permission: AdminPermissionKey
+): boolean {
+  if (!role || !isValidAdminRoleLevel(role)) return false;
+  return ADMIN_ROLE_PERMISSIONS[role].includes(permission);
+}
+
+export function resolveEffectiveAdminRole(
+  reason: AdminAuthorizationResult['reason'],
+  adminRoles: AdminRoleEntry[],
+  uid: string | null | undefined,
+  directDocRole?: AdminRoleLevel | null
+): AdminRoleLevel | null {
+  if (reason === 'ok-allowlist') {
+    if (directDocRole && isValidAdminRoleLevel(directDocRole)) {
+      return isStaffAdminRole(directDocRole) ? directDocRole : 'staff';
+    }
+    return 'staff';
+  }
+  if (reason === 'ok-admin-doc') {
+    if (uid) {
+      const matched = adminRoles.find((entry) => entry.uid === uid);
+      if (matched && isValidAdminRoleLevel(matched.role)) {
+        return matched.role;
+      }
+    }
+    if (directDocRole && isValidAdminRoleLevel(directDocRole)) {
+      return directDocRole;
+    }
+    return null;
+  }
+  return null;
+}
+
+export function sanitizeAdminExternalUrl(
+  rawUrl: string | null | undefined,
+  options?: { allowRelativeStorage?: boolean }
+): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('//')) return null;
+
+  if (options?.allowRelativeStorage && trimmed.startsWith('/api/storage/')) {
+    if (trimmed.includes('..') || trimmed.includes('\\')) return null;
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeAdminMediaUrl(rawUrl: string | null | undefined): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 250000) return false;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith('//')) return false;
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.includes('..') || trimmed.includes('\\')) return false;
+    return true;
+  }
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+
+  return sanitizeAdminExternalUrl(trimmed) !== null;
+}
+
 export function formatAdminRoleLabel(role?: AdminRoleLevel | string | null): string {
   switch (role) {
     case 'staff':
@@ -1096,6 +1190,12 @@ export function validateProfileSanitizeInput(input: {
   }
   if (avatarUrl.length > 250000) {
     return { valid: false, error: 'Avatar URL exceeds maximum length.' };
+  }
+  if (avatarUrl && !isSafeAdminMediaUrl(avatarUrl)) {
+    return {
+      valid: false,
+      error: 'Avatar URL must be an http(s) URL, relative asset path, or raster image data URI.',
+    };
   }
 
   return {

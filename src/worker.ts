@@ -1571,10 +1571,15 @@ export function createWorkerApp() {
   const ADMIN_ALLOWLIST_EMAILS = new Set([
     'prigidwebcloud@gmail.com',
     'prigidholdings@gmail.com',
+    'pocketmoofficial@gmail.com',
   ]);
 
+  const VALID_ADMIN_ROLES = new Set(['staff', 'super_admin', 'moderator', 'analyst']);
+  const STAFF_ADMIN_ROLES = new Set(['staff', 'super_admin']);
+
   const verifyAdminRequest = async (
-    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>
+    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>,
+    requiredScope: 'any' | 'staff' = 'any'
   ): Promise<boolean> => {
     const authUser = c.get('authUser');
     if (!authUser || !authUser.emailVerified) return false;
@@ -1598,7 +1603,16 @@ export function createWorkerApp() {
           Authorization: `Bearer ${token}`,
         },
       });
-      return res.ok;
+      if (!res.ok) return false;
+      const docData = (await res.json().catch(() => null)) as {
+        fields?: { role?: { stringValue?: string } };
+      } | null;
+      const role = (docData?.fields?.role?.stringValue || '').trim().toLowerCase();
+      if (!VALID_ADMIN_ROLES.has(role)) return false;
+      if (requiredScope === 'staff') {
+        return STAFF_ADMIN_ROLES.has(role);
+      }
+      return true;
     } catch {
       return false;
     }
@@ -1613,13 +1627,20 @@ export function createWorkerApp() {
   };
 
   app.get('/api/admin/storage/list', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'any');
     if (!isAdmin) {
       return c.json({ error: 'Forbidden: administrator access required.' }, 403);
     }
 
     const rawPrefix = (c.req.query('prefix') || 'uploads/').trim();
-    const prefix = rawPrefix === 'all' ? '' : rawPrefix.replace(/^\/+/, '');
+    if (rawPrefix.includes('..') || rawPrefix.includes('\\') || /[\0-\x1f\x7f]/.test(rawPrefix)) {
+      return c.json({ error: 'Invalid storage prefix.' }, 400);
+    }
+    const normalizedPrefix = rawPrefix === 'all' || !rawPrefix ? 'uploads/' : rawPrefix.replace(/^\/+/, '');
+    if (!normalizedPrefix.startsWith('uploads/')) {
+      return c.json({ error: 'Storage listing prefix must remain within uploads/.' }, 400);
+    }
+    const prefix = normalizedPrefix;
     const publicBase = resolveConfiguredR2PublicUrl(c.env);
 
     if (c.env.R2_BUCKET) {
@@ -1697,9 +1718,9 @@ export function createWorkerApp() {
   });
 
   app.delete('/api/admin/storage/file', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'staff');
     if (!isAdmin) {
-      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+      return c.json({ error: 'Forbidden: staff administrator access required.' }, 403);
     }
 
     const body = (await c.req.json().catch(() => ({}))) as { key?: unknown };
@@ -2999,7 +3020,7 @@ export function createWorkerApp() {
 
   // Admin-only automated internal SSO secret status and zero-downtime rotation
   app.get('/api/admin/commerce/sso/status', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'any');
     if (!isAdmin) {
       return c.json({ error: 'Forbidden: administrator access required.' }, 403);
     }
@@ -3024,9 +3045,9 @@ export function createWorkerApp() {
   });
 
   app.post('/api/admin/commerce/sso/rotate', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'staff');
     if (!isAdmin) {
-      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+      return c.json({ error: 'Forbidden: staff administrator access required.' }, 403);
     }
     const result = await ensureAutomatedSsoSecretProvisioned({ forceRotate: true });
     return c.json({
@@ -3041,7 +3062,7 @@ export function createWorkerApp() {
   });
 
   app.get('/api/admin/commerce/orders', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'any');
     if (!isAdmin) {
       return c.json({ error: 'Forbidden: administrator access required.' }, 403);
     }
@@ -3068,9 +3089,9 @@ export function createWorkerApp() {
   });
 
   app.delete('/api/admin/commerce/orders/:id', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'staff');
     if (!isAdmin) {
-      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+      return c.json({ error: 'Forbidden: staff administrator access required.' }, 403);
     }
     const orderId = (c.req.param('id') || '').trim();
     if (!orderId) {
@@ -3099,9 +3120,9 @@ export function createWorkerApp() {
   });
 
   app.post('/api/admin/commerce/cleanup', requireVerifiedAuth, async (c) => {
-    const isAdmin = await verifyAdminRequest(c);
+    const isAdmin = await verifyAdminRequest(c, 'staff');
     if (!isAdmin) {
-      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+      return c.json({ error: 'Forbidden: staff administrator access required.' }, 403);
     }
     const cfg = parseCommerceConfig(c.env);
     if (!cfg.apiUrl || !cfg.internalSsoSecret) {
