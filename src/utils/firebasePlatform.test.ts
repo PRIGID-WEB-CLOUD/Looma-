@@ -125,6 +125,14 @@ test('mapNativeGoogleAuthError produces actionable user messages without silent 
     mapNativeGoogleAuthError(new Error('Network error while contacting Google')),
     /internet connection/
   );
+  assert.match(
+    mapNativeGoogleAuthError(
+      new Error(
+        'Google Sign-In was aborted immediately by Google Play Services (APK SHA-1: 5A:78:6F:D4:86:8F:A6:74:1A:A0:FF:56:E1:B8:52:BF:EC:61:7E:6F). Cancelled.'
+      )
+    ),
+    /5A:78:6F:D4:86:8F:A6:74:1A:A0:FF:56:E1:B8:52:BF:EC:61:7E:6F/
+  );
   assert.equal(
     mapNativeGoogleAuthError(new Error('Custom native auth failure')),
     'Custom native auth failure'

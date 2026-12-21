@@ -140,21 +140,6 @@ export function mapNativeGoogleAuthError(error: unknown): string {
   const normalized = rawMessage.trim().toLowerCase();
 
   if (
-    normalized.includes('cancel') ||
-    normalized.includes('getcredentialcancellationexception')
-  ) {
-    return 'Google sign-in was cancelled.';
-  }
-
-  if (
-    normalized.includes('nocredentialexception') ||
-    normalized.includes('no google account') ||
-    normalized.includes('no credentials available')
-  ) {
-    return 'No Google account was found on this device. Add a Google account in Android Settings and try again.';
-  }
-
-  if (
     normalized.includes('not implemented') ||
     normalized.includes('unimplemented') ||
     normalized.includes('signingwithgooglenative') ||
@@ -170,9 +155,29 @@ export function mapNativeGoogleAuthError(error: unknown): string {
     normalized.includes('sha-1') ||
     normalized.includes('sha1') ||
     normalized.includes('reauth failed') ||
+    normalized.includes('configuration error') ||
     /\bcode\s*[:=]?\s*10\b/.test(normalized)
   ) {
+    const shaMatch = rawMessage.match(/APK SHA-1:\s*([0-9A-Fa-f:]+)/i);
+    if (shaMatch?.[1]) {
+      return `Native Google Sign-In is not configured for this Android signing certificate (SHA-1: ${shaMatch[1].toUpperCase()}). Add this SHA-1 fingerprint to your Android app in Firebase Console and try again.`;
+    }
     return 'Native Google Sign-In is not configured for this Android signing certificate yet. Register the app SHA-1/SHA-256 fingerprint in Firebase Console and rebuild with the updated google-services.json.';
+  }
+
+  if (
+    normalized.includes('cancel') ||
+    normalized.includes('getcredentialcancellationexception')
+  ) {
+    return 'Google sign-in was cancelled.';
+  }
+
+  if (
+    normalized.includes('nocredentialexception') ||
+    normalized.includes('no google account') ||
+    normalized.includes('no credentials available')
+  ) {
+    return 'No Google account was found on this device. Add a Google account in Android Settings and try again.';
   }
 
   if (

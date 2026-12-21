@@ -99,6 +99,7 @@ export function buildGoogleServicesConfig(firebaseConfig, capacitorConfig) {
 export function generateGoogleServicesFile({
   rootDir = process.cwd(),
   outputPath = path.join(rootDir, 'android', 'app', 'google-services.json'),
+  force = false,
 } = {}) {
   const firebaseConfigPath = path.join(rootDir, 'firebase-applet-config.json');
   const capacitorConfigPath = path.join(rootDir, 'capacitor.config.json');
@@ -112,12 +113,37 @@ export function generateGoogleServicesFile({
 
   const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
   const capacitorConfig = JSON.parse(fs.readFileSync(capacitorConfigPath, 'utf8'));
+  const expectedPackageName = requireNonEmptyString(
+    capacitorConfig.appId,
+    'capacitor.config.json -> appId'
+  );
+
+  if (!force && fs.existsSync(outputPath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+      const existingProjectId = existing?.project_info?.project_id;
+      const existingClients = Array.isArray(existing?.client) ? existing.client : [];
+      const matchesPackage = existingClients.some(
+        (c) => c?.client_info?.android_client_info?.package_name === expectedPackageName
+      );
+      if (
+        typeof existingProjectId === 'string' &&
+        existingProjectId.trim().length > 0 &&
+        matchesPackage
+      ) {
+        return { outputPath, googleServices: existing, preserved: true };
+      }
+    } catch {
+      // Existing file is unreadable or malformed; regenerate cleanly below.
+    }
+  }
+
   const googleServices = buildGoogleServicesConfig(firebaseConfig, capacitorConfig);
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, `${JSON.stringify(googleServices, null, 2)}\n`, 'utf8');
 
-  return { outputPath, googleServices };
+  return { outputPath, googleServices, preserved: false };
 }
 
 const currentFilePath = fileURLToPath(import.meta.url);
@@ -127,7 +153,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === currentFilePath) {
     outArgIndex !== -1 && process.argv[outArgIndex + 1]
       ? path.resolve(process.argv[outArgIndex + 1])
       : undefined;
+  const force = process.argv.includes('--force');
 
-  const result = generateGoogleServicesFile(outputPath ? { outputPath } : undefined);
-  console.log(`Generated ${result.outputPath}`);
+  const result = generateGoogleServicesFile({
+    ...(outputPath ? { outputPath } : {}),
+    force,
+  });
+  console.log(
+    result.preserved
+      ? `Preserved existing Firebase ${result.outputPath}`
+      : `Generated ${result.outputPath}`
+  );
 }

@@ -1,1 +1,0 @@
-import"./src-AhjiiqSy.js";import{n as e,t}from"./vendor-react-DJk8kE27.js";import{t as n}from"./AdminApp-CVVu3gjq.js";var r=e(),i=t();(0,r.createRoot)(document.getElementById(`root`)).render((0,i.jsxDEV)(n,{},void 0,!1,{fileName:`/app/applet/admin/main.tsx`,lineNumber:5,columnNumber:53},void 0));

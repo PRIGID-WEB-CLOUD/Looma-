@@ -8,12 +8,17 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
@@ -54,6 +59,7 @@ import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.GoogleAuthProvider;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -299,6 +305,43 @@ public class LoomaAuthPlugin extends Plugin {
         }
     }
 
+    private String getAppSigningSha1(Context context) {
+        if (context == null) return null;
+        try {
+            PackageManager pm = context.getPackageManager();
+            String pkg = context.getPackageName();
+            Signature[] signatures = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageInfo info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+                SigningInfo signingInfo = info != null ? info.signingInfo : null;
+                if (signingInfo != null) {
+                    signatures = signingInfo.hasMultipleSigners()
+                        ? signingInfo.getApkContentsSigners()
+                        : signingInfo.getSigningCertificateHistory();
+                }
+            } else {
+                @SuppressWarnings("deprecation")
+                PackageInfo info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+                if (info != null) {
+                    signatures = info.signatures;
+                }
+            }
+            if (signatures == null || signatures.length == 0 || signatures[0] == null) {
+                return null;
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-1");
+            byte[] digest = md.digest(signatures[0].toByteArray());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < digest.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format(Locale.US, "%02X", digest[i] & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     @PluginMethod
     public void getFirebaseSdkInfo(PluginCall call) {
         Context context = getContext();
@@ -307,6 +350,7 @@ public class LoomaAuthPlugin extends Plugin {
         ret.put("sdk", "android-native");
         ret.put("nativeFirebaseAuth", true);
         ret.put("hasWebClientId", resolveDefaultWebClientId(context) != null);
+        ret.put("signingSha1", getAppSigningSha1(context));
         String signedInUid = null;
         try {
             FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
@@ -346,6 +390,7 @@ public class LoomaAuthPlugin extends Plugin {
 
         CredentialManager credentialManager = CredentialManager.create(activity);
         CancellationSignal cancellationSignal = new CancellationSignal();
+        final long startedAtMs = SystemClock.elapsedRealtime();
 
         credentialManager.getCredentialAsync(
             activity,
@@ -434,7 +479,41 @@ public class LoomaAuthPlugin extends Plugin {
 
                 @Override
                 public void onError(@NonNull GetCredentialException e) {
+                    String rawMessage = e.getMessage() != null ? e.getMessage().trim() : "";
+                    String lower = rawMessage.toLowerCase(Locale.US);
+                    String sha1 = getAppSigningSha1(activity);
+                    long elapsedMs = SystemClock.elapsedRealtime() - startedAtMs;
+
+                    boolean looksLikeConfigError =
+                        lower.contains("28444") ||
+                        lower.contains("developer_error") ||
+                        lower.contains("developer console") ||
+                        lower.contains("reauth failed") ||
+                        lower.contains("calling uid") ||
+                        lower.contains("not allowed") ||
+                        lower.contains("unauthorized") ||
+                        lower.contains("client_id") ||
+                        lower.contains("signature");
+
+                    if (looksLikeConfigError) {
+                        String shaHint = sha1 != null ? " (APK SHA-1: " + sha1 + ")" : "";
+                        call.reject(
+                            "Google Sign-In configuration error" + shaHint + ": " + rawMessage,
+                            e
+                        );
+                        return;
+                    }
+
                     if (e instanceof GetCredentialCancellationException) {
+                        if (elapsedMs < 1000L && sha1 != null) {
+                            call.reject(
+                                "Google Sign-In was aborted immediately by Google Play Services (APK SHA-1: " +
+                                sha1 +
+                                "). Add this SHA-1 fingerprint to your Android app in Firebase Console and try again.",
+                                e
+                            );
+                            return;
+                        }
                         call.reject("Google sign-in was cancelled.", e);
                         return;
                     }
@@ -445,11 +524,11 @@ public class LoomaAuthPlugin extends Plugin {
                         );
                         return;
                     }
-                    String message = e.getMessage();
+                    String shaHint = sha1 != null ? " (APK SHA-1: " + sha1 + ")" : "";
                     call.reject(
-                        message != null && !message.trim().isEmpty()
-                            ? message
-                            : "Unable to complete native Google Sign-In.",
+                        !rawMessage.isEmpty()
+                            ? rawMessage + shaHint
+                            : "Unable to complete native Google Sign-In." + shaHint,
                         e
                     );
                 }
