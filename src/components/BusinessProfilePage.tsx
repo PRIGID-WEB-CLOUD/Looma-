@@ -128,8 +128,16 @@ interface BusinessProfilePageProps {
     bp: BusinessProfile,
     reason: string,
     links: string[],
-    documentUrls?: string[]
-  ) => Promise<{ ok: boolean; error?: string }>;
+    documentUrls?: string[],
+    paymentMeta?: {
+      paymentRequired?: boolean;
+      paymentStatus?: 'not_required' | 'unpaid' | 'pending' | 'waived';
+      paymentReference?: string;
+      billingMode?: 'one_time' | 'monthly' | 'annual';
+      paymentCurrency?: string;
+      paymentAmountMinor?: number;
+    }
+  ) => Promise<{ ok: boolean; requestId?: string; error?: string }>;
   onResubmitVerificationRequest?: (
     requestId: string,
     reason: string,
@@ -1324,7 +1332,7 @@ export function BusinessProfilePage({
           initialReason={resubmitTarget?.reason || ''}
           initialLinks={resubmitTarget?.links || []}
           initialDocumentUrls={resubmitTarget?.documentUrls || []}
-          onSubmit={async (reason, links, documentUrls) => {
+          onSubmit={async (reason, links, documentUrls, paymentMeta) => {
             if (
               resubmitTarget &&
               (resubmitTarget.status === 'more_info_required' || resubmitTarget.status === 'rejected') &&
@@ -1342,7 +1350,8 @@ export function BusinessProfilePage({
                 businessProfile,
                 reason,
                 links,
-                documentUrls
+                documentUrls,
+                paymentMeta
               );
             }
             return { ok: false, error: 'Verification handler not available.' };

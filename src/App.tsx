@@ -2552,11 +2552,12 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 shareThreads={[]}
                 categories={store.categories}
                 theme={store.theme}
-                onSubmitVerificationRequest={(bp, reason, links, documentUrls) =>
+                onSubmitVerificationRequest={(bp, reason, links, documentUrls, paymentMeta) =>
                   store.submitVerificationRequest(reason, links, {
                     targetType: 'business',
                     businessProfile: bp,
                     documentUrls,
+                    paymentMeta,
                   })
                 }
                 onResubmitVerificationRequest={(requestId, reason, links, documentUrls) =>
@@ -2863,11 +2864,12 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 shareThreads={store.threads}
                 categories={store.categories}
                 theme={store.theme}
-                onSubmitVerificationRequest={(bp, reason, links, documentUrls) =>
+                onSubmitVerificationRequest={(bp, reason, links, documentUrls, paymentMeta) =>
                   store.submitVerificationRequest(reason, links, {
                     targetType: 'business',
                     businessProfile: bp,
                     documentUrls,
+                    paymentMeta,
                   })
                 }
                 onResubmitVerificationRequest={(requestId, reason, links, documentUrls) =>
@@ -3330,11 +3332,12 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   }}
                   onOpenConnections={() => openConnections('friends', null)}
                   onOpenSettings={() => selectWorkspaceTab('settings')}
-                  onSubmitVerificationRequest={(bp, reason, links, documentUrls) =>
+                  onSubmitVerificationRequest={(bp, reason, links, documentUrls, paymentMeta) =>
                     store.submitVerificationRequest(reason, links, {
                       targetType: 'business',
                       businessProfile: bp,
                       documentUrls,
+                      paymentMeta,
                     })
                   }
                   onResubmitVerificationRequest={(requestId, reason, links, documentUrls) =>
@@ -3565,10 +3568,11 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onUpdatePrivateSettings={store.updatePrivateSettings}
                 onBack={() => selectWorkspaceTab('profile')}
                 userVerificationRequest={store.currentUserVerificationRequest}
-                onSubmitVerificationRequest={(reason, links, documentUrls) =>
+                onSubmitVerificationRequest={(reason, links, documentUrls, paymentMeta) =>
                   store.submitVerificationRequest(reason, links, {
                     targetType: 'personal',
                     documentUrls,
+                    paymentMeta,
                   })
                 }
                 onResubmitVerificationRequest={(requestId, reason, links, documentUrls) =>

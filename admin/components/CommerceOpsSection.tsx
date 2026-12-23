@@ -215,7 +215,8 @@ export function CommerceOpsSection({
           setUpstreamStats(statsRes.data);
         } else {
           setUpstreamStats(null);
-          setUpstreamError(statsRes.error || 'Unable to query upstream admin stats.');
+          console.warn('[CommerceOps] Stats unavailable:', statsRes.error);
+          setUpstreamError("Live commerce stats aren't available right now.");
         }
         setUpstreamOrders(pgData?.orders || []);
       } else {
@@ -540,7 +541,7 @@ export function CommerceOpsSection({
             <ShoppingBag className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <span>Marketplace &amp; Commerce</span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Manage developer-created storefronts, studio catalog SKUs, buyer orders, and the reverse-proxy bridge to your Ecommerce Dashboard.
           </p>
         </div>
@@ -551,7 +552,7 @@ export function CommerceOpsSection({
             role="switch"
             aria-checked={marketplaceEnabled}
             onClick={() => void onToggleMarketplaceFlag()}
-            className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[38px] px-3 rounded-lg border text-base font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               marketplaceEnabled
                 ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
@@ -564,7 +565,7 @@ export function CommerceOpsSection({
             type="button"
             disabled={loadingProxy}
             onClick={() => void refreshCommerceProxy()}
-            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingProxy ? 'animate-spin' : ''}`} />
             <span>Sync Proxy</span>
@@ -578,7 +579,7 @@ export function CommerceOpsSection({
                 href={safeDashboardUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Ecommerce Dashboard</span>
@@ -590,7 +591,7 @@ export function CommerceOpsSection({
             type="button"
             disabled={cleaningDb}
             onClick={() => void handleCleanupDb(false)}
-            className="min-h-[38px] px-3.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            className="min-h-[38px] px-3.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>{cleaningDb ? 'Cleaning...' : 'Clear Stuck Orders & Non-Dev Stores'}</span>
@@ -601,7 +602,7 @@ export function CommerceOpsSection({
       {feedback && (
         <div
           role={feedback.type === 'err' ? 'alert' : 'status'}
-          className={`rounded-xl px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+          className={`rounded-xl px-4 py-3 text-base flex items-center justify-between gap-3 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
               : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
@@ -640,7 +641,7 @@ export function CommerceOpsSection({
             key={item.id}
             type="button"
             onClick={() => setTab(item.id)}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`min-h-[36px] px-3.5 rounded-lg text-base font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               tab === item.id
                 ? 'bg-blue-600 text-white'
                 : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -657,109 +658,106 @@ export function CommerceOpsSection({
           {/* Metric Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Published Stores
               </p>
               <p className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 tabular-nums">
                 {metrics.publishedStores}
-                <span className="text-xs font-normal text-slate-400"> / {metrics.totalStores}</span>
+                <span className="text-base font-normal text-slate-400"> / {metrics.totalStores}</span>
               </p>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+              <span className="text-base text-slate-500 dark:text-slate-400 mt-1 block">
                 Multi-tenant storefronts
               </span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Active Catalog SKUs
               </p>
               <p className="text-2xl font-bold font-display text-blue-600 dark:text-blue-400 mt-1 tabular-nums">
                 {metrics.activeProducts}
-                <span className="text-xs font-normal text-slate-400"> / {metrics.totalProducts}</span>
+                <span className="text-base font-normal text-slate-400"> / {metrics.totalProducts}</span>
               </p>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block tabular-nums">
+              <span className="text-base text-slate-500 dark:text-slate-400 mt-1 block tabular-nums">
                 {metrics.lowStockProducts.length} low-stock alerts (&lt; 5)
               </span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Marketplace Orders
               </p>
               <p className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 tabular-nums">
                 {metrics.totalOrders}
               </p>
-              <span className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 block tabular-nums">
+              <span className="text-base text-amber-600 dark:text-amber-400 mt-1 block tabular-nums">
                 {metrics.pendingOrders} awaiting fulfillment
               </span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <p className="text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Gross Volume
               </p>
               <p className="text-2xl font-bold font-display text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
                 {formatCurrencyCents(metrics.grossCents, 'USD')}
               </p>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+              <span className="text-base text-slate-500 dark:text-slate-400 mt-1 block">
                 Excludes cancelled orders
               </span>
             </div>
           </div>
 
-          {/* Upstream Commerce Proxy Bridge Card */}
+          {/* Commerce Service Status Card */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  Ecommerce Server Proxy &amp; Dashboard Bridge
+                <Server className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  Commerce Service Status
                 </h2>
               </div>
               <span
-                className={`font-mono text-[11px] font-bold uppercase ${
+                className={`text-base font-semibold ${
                   proxyStatus?.upstreamConfigured
                     ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-blue-700 dark:text-blue-400'
+                    : 'text-amber-700 dark:text-amber-300'
                 }`}
               >
-                {proxyStatus?.upstreamConfigured
-                  ? 'UPSTREAM API CONNECTED'
-                  : 'FIRESTORE NATIVE MODE'}
+                {proxyStatus?.upstreamConfigured ? 'Connected' : 'Pending setup'}
               </span>
             </div>
 
-            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="space-y-2.5 text-xs">
+            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-5 text-base">
+              <div className="space-y-3">
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Looma routes <code className="font-mono text-[11px]">/api/commerce/*</code> and{' '}
-                  <code className="font-mono text-[11px]">/api/marketplace/*</code> through the server proxy with automatic tenant headers and Firebase token verification, while maintaining live Firestore sync as primary/fallback storage.
+                  Orders, storefronts, and catalog items sync with the commerce service when connected.
                 </p>
-                <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
+                <div className="grid grid-cols-2 gap-3 pt-1">
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
-                    <span className="text-slate-400 block">Tenant Routing</span>
+                    <span className="text-base text-slate-500 dark:text-slate-400 block">Store Routing</span>
                     <span className="font-semibold text-slate-900 dark:text-white mt-0.5 block">
-                      Per-request Store ID
+                      Per store
                     </span>
                   </div>
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
-                    <span className="text-slate-400 block">Seller SSO</span>
+                    <span className="text-base text-slate-500 dark:text-slate-400 block">Seller Sign-In</span>
                     <span className="font-semibold text-slate-900 dark:text-white mt-0.5 block">
-                      {proxyStatus?.ssoConfigured ? 'Configured' : 'Not set'}
+                      {proxyStatus?.ssoConfigured ? 'Ready' : 'Not set up'}
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
                 {proxyStatus?.upstreamConfigured && upstreamStats ? (
                   <>
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Live Upstream Ecommerce Stats
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      Live Commerce Totals
                     </p>
-                    <div className="grid grid-cols-2 gap-3 pt-1 text-xs tabular-nums">
+                    <div className="grid grid-cols-2 gap-3 pt-1 tabular-nums">
                       <div>
-                        <span className="text-[11px] text-slate-500">Upstream Revenue</span>
+                        <span className="text-base text-slate-500 dark:text-slate-400">Revenue</span>
                         <p className="font-bold text-slate-900 dark:text-white">
                           {typeof upstreamStats.totalRevenue === 'number'
                             ? formatCurrencyCents(Math.round(upstreamStats.totalRevenue * 100), 'USD')
@@ -767,19 +765,19 @@ export function CommerceOpsSection({
                         </p>
                       </div>
                       <div>
-                        <span className="text-[11px] text-slate-500">Upstream Orders</span>
+                        <span className="text-base text-slate-500 dark:text-slate-400">Orders</span>
                         <p className="font-bold text-slate-900 dark:text-white">
                           {upstreamStats.totalOrders ?? '—'}
                         </p>
                       </div>
                       <div>
-                        <span className="text-[11px] text-slate-500">Pending Queue</span>
+                        <span className="text-base text-slate-500 dark:text-slate-400">Pending Orders</span>
                         <p className="font-bold text-amber-600 dark:text-amber-400">
                           {upstreamStats.pendingOrders ?? '—'}
                         </p>
                       </div>
                       <div>
-                        <span className="text-[11px] text-slate-500">Low Stock SKUs</span>
+                        <span className="text-base text-slate-500 dark:text-slate-400">Low Stock Items</span>
                         <p className="font-bold text-rose-600 dark:text-rose-400">
                           {Array.isArray(upstreamStats.lowStockProducts)
                             ? upstreamStats.lowStockProducts.length
@@ -790,14 +788,14 @@ export function CommerceOpsSection({
                   </>
                 ) : (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    <p className="font-semibold text-slate-900 dark:text-white">
                       {upstreamError
-                        ? 'Upstream Stats Unavailable'
-                        : 'Operating in Standalone Firestore Mode'}
+                        ? 'Live stats unavailable'
+                        : "Commerce sync isn't set up yet"}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                       {upstreamError ||
-                        'Set COMMERCE_API_URL and COMMERCE_INTERNAL_SSO_SECRET in environment settings to mirror an external Looma Commerce API server.'}
+                        "Commerce sync isn't set up yet. Contact the developer."}
                     </p>
                   </div>
                 )}
@@ -814,7 +812,7 @@ export function CommerceOpsSection({
                 </h3>
                 <a
                   href="/marketplace"
-                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                  className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
                 >
                   <span>Preview Storefront</span>
                   <ExternalLink className="w-3 h-3" />
@@ -824,7 +822,7 @@ export function CommerceOpsSection({
                 <button
                   type="button"
                   onClick={openCreateStore}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Store className="w-3.5 h-3.5" />
                   <span>New Storefront</span>
@@ -832,7 +830,7 @@ export function CommerceOpsSection({
                 <button
                   type="button"
                   onClick={openCreateProduct}
-                  className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Product</span>
@@ -840,7 +838,7 @@ export function CommerceOpsSection({
                 <button
                   type="button"
                   onClick={() => setTab('orders')}
-                  className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Package className="w-3.5 h-3.5" />
                   <span>Manage Orders</span>
@@ -853,7 +851,7 @@ export function CommerceOpsSection({
                 Low Stock Inventory Alerts
               </h3>
               {metrics.lowStockProducts.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-base text-slate-500 dark:text-slate-400">
                   All active catalog SKUs have healthy inventory levels (5+ units).
                 </p>
               ) : (
@@ -861,18 +859,18 @@ export function CommerceOpsSection({
                   {metrics.lowStockProducts.slice(0, 4).map((p) => (
                     <div
                       key={p.id}
-                      className="py-2 flex items-center justify-between gap-3 text-xs"
+                      className="py-2 flex items-center justify-between gap-3 text-base"
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 dark:text-white truncate">
                           {p.title}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">{p.storeName}</p>
+                        <p className="text-base text-slate-500 truncate">{p.storeName}</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => openEditProduct(p)}
-                        className="font-mono text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline shrink-0 cursor-pointer tabular-nums"
+                        className="font-mono text-base font-bold text-rose-600 dark:text-rose-400 hover:underline shrink-0 cursor-pointer tabular-nums"
                       >
                         {p.stock} left · Restock
                       </button>
@@ -889,13 +887,13 @@ export function CommerceOpsSection({
       {tab === 'stores' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-base text-slate-500 dark:text-slate-400">
               Publish, verify, or suspend creator storefronts and link external Looma Commerce tenant IDs.
             </p>
             <button
               type="button"
               onClick={openCreateStore}
-              className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Create Storefront</span>
@@ -905,10 +903,10 @@ export function CommerceOpsSection({
           {stores.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
               <Store className="w-8 h-8 mx-auto text-slate-400" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No storefronts configured yet
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              <p className="text-base text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 Only manually created storefronts from a developer administrator appear here.
               </p>
             </div>
@@ -936,7 +934,7 @@ export function CommerceOpsSection({
                           {store.verified && <VerifiedBadge size={14} />}
                         </h3>
                         <span
-                          className={`font-mono text-[11px] font-bold uppercase shrink-0 ${
+                          className={`font-mono text-base font-bold uppercase shrink-0 ${
                             store.publishStatus === 'PUBLISHED'
                               ? 'text-emerald-700 dark:text-emerald-400'
                               : store.publishStatus === 'SUSPENDED'
@@ -947,10 +945,10 @@ export function CommerceOpsSection({
                           {store.publishStatus}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                      <p className="text-base text-slate-600 dark:text-slate-300 line-clamp-2">
                         {store.tagline || 'No storefront tagline configured.'}
                       </p>
-                      <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="font-mono text-base text-slate-500 dark:text-slate-400">
                         @{store.ownerHandle} · /{store.slug}
                         {store.externalStoreId ? ` · Tenant: ${store.externalStoreId}` : ''}
                       </p>
@@ -963,7 +961,7 @@ export function CommerceOpsSection({
                         <button
                           type="button"
                           onClick={() => void handleQuickStoreStatus(store, 'PUBLISHED')}
-                          className="min-h-[30px] px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-base font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
                         >
                           Publish
                         </button>
@@ -972,7 +970,7 @@ export function CommerceOpsSection({
                         <button
                           type="button"
                           onClick={() => void handleQuickStoreStatus(store, 'SUSPENDED')}
-                          className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-base font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                         >
                           Suspend
                         </button>
@@ -983,7 +981,7 @@ export function CommerceOpsSection({
                       <button
                         type="button"
                         onClick={() => openEditStore(store)}
-                        className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[30px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3" />
                         <span>Edit</span>
@@ -1002,14 +1000,14 @@ export function CommerceOpsSection({
                                   : { type: 'err', text: res.error || 'Failed to delete storefront.' }
                               );
                             }}
-                            className="min-h-[30px] px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                            className="min-h-[30px] px-2 rounded-lg bg-rose-600 text-white text-base font-semibold cursor-pointer"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteStoreId(null)}
-                            className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 cursor-pointer"
+                            className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-base text-slate-500 cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -1018,7 +1016,7 @@ export function CommerceOpsSection({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteStoreId(store.id)}
-                          className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-base font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Delete</span>
@@ -1045,14 +1043,14 @@ export function CommerceOpsSection({
                   value={productSearch}
                   onChange={(e) => setProductSearch(e.target.value)}
                   placeholder="Search SKU title, store, category..."
-                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <select
                 aria-label="Filter products by storefront"
                 value={productStoreFilter}
                 onChange={(e) => setProductStoreFilter(e.target.value)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base"
               >
                 <option value="all">All Storefronts</option>
                 {stores.map((s) => (
@@ -1066,7 +1064,7 @@ export function CommerceOpsSection({
             <button
               type="button"
               onClick={openCreateProduct}
-              className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Product</span>
@@ -1076,7 +1074,7 @@ export function CommerceOpsSection({
           {filteredProducts.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
               <ShoppingBag className="w-8 h-8 mx-auto text-slate-400" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No products match your filter
               </p>
             </div>
@@ -1098,7 +1096,7 @@ export function CommerceOpsSection({
                       ) : null}
                     </div>
                     <div className="p-4 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <div className="flex items-center justify-between gap-2 text-base font-mono">
                         <span className="text-slate-500 dark:text-slate-400 truncate">
                           {product.storeName} · {product.category}
                         </span>
@@ -1112,15 +1110,15 @@ export function CommerceOpsSection({
                           {product.status}
                         </span>
                       </div>
-                      <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white line-clamp-1">
+                      <h3 className="font-display text-base font-bold text-slate-900 dark:text-white line-clamp-1">
                         {product.title}
                       </h3>
                       <div className="flex items-baseline justify-between gap-2 pt-1 tabular-nums">
-                        <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        <span className="text-base font-bold text-slate-900 dark:text-white">
                           {formatCurrencyCents(product.priceCents, product.currency)}
                         </span>
                         <span
-                          className={`text-xs font-mono ${
+                          className={`text-base font-mono ${
                             product.stock < 5
                               ? 'text-rose-600 dark:text-rose-400 font-semibold'
                               : 'text-slate-500 dark:text-slate-400'
@@ -1136,7 +1134,7 @@ export function CommerceOpsSection({
                     <button
                       type="button"
                       onClick={() => openEditProduct(product)}
-                      className="min-h-[32px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit</span>
@@ -1158,14 +1156,14 @@ export function CommerceOpsSection({
                               });
                             }
                           }}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          className="min-h-[32px] px-2.5 rounded-lg bg-rose-600 text-white text-base font-semibold cursor-pointer"
                         >
                           Confirm
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteProductId(null)}
-                          className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500 cursor-pointer"
+                          className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-base text-slate-500 cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1175,7 +1173,7 @@ export function CommerceOpsSection({
                         type="button"
                         onClick={() => setConfirmDeleteProductId(product.id)}
                         aria-label={`Delete ${product.title}`}
-                        className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-base font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Delete</span>
@@ -1200,7 +1198,7 @@ export function CommerceOpsSection({
                 value={orderSearch}
                 onChange={(e) => setOrderSearch(e.target.value)}
                 placeholder="Search order ID, buyer name, email, store..."
-                className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -1208,7 +1206,7 @@ export function CommerceOpsSection({
               aria-label="Filter orders by status"
               value={orderStatusFilter}
               onChange={(e) => setOrderStatusFilter(e.target.value as 'ALL' | OrderStatus)}
-              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-mono"
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base font-mono"
             >
               <option value="ALL">All Statuses</option>
               {ORDER_STATUSES.map((st) => (
@@ -1222,7 +1220,7 @@ export function CommerceOpsSection({
           {filteredOrders.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
               <Package className="w-8 h-8 mx-auto text-slate-400" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No orders found
               </p>
             </div>
@@ -1236,25 +1234,25 @@ export function CommerceOpsSection({
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                        <span className="font-mono text-base font-bold text-slate-900 dark:text-white">
                           {order.id}
                         </span>
                         <span className="text-slate-400">·</span>
-                        <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                        <span className="text-base font-semibold text-blue-600 dark:text-blue-400">
                           {order.storeName}
                         </span>
                         <span className="text-slate-400">·</span>
-                        <span className="font-mono text-[11px] text-slate-500">
+                        <span className="font-mono text-base text-slate-500">
                           {formatRelativeTime(order.createdAtMs)}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                      <p className="text-base text-slate-600 dark:text-slate-300">
                         Buyer: <span className="font-semibold">{order.buyerName}</span>
                         {order.buyerEmail ? ` (${order.buyerEmail})` : ''} · Ship to{' '}
                         {order.shippingName}, {order.shippingAddress}, {order.shippingCity} ({order.shippingPhone})
                       </p>
                       {order.note && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 italic">
+                        <p className="text-base text-slate-500 dark:text-slate-400 italic">
                           Note: {order.note}
                         </p>
                       )}
@@ -1284,7 +1282,7 @@ export function CommerceOpsSection({
                             });
                           }
                         }}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                       >
                         {ORDER_STATUSES.map((st) => (
                           <option key={st} value={st}>
@@ -1312,7 +1310,7 @@ export function CommerceOpsSection({
                             });
                           }
                         }}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs uppercase"
+                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base uppercase"
                       >
                         {PAYMENT_STATUSES.map((ps) => (
                           <option key={ps} value={ps}>
@@ -1344,14 +1342,14 @@ export function CommerceOpsSection({
                                 });
                               }
                             }}
-                            className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                            className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-base font-semibold cursor-pointer"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteOrderId(null)}
-                            className="min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500 cursor-pointer"
+                            className="min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-base text-slate-500 cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -1361,7 +1359,7 @@ export function CommerceOpsSection({
                           type="button"
                           onClick={() => setConfirmDeleteOrderId(order.id)}
                           aria-label={`Delete order ${order.id}`}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[34px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-base font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Delete</span>
@@ -1370,7 +1368,7 @@ export function CommerceOpsSection({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-4 text-base text-slate-600 dark:text-slate-300 tabular-nums">
                     {order.items.map((item, idx) => (
                       <span key={`${order.id}_${item.productId}_${idx}`}>
                         {item.quantity}x {item.title} ({formatCurrencyCents(item.priceCents, order.currency)})
@@ -1409,7 +1407,7 @@ export function CommerceOpsSection({
             <form onSubmit={(e) => void handleSubmitStore(e)} className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Storefront Name *
                   </label>
                   <input
@@ -1423,11 +1421,11 @@ export function CommerceOpsSection({
                       }
                     }}
                     placeholder="Luxe Atelier"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     URL Slug *
                   </label>
                   <input
@@ -1436,13 +1434,13 @@ export function CommerceOpsSection({
                     value={storeSlug}
                     onChange={(e) => setStoreSlug(slugifyStoreHandle(e.target.value))}
                     placeholder="luxe-atelier"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Tagline
                 </label>
                 <input
@@ -1451,19 +1449,19 @@ export function CommerceOpsSection({
                   value={storeTagline}
                   onChange={(e) => setStoreTagline(e.target.value)}
                   placeholder="Architectural objects, timepieces & leather carry."
-                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Seller / Owner
                   </label>
                   <select
                     value={storeOwnerUid}
                     onChange={(e) => setStoreOwnerUid(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   >
                     {memberOptions.map((m) => (
                       <option key={m.uid} value={m.uid}>
@@ -1473,13 +1471,13 @@ export function CommerceOpsSection({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Primary Category
                   </label>
                   <select
                     value={storeCategory}
                     onChange={(e) => setStoreCategory(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   >
                     {MARKETPLACE_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
                       <option key={cat} value={cat}>
@@ -1489,13 +1487,13 @@ export function CommerceOpsSection({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Publish Status
                   </label>
                   <select
                     value={storePublishStatus}
                     onChange={(e) => setStorePublishStatus(e.target.value as StorePublishStatus)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                   >
                     {STORE_STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -1508,7 +1506,7 @@ export function CommerceOpsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     External Ecommerce Tenant ID (Optional)
                   </label>
                   <input
@@ -1516,11 +1514,11 @@ export function CommerceOpsSection({
                     value={storeExternalId}
                     onChange={(e) => setStoreExternalId(e.target.value)}
                     placeholder="store-001"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Currency
                   </label>
                   <input
@@ -1529,24 +1527,24 @@ export function CommerceOpsSection({
                     value={storeCurrency}
                     onChange={(e) => setStoreCurrency(e.target.value.toUpperCase())}
                     placeholder="USD"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Banner Image URL
                 </label>
                 <input
                   type="text"
                   value={storeBannerUrl}
                   onChange={(e) => setStoreBannerUrl(e.target.value)}
-                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-5 pt-1 text-xs">
+              <div className="flex flex-wrap items-center gap-5 pt-1 text-base">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1575,14 +1573,14 @@ export function CommerceOpsSection({
                 <button
                   type="button"
                   onClick={() => setStoreModalOpen(false)}
-                  className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingStore}
-                  className="min-h-[38px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  className="min-h-[38px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer disabled:opacity-60"
                 >
                   {savingStore ? 'Saving...' : editingStore ? 'Save Changes' : 'Create Storefront'}
                 </button>
@@ -1617,13 +1615,13 @@ export function CommerceOpsSection({
             <form onSubmit={(e) => void handleSubmitProduct(e)} className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Storefront *
                   </label>
                   <select
                     value={prodStoreId}
                     onChange={(e) => setProdStoreId(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1634,13 +1632,13 @@ export function CommerceOpsSection({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Category
                   </label>
                   <select
                     value={prodCategory}
                     onChange={(e) => setProdCategory(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   >
                     {MARKETPLACE_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
                       <option key={cat} value={cat}>
@@ -1652,7 +1650,7 @@ export function CommerceOpsSection({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Product Title *
                 </label>
                 <input
@@ -1662,12 +1660,12 @@ export function CommerceOpsSection({
                   value={prodTitle}
                   onChange={(e) => setProdTitle(e.target.value)}
                   placeholder="Chrono Minimaliste Steel 40mm"
-                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Editorial Description
                 </label>
                 <textarea
@@ -1676,13 +1674,13 @@ export function CommerceOpsSection({
                   value={prodDesc}
                   onChange={(e) => setProdDesc(e.target.value)}
                   placeholder="Materials, dimensions, provenance..."
-                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs resize-none"
+                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base resize-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Price (USD) *
                   </label>
                   <input
@@ -1691,11 +1689,11 @@ export function CommerceOpsSection({
                     value={prodPriceDollars}
                     onChange={(e) => setProdPriceDollars(e.target.value)}
                     placeholder="145.00"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs tabular-nums"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Compare At
                   </label>
                   <input
@@ -1703,11 +1701,11 @@ export function CommerceOpsSection({
                     value={prodCompareDollars}
                     onChange={(e) => setProdCompareDollars(e.target.value)}
                     placeholder="Optional"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs tabular-nums"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Stock *
                   </label>
                   <input
@@ -1717,17 +1715,17 @@ export function CommerceOpsSection({
                     required
                     value={prodStock}
                     onChange={(e) => setProdStock(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs tabular-nums"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Status
                   </label>
                   <select
                     value={prodStatus}
                     onChange={(e) => setProdStatus(e.target.value as ProductStatus)}
-                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base"
                   >
                     {PRODUCT_STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -1740,7 +1738,7 @@ export function CommerceOpsSection({
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300">
                     Product Image URL
                   </label>
                   {onUploadMedia && (
@@ -1760,7 +1758,7 @@ export function CommerceOpsSection({
                         type="button"
                         disabled={uploadingImage}
                         onClick={() => fileInputRef.current?.click()}
-                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         <span>{uploadingImage ? 'Uploading to R2...' : 'Upload to R2'}</span>
@@ -1773,10 +1771,10 @@ export function CommerceOpsSection({
                   type="text"
                   value={prodImageUrl}
                   onChange={(e) => setProdImageUrl(e.target.value)}
-                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                 />
 
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-base">
                   <span className="text-slate-400">Studio Presets:</span>
                   {(
                     [
@@ -1799,7 +1797,7 @@ export function CommerceOpsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Optional Tag Label
                   </label>
                   <input
@@ -1808,10 +1806,10 @@ export function CommerceOpsSection({
                     value={prodTag}
                     onChange={(e) => setProdTag(e.target.value)}
                     placeholder="Limited Run"
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base"
                   />
                 </div>
-                <label className="inline-flex items-center gap-2 pt-4 cursor-pointer text-xs">
+                <label className="inline-flex items-center gap-2 pt-4 cursor-pointer text-base">
                   <input
                     type="checkbox"
                     checked={prodFeatured}
@@ -1828,14 +1826,14 @@ export function CommerceOpsSection({
                 <button
                   type="button"
                   onClick={() => setProductModalOpen(false)}
-                  className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingProduct}
-                  className="min-h-[38px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  className="min-h-[38px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer disabled:opacity-60"
                 >
                   {savingProduct ? 'Saving...' : editingProduct ? 'Save SKU' : 'Publish Product'}
                 </button>

@@ -94,7 +94,7 @@ export function TeamRolesSection({
         <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
           Team &amp; Staff Roles
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+        <p className="text-base text-slate-500 dark:text-slate-400 mt-1">
           Manage workspace staff operators, bootstrap root allowlist accounts, and assign RBAC role permissions.
         </p>
       </div>
@@ -102,7 +102,7 @@ export function TeamRolesSection({
       {feedback && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+          className={`rounded-xl border px-4 py-3 text-base font-medium ${
             feedback.type === 'err'
               ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
               : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -121,10 +121,10 @@ export function TeamRolesSection({
               Root Allowlist
             </h2>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+          <p className="text-base text-slate-500 dark:text-slate-400 leading-relaxed">
             Root administrator emails with secure console bootstrap privileges:
           </p>
-          <ul className="space-y-2 text-xs font-mono text-slate-800 dark:text-slate-200">
+          <ul className="space-y-2 text-base font-mono text-slate-800 dark:text-slate-200">
             {ADMIN_EMAILS.map((addr) => (
               <li
                 key={addr}
@@ -145,13 +145,13 @@ export function TeamRolesSection({
                 Assigned Team Operators
               </h2>
             </div>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums font-semibold px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 shrink-0">
+            <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums font-semibold px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 shrink-0">
               {adminRoles.length} assigned
             </span>
           </div>
 
           {adminRoles.length === 0 ? (
-            <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="p-12 text-center text-base text-slate-500 dark:text-slate-400">
               No team operator roles assigned yet.
             </div>
           ) : (
@@ -168,19 +168,19 @@ export function TeamRolesSection({
                       <Avatar name={entry.displayName} size="md" />
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          <span className="text-base font-semibold text-slate-900 dark:text-white truncate">
                             {entry.displayName}
                             {isSelf ? ' (You)' : ''}
                           </span>
                           <VerifiedBadge size={14} />
-                          <span className="font-mono text-[11px] uppercase font-bold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                          <span className="font-mono text-base uppercase font-bold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
                             {formatAdminRoleLabel(entry.role)}
                           </span>
                         </div>
-                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-all sm:truncate">
+                        <p className="text-base font-mono text-slate-500 dark:text-slate-400 break-all sm:truncate">
                           {entry.email} · UID: {entry.uid}
                         </p>
-                        <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 break-words sm:truncate">
+                        <p className="text-base font-mono text-slate-400 dark:text-slate-500 break-words sm:truncate">
                           Scopes: {entry.permissions.join(', ')}
                         </p>
                       </div>
@@ -191,7 +191,7 @@ export function TeamRolesSection({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleRevoke(entry.uid, entry.email)}
-                        className="min-h-[40px] px-3.5 rounded-xl border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer disabled:opacity-60 self-start sm:self-center"
+                        className="min-h-[40px] px-3.5 rounded-xl border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer disabled:opacity-60 self-start sm:self-center"
                       >
                         {isBusy ? 'Revoking...' : 'Revoke Role'}
                       </button>
@@ -216,14 +216,14 @@ export function TeamRolesSection({
         <form onSubmit={handleGrantRoleSubmit} className="space-y-4">
           {selectableMembers.length > 0 && (
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Quick Select Existing Community Member (Optional)
               </span>
               <select
                 aria-label="Quick Select Existing Community Member"
                 value={selectedMemberUid}
                 onChange={(e) => handleSelectMember(e.target.value)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 <option value="">Choose a member to autofill UID &amp; name...</option>
                 {selectableMembers.map((member) => (
@@ -232,14 +232,14 @@ export function TeamRolesSection({
                   </option>
                 ))}
               </select>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-base text-slate-500 dark:text-slate-400">
                 Selecting a member populates their Firebase UID and display name; enter their verified login email below.
               </p>
             </label>
           )}
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Team Member Firebase UID
             </span>
             <input
@@ -251,12 +251,12 @@ export function TeamRolesSection({
                 setRoleForm((prev) => ({ ...prev, uid: e.target.value }));
               }}
               placeholder="e.g. JC4GQxv4fnPAQ4EJuapgNDrfh4a2"
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Verified Team Email
             </span>
             <input
@@ -265,12 +265,12 @@ export function TeamRolesSection({
               value={roleForm.email}
               onChange={(e) => setRoleForm((prev) => ({ ...prev, email: e.target.value }))}
               placeholder="operator@domain.com"
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Display Name
             </span>
             <input
@@ -279,12 +279,12 @@ export function TeamRolesSection({
               value={roleForm.displayName}
               onChange={(e) => setRoleForm((prev) => ({ ...prev, displayName: e.target.value }))}
               placeholder="Operator Full Name"
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Role Scope
             </span>
             <select
@@ -292,7 +292,7 @@ export function TeamRolesSection({
               onChange={(e) =>
                 setRoleForm((prev) => ({ ...prev, role: e.target.value as AdminRoleLevel }))
               }
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="staff">Staff ({ADMIN_ROLE_PERMISSIONS.staff.length} scopes)</option>
               <option value="moderator">Moderator ({ADMIN_ROLE_PERMISSIONS.moderator.length} scopes)</option>
@@ -303,9 +303,9 @@ export function TeamRolesSection({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-lg shadow-blue-600/20 transition-colors"
+              className="w-full min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer shadow-lg shadow-blue-600/20 transition-colors"
             >
-              Grant Role &amp; Sync Firestore
+              Grant Role
             </button>
           </div>
         </form>

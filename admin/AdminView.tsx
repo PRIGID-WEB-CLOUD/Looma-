@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Award,
   ChevronDown,
+  DollarSign,
   ExternalLink,
   FileWarning,
   Flag,
@@ -15,6 +16,7 @@ import {
   Menu,
   MessagesSquare,
   Moon,
+  RefreshCw,
   Settings,
   ShieldAlert,
   ShoppingBag,
@@ -38,6 +40,7 @@ import type {
   StorePublishStatus,
 } from '../src/types/marketplace';
 import type { LegalDocId } from '../src/utils/legalLogic';
+import type { MonetizationConfig, MonetizationLedgerSummary } from '../src/utils/monetizationLogic';
 import {
   computeCategoryBreakdown,
   computeExtendedWorkspaceMetrics,
@@ -87,6 +90,7 @@ import { VerificationRequestsSection } from './components/VerificationRequestsSe
 import { CategoriesSection } from './components/CategoriesSection';
 import { HashtagsSection } from './components/HashtagsSection';
 import { CommerceOpsSection } from './components/CommerceOpsSection';
+import { MonetizationSection } from './components/MonetizationSection';
 
 export type AdminSectionId =
   | 'overview'
@@ -95,6 +99,7 @@ export type AdminSectionId =
   | 'hashtags'
   | 'publisher'
   | 'commerce'
+  | 'monetization'
   | 'members'
   | 'users'
   | 'moderation'
@@ -329,6 +334,15 @@ interface AdminViewProps {
   onCleanupCommerceDatabase?: (options?: {
     clearAllOrders?: boolean;
   }) => Promise<{ ok: boolean; summary?: string; error?: string }>;
+  monetizationConfig?: MonetizationConfig;
+  monetizationLedger?: MonetizationLedgerSummary | null;
+  monetizationLedgerLoading?: boolean;
+  monetizationLedgerError?: string | null;
+  onRefreshMonetizationLedger?: () => Promise<void>;
+  onSaveMonetizationConfig?: (
+    nextConfig: MonetizationConfig,
+    options?: { syncCommerce?: boolean }
+  ) => Promise<{ ok: boolean; syncedCommerce?: boolean; syncError?: string; error?: string }>;
 }
 
 const SECTION_NAV: Array<{
@@ -342,6 +356,7 @@ const SECTION_NAV: Array<{
   { id: 'hashtags', label: 'Hashtags', icon: Hash },
   { id: 'publisher', label: 'Publisher Hub', icon: Sparkles },
   { id: 'commerce', label: 'Marketplace & Commerce', icon: ShoppingBag },
+  { id: 'monetization', label: 'Monetization & Revenue', icon: DollarSign },
   { id: 'members', label: 'Team & Roles', icon: ShieldAlert },
   { id: 'users', label: 'Community Users', icon: Users },
   { id: 'moderation', label: 'Feed & Stories', icon: FileWarning },
@@ -445,6 +460,12 @@ export function AdminView({
   onUpdateMarketplaceOrder,
   onDeleteMarketplaceOrder,
   onCleanupCommerceDatabase,
+  monetizationConfig,
+  monetizationLedger = null,
+  monetizationLedgerLoading = false,
+  monetizationLedgerError = null,
+  onRefreshMonetizationLedger,
+  onSaveMonetizationConfig,
 }: AdminViewProps) {
   const [section, setSection] = useState<AdminSectionId>(() => {
     if (typeof window === 'undefined') return 'overview';
@@ -454,6 +475,12 @@ export function AdminView({
       params.get('section') === 'commerce'
     ) {
       return 'commerce';
+    }
+    if (
+      params.get('tab') === 'monetization' ||
+      params.get('section') === 'monetization'
+    ) {
+      return 'monetization';
     }
     return 'overview';
   });
@@ -593,6 +620,37 @@ export function AdminView({
     [restrictedUidsCombined]
   );
 
+  useEffect(() => {
+    if (firestoreConnected === false) {
+      console.warn('[AdminConsole] Unable to reach database server connectivity check.');
+    }
+    const entries = Object.entries(syncErrors);
+    if (entries.length > 0) {
+      console.warn('[AdminConsole] Data sync issues:', Object.fromEntries(entries));
+    }
+  }, [firestoreConnected, syncErrors]);
+
+  const pendingVerificationsCount = useMemo(
+    () =>
+      verificationRequests.filter(
+        (r) => r.status === 'pending' || r.status === 'under_review'
+      ).length,
+    [verificationRequests]
+  );
+
+  const pendingOrdersCount = useMemo(
+    () => marketplaceOrders.filter((o) => o.status === 'PENDING').length,
+    [marketplaceOrders]
+  );
+
+  const getSectionBadgeCount = (itemId: AdminSectionId): number => {
+    if (itemId === 'verification') return pendingVerificationsCount;
+    if (itemId === 'commerce') return pendingOrdersCount;
+    if (itemId === 'reports') return metrics.openReports + metrics.pendingAppeals;
+    if (itemId === 'governance') return metrics.pendingInquiries;
+    return 0;
+  };
+
   // Loading state while verifying session or /admins/{uid}
   if (!authReady || checkingAdminDoc) {
     return (
@@ -606,8 +664,8 @@ export function AdminView({
             <div className="h-4 w-48 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
             <div className="h-3 w-72 rounded bg-slate-100 dark:bg-slate-800/70 animate-pulse" />
           </div>
-          <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            Verifying administrator credentials...
+          <p className="text-base text-slate-600 dark:text-slate-300">
+            Checking administrator access...
           </p>
         </div>
       </div>
@@ -622,10 +680,10 @@ export function AdminView({
         data-testid="admin-access-denied"
         className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors looma-stage-enter"
       >
-        <header className="h-16 px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-4">
+        <header className="h-16 px-4 md:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex items-center justify-between gap-4 looma-safe-header-bar">
           <div className="flex items-center gap-3">
             <LoomaLogo />
-            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-800 text-[11px] font-mono font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-800 text-xs font-mono font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
               Admin Console
             </span>
           </div>
@@ -634,24 +692,24 @@ export function AdminView({
             type="button"
             onClick={() => onSetTheme(theme === 'dark' ? 'light' : 'dark')}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
           >
             {theme === 'dark' ? (
-              <Sun className="w-4 h-4" aria-hidden="true" />
+              <Sun className="w-5 h-5" aria-hidden="true" />
             ) : (
-              <Moon className="w-4 h-4" aria-hidden="true" />
+              <Moon className="w-5 h-5" aria-hidden="true" />
             )}
           </button>
         </header>
 
-        <main className="flex-1 flex items-center justify-center p-4 md:p-8">
+        <main className="flex-1 flex items-center justify-center p-4 md:p-8 text-base">
           <section className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-5">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
                 <ShieldAlert className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <p className="text-xs font-mono uppercase font-semibold text-amber-700 dark:text-amber-300">
+                <p className="text-base font-semibold text-amber-700 dark:text-amber-300">
                   Restricted Staff Console
                 </p>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-0.5">
@@ -662,18 +720,18 @@ export function AdminView({
               </div>
             </div>
 
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
               {isUnauthenticated
-                ? 'Authenticate with an allowlisted or assigned Looma staff Google account to access moderation queues, user governance, feature flags, and audit logs.'
+                ? 'Sign in with an authorized Looma staff Google account to manage moderation, users, commerce, and settings.'
                 : adminAuth.reason === 'unverified'
-                  ? 'Your account email must be verified before staff privileges can be checked.'
+                  ? 'Verify your account email before staff access can be checked.'
                   : `Signed in as ${accountEmail || currentProfile.displayName} (@${currentProfile.handle}). This console is restricted to authorized Looma staff.`}
             </p>
 
             {authError && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+                className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-base text-red-700 dark:text-red-300"
               >
                 {authError}
               </div>
@@ -685,7 +743,7 @@ export function AdminView({
                   <button
                     type="button"
                     onClick={() => void onSignInGoogle()}
-                    className="min-h-[44px] px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[46px] px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     <LogIn className="w-4 h-4" aria-hidden="true" />
                     <span>Sign in with Google</span>
@@ -694,7 +752,7 @@ export function AdminView({
                     <button
                       type="button"
                       onClick={() => setShowEmailLogin((prev) => !prev)}
-                      className="min-h-[44px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      className="min-h-[46px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       {showEmailLogin ? 'Hide Email Sign In' : 'Use Email & Password'}
                     </button>
@@ -704,7 +762,7 @@ export function AdminView({
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  className="min-h-[44px] px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+                  className="min-h-[46px] px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer"
                 >
                   Sign Out &amp; Switch Account
                 </button>
@@ -723,12 +781,12 @@ export function AdminView({
                     setEmailSubmitting(false);
                   }
                 }}
-                className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
+                className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4"
               >
                 <div>
                   <label
                     htmlFor="admin-login-email"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
                     Operator Email
                   </label>
@@ -739,13 +797,13 @@ export function AdminView({
                     value={adminLoginEmail}
                     onChange={(e) => setAdminLoginEmail(e.target.value)}
                     placeholder="operator@studio.com"
-                    className="w-full min-h-[42px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[46px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="admin-login-password"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
                     Password
                   </label>
@@ -756,13 +814,13 @@ export function AdminView({
                     value={adminLoginPassword}
                     onChange={(e) => setAdminLoginPassword(e.target.value)}
                     placeholder="Enter operator password"
-                    className="w-full min-h-[42px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[46px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={emailSubmitting}
-                  className="w-full min-h-[42px] px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                  className="w-full min-h-[46px] px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-base font-semibold transition-colors cursor-pointer disabled:opacity-60"
                 >
                   {emailSubmitting ? 'Signing in...' : 'Sign In to Admin Console'}
                 </button>
@@ -785,15 +843,15 @@ export function AdminView({
   return (
     <div
       data-testid="admin-dashboard"
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row transition-colors looma-stage-enter"
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row transition-colors text-base"
     >
-      {/* Desktop Sidebar (256px) */}
+      {/* Desktop Sidebar (288px) */}
       <aside
         aria-label="Admin console sections"
-        className="hidden lg:flex lg:w-64 shrink-0 flex-col justify-between border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-5"
+        className="hidden lg:flex lg:w-72 shrink-0 flex-col justify-between border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-4"
       >
-        <div className="space-y-6">
-          <div className="flex items-center justify-between gap-2">
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-2 px-1">
             <LoomaLogo />
           </div>
 
@@ -801,22 +859,7 @@ export function AdminView({
             {SECTION_NAV.map((item) => {
               const Icon = item.icon;
               const isActive = item.id === section;
-              const pendingVerifications = verificationRequests.filter(
-                (r) => r.status === 'pending'
-              ).length;
-              const pendingOrders = marketplaceOrders.filter(
-                (o) => o.status === 'PENDING'
-              ).length;
-              const badgeCount =
-                item.id === 'verification'
-                  ? pendingVerifications
-                  : item.id === 'commerce'
-                    ? pendingOrders
-                    : item.id === 'reports'
-                      ? metrics.openReports + metrics.pendingAppeals
-                      : item.id === 'governance'
-                        ? metrics.pendingInquiries
-                        : 0;
+              const badgeCount = getSectionBadgeCount(item.id);
 
               return (
                 <button
@@ -824,18 +867,18 @@ export function AdminView({
                   type="button"
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => setSection(item.id)}
-                  className={`w-full min-h-[40px] px-3 rounded-lg flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`w-full min-h-[42px] px-3 rounded-lg flex items-center justify-between gap-2 text-base font-medium transition-colors cursor-pointer text-left ${
                     isActive
-                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
+                  <span className="flex items-center gap-2.5 min-w-0">
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </span>
                   {badgeCount > 0 && (
-                    <span className="font-mono text-[11px] tabular-nums text-blue-600 dark:text-blue-400">
+                    <span className="font-mono text-sm tabular-nums text-blue-600 dark:text-blue-400 shrink-0">
                       {badgeCount}
                     </span>
                   )}
@@ -849,10 +892,10 @@ export function AdminView({
           <div className="flex items-center gap-2.5 min-w-0">
             <Avatar src={currentProfile.avatarUrl} name={currentProfile.displayName} size="sm" />
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              <p className="text-base font-semibold text-slate-900 dark:text-white truncate">
                 {currentProfile.displayName}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-sm text-slate-500 dark:text-slate-400 truncate">
                 {accountEmail || `@${currentProfile.handle}`}
               </p>
             </div>
@@ -861,9 +904,9 @@ export function AdminView({
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="w-full min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <LogOut className="w-4 h-4" aria-hidden="true" />
             <span>Sign Out</span>
           </button>
         </div>
@@ -871,27 +914,36 @@ export function AdminView({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar: Breadcrumbs Left + Admin Actions Right */}
-        <header className="sticky top-0 z-20 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
-          <div className="h-16 px-4 md:px-8 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+        {/* Top Bar: Hamburger + Page Title (+ Refresh Ledger on Monetization) + Actions */}
+        <header className="sticky top-0 z-20 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 looma-safe-header-bar">
+          <div className="h-16 px-4 md:px-8 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileSidebarOpen(true)}
-                aria-label="Open mobile navigation sidebar"
-                className="lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer shrink-0 mr-1"
+                aria-label="Open navigation menu"
+                className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer shrink-0"
               >
-                <Menu className="w-4 h-4" aria-hidden="true" />
+                <Menu className="w-5 h-5" aria-hidden="true" />
               </button>
-              <span className="font-semibold text-slate-500 dark:text-slate-400 shrink-0">
-                Looma Staff
-              </span>
-              <span className="text-slate-400 shrink-0" aria-hidden="true">
-                /
-              </span>
-              <span className="font-display font-bold text-slate-900 dark:text-white truncate">
+              <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">
                 {activeSectionMeta.label}
-              </span>
+              </h1>
+              {section === 'monetization' && onRefreshMonetizationLedger && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshMonetizationLedger()}
+                  disabled={monetizationLedgerLoading}
+                  aria-label="Refresh ledger"
+                  title="Refresh ledger"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${monetizationLedgerLoading ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -899,12 +951,12 @@ export function AdminView({
                 type="button"
                 onClick={() => onSetTheme(theme === 'dark' ? 'light' : 'dark')}
                 aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
               >
                 {theme === 'dark' ? (
-                  <Sun className="w-4 h-4" aria-hidden="true" />
+                  <Sun className="w-5 h-5" aria-hidden="true" />
                 ) : (
-                  <Moon className="w-4 h-4" aria-hidden="true" />
+                  <Moon className="w-5 h-5" aria-hidden="true" />
                 )}
               </button>
 
@@ -916,36 +968,36 @@ export function AdminView({
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
                   aria-label="Administrator account options"
-                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 flex items-center gap-2 cursor-pointer transition-colors"
+                  className="min-h-[42px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <Avatar src={currentProfile.avatarUrl} name={currentProfile.displayName} size="sm" />
-                  <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold max-w-[120px] truncate text-slate-900 dark:text-white">
+                  <span className="hidden sm:inline-flex items-center gap-1 text-base font-semibold max-w-[140px] truncate text-slate-900 dark:text-white">
                     <span className="truncate">{currentProfile.displayName}</span>
-                    <VerifiedBadge size={12} />
+                    <VerifiedBadge size={14} />
                   </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
                 </button>
 
                 {userMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-2 z-50 looma-stage-enter space-y-1"
+                    className="absolute right-0 top-full mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-2 z-50 space-y-1"
                   >
                     <div className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <Avatar src={currentProfile.avatarUrl} name={currentProfile.displayName} size="sm" />
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                          <p className="text-base font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
                             <span className="truncate">{currentProfile.displayName}</span>
-                            <VerifiedBadge size={12} />
+                            <VerifiedBadge size={14} />
                           </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <p className="text-sm text-slate-500 dark:text-slate-400 truncate">
                             {accountEmail || `@${currentProfile.handle}`}
                           </p>
                         </div>
                       </div>
                       <div className="mt-2 flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[10px] font-mono font-bold text-blue-700 dark:text-blue-300 uppercase">
+                        <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-mono font-bold text-blue-700 dark:text-blue-300 uppercase">
                           {activeRoleLabel}
                         </span>
                       </div>
@@ -958,7 +1010,7 @@ export function AdminView({
                         setUserMenuOpen(false);
                         setAdminProfileModalOpen(true);
                       }}
-                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
                       <UserCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                       <span>Staff Profile</span>
@@ -971,7 +1023,7 @@ export function AdminView({
                         setUserMenuOpen(false);
                         setSection('system');
                       }}
-                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
                       <Settings className="w-4 h-4 text-slate-500" />
                       <span>Settings &amp; Flags</span>
@@ -984,7 +1036,7 @@ export function AdminView({
                         setUserMenuOpen(false);
                         setSection('categories');
                       }}
-                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
                       <FolderKanban className="w-4 h-4 text-slate-500" />
                       <span>Manage Categories</span>
@@ -997,7 +1049,7 @@ export function AdminView({
                         setUserMenuOpen(false);
                         setSection('hashtags');
                       }}
-                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
                       <Hash className="w-4 h-4 text-slate-500" />
                       <span>Manage Hashtags</span>
@@ -1005,7 +1057,7 @@ export function AdminView({
 
                     <a
                       href="/feed"
-                      className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
                       <ExternalLink className="w-4 h-4 text-slate-500" />
                       <span>Open Main Feed</span>
@@ -1019,7 +1071,7 @@ export function AdminView({
                           setUserMenuOpen(false);
                           void onSignOut();
                         }}
-                        className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 transition-colors cursor-pointer"
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-base font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 transition-colors cursor-pointer"
                       >
                         <LogOut className="w-4 h-4" />
                         <span>Sign Out</span>
@@ -1030,84 +1082,38 @@ export function AdminView({
               </div>
             </div>
           </div>
-
-          {/* Mobile Section Navigation Pills */}
-          <nav
-            aria-label="Admin sections mobile"
-            className="lg:hidden px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto"
-          >
-            {SECTION_NAV.map((item) => {
-              const isActive = item.id === section;
-              const pendingVerifications = verificationRequests.filter(
-                (r) => r.status === 'pending' || r.status === 'under_review'
-              ).length;
-              const pendingOrders = marketplaceOrders.filter(
-                (o) => o.status === 'PENDING'
-              ).length;
-              const badgeCount =
-                item.id === 'verification'
-                  ? pendingVerifications
-                  : item.id === 'commerce'
-                    ? pendingOrders
-                    : item.id === 'reports'
-                      ? metrics.openReports + metrics.pendingAppeals
-                      : item.id === 'governance'
-                        ? metrics.pendingInquiries
-                        : 0;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                    isActive
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {badgeCount > 0 && (
-                    <span className="font-mono text-[11px] tabular-nums opacity-85">
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
         </header>
 
-        {/* Contextual Banner: Maintenance Mode, Offline Connection, or Firestore Sync Warnings */}
+        {/* Contextual Banners */}
         {(featureFlags.maintenanceMode ||
           firestoreConnected === false ||
           Object.keys(syncErrors).length > 0) && (
-          <div className="px-4 md:px-8 pt-4 max-w-6xl w-full mx-auto space-y-2">
+          <div className="px-4 md:px-8 pt-4 max-w-6xl w-full mx-auto space-y-2.5">
             {featureFlags.maintenanceMode && (
-              <div className="rounded-lg border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300">
-                Maintenance Mode flag is ON — member feeds display a scheduled maintenance banner.
+              <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-base font-medium text-amber-900 dark:text-amber-200">
+                Maintenance mode is on. Member feeds show a scheduled maintenance notice.
               </div>
             )}
             {firestoreConnected === false && (
-              <div className="rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
-                Unable to reach Firestore server telemetry check. Verify network connectivity.
+              <div
+                role="alert"
+                className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-4 py-3 text-base font-medium text-red-800 dark:text-red-200"
+              >
+                Unable to reach the server right now. Check your internet connection and try again.
               </div>
             )}
             {Object.keys(syncErrors).length > 0 && (
               <div
                 role="alert"
-                className="rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
+                className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-base font-medium text-amber-900 dark:text-amber-200"
               >
-                Firestore permission or sync issue on{' '}
-                <span className="font-mono font-semibold">
-                  {Object.keys(syncErrors).join(', ')}
-                </span>
-                : {Object.values(syncErrors)[0]}
+                Some admin data couldn&apos;t load right now. Try refreshing, or contact the developer if this continues.
               </div>
             )}
           </div>
         )}
 
-        <main className="flex-1 p-4 md:p-8 max-w-6xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 md:p-8 pb-[calc(3rem+var(--looma-safe-bottom,0px))] max-w-6xl w-full mx-auto space-y-6 text-base">
           {section === 'overview' && (
             <OverviewAnalyticsSection
               metrics={metrics}
@@ -1254,6 +1260,21 @@ export function AdminView({
             />
           )}
 
+          {section === 'monetization' && monetizationConfig && (
+            <MonetizationSection
+              config={monetizationConfig}
+              ledgerSummary={monetizationLedger}
+              ledgerLoading={monetizationLedgerLoading}
+              ledgerError={monetizationLedgerError}
+              canEdit={Boolean(adminAuth.isAdmin)}
+              onRefreshLedger={onRefreshMonetizationLedger || (async () => {})}
+              onSaveConfig={
+                onSaveMonetizationConfig ||
+                (async () => ({ ok: false, error: 'Monetization save handler unavailable.' }))
+              }
+            />
+          )}
+
           {section === 'reports' && (
             <ReportsAppealsSection
               reports={reports}
@@ -1344,58 +1365,49 @@ export function AdminView({
 
           {/* Drawer panel */}
           <aside
-            className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between overflow-y-auto shadow-2xl looma-stage-enter z-10"
+            className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between overflow-y-auto shadow-2xl z-10"
           >
-            <div className="space-y-6">
+            <div className="space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <LoomaLogo />
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(false)}
-                  aria-label="Close navigation sidebar"
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
+                  aria-label="Close navigation menu"
+                  className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <nav className="space-y-1">
+              <nav aria-label="Admin sections" className="space-y-1">
                 {SECTION_NAV.map((item) => {
                   const Icon = item.icon;
                   const isActive = item.id === section;
-                  const pendingVerifications = verificationRequests.filter(
-                    (r) => r.status === 'pending'
-                  ).length;
-                  const badgeCount =
-                    item.id === 'verification'
-                      ? pendingVerifications
-                      : item.id === 'reports'
-                        ? metrics.openReports + metrics.pendingAppeals
-                        : item.id === 'governance'
-                          ? metrics.pendingInquiries
-                          : 0;
+                  const badgeCount = getSectionBadgeCount(item.id);
 
                   return (
                     <button
                       key={item.id}
                       type="button"
+                      aria-current={isActive ? 'page' : undefined}
                       onClick={() => {
                         setSection(item.id);
                         setMobileSidebarOpen(false);
                       }}
-                      className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between gap-2 text-base font-medium transition-colors cursor-pointer text-left ${
                         isActive
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-blue-600 text-white font-semibold'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      <span className="flex items-center gap-3">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
+                      <span className="flex items-center gap-3 min-w-0">
+                        <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
                       </span>
                       {badgeCount > 0 && (
                         <span
-                          className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-md ${
+                          className={`font-mono text-sm tabular-nums px-1.5 py-0.5 rounded-md shrink-0 ${
                             isActive
                               ? 'bg-blue-700 text-white'
                               : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
@@ -1410,15 +1422,15 @@ export function AdminView({
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-3 looma-safe-footer-bar">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Avatar src={currentProfile.avatarUrl} name={currentProfile.displayName} size="sm" />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                  <p className="text-base font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1">
                     <span className="truncate">{currentProfile.displayName}</span>
-                    <VerifiedBadge size={12} />
+                    <VerifiedBadge size={14} />
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="text-sm text-slate-500 dark:text-slate-400 truncate">
                     {accountEmail || `@${currentProfile.handle}`}
                   </p>
                 </div>
@@ -1430,18 +1442,18 @@ export function AdminView({
                   setMobileSidebarOpen(false);
                   setAdminProfileModalOpen(true);
                 }}
-                className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>View Admin Profile</span>
+                <UserCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>View Staff Profile</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="w-full min-h-[38px] px-3 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-rose-200 dark:border-rose-900/60 text-base font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
                 <span>Sign Out</span>
               </button>
             </div>
@@ -1457,60 +1469,61 @@ export function AdminView({
           aria-label="Admin Profile Details"
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden looma-stage-enter">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 <span>Staff Profile</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setAdminProfileModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-label="Close staff profile"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-6 space-y-5 text-base">
               <div className="flex items-center gap-4">
                 <Avatar src={currentProfile.avatarUrl} name={currentProfile.displayName} size="lg" />
                 <div className="min-w-0 space-y-1">
-                  <h4 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <h4 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <span>{currentProfile.displayName}</span>
                     <VerifiedBadge size={16} />
                   </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-base text-slate-500 dark:text-slate-400 break-words">
                     @{currentProfile.handle} · {accountEmail || 'Authorized Looma Staff'}
                   </p>
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[10px] font-mono font-bold text-blue-700 dark:text-blue-300 uppercase">
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-xs font-mono font-bold text-blue-700 dark:text-blue-300 uppercase">
                       {activeRoleLabel}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono font-semibold">
-                      Verification Badge Active
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                      Verified Staff
                     </span>
                   </div>
                 </div>
               </div>
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-4 border border-slate-200 dark:border-slate-800 space-y-2">
-                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Assigned Privileges &amp; Operations
+                <p className="text-base font-semibold text-slate-700 dark:text-slate-300">
+                  Assigned Permissions
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    'users.manage',
-                    'content.moderate',
-                    'verification.review',
-                    'categories.manage',
-                    'hashtags.manage',
-                    'announcements.publish',
-                    'system.ops',
+                    'Users',
+                    'Moderation',
+                    'Verification',
+                    'Categories',
+                    'Hashtags',
+                    'Announcements',
+                    'Settings',
                   ].map((perm) => (
                     <span
                       key={perm}
-                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-300"
+                      className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-300"
                     >
                       {perm}
                     </span>
@@ -1518,33 +1531,39 @@ export function AdminView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-base">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                  <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Operator UID</span>
-                  <span className="font-mono font-medium truncate block text-slate-900 dark:text-white mt-0.5">
+                  <span className="text-slate-500 dark:text-slate-400 block text-sm">Staff ID</span>
+                  <span className="font-mono font-medium truncate block text-slate-900 dark:text-white mt-0.5 text-sm">
                     {currentProfile.uid}
                   </span>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                  <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Database Status</span>
-                  <span className="font-medium text-emerald-600 dark:text-emerald-400 block mt-0.5">
-                    Connected &amp; Synchronized
+                  <span className="text-slate-500 dark:text-slate-400 block text-sm">Connection</span>
+                  <span
+                    className={`font-medium block mt-0.5 ${
+                      firestoreConnected === false
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {firestoreConnected === false ? 'Offline / reconnecting' : 'Connected'}
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <a
                   href="/feed"
-                  className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Switch to Main Feed</span>
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Main Feed</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => setAdminProfileModalOpen(false)}
-                  className="min-h-[38px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold transition-colors cursor-pointer"
                 >
                   Done
                 </button>

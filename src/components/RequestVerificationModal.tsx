@@ -13,6 +13,17 @@ import type { BusinessProfile } from '../types/business';
 import type { ThemeMode, VerificationTargetType } from '../types/social';
 import { uploadMediaToCloudflareR2 } from '../services/storage';
 import { validateVerificationRequestInput } from '../../admin/adminLogic';
+import {
+  startVerificationCheckout,
+  subscribeMonetizationConfig,
+} from '../services/monetization';
+import {
+  createEmptyMonetizationConfig,
+  formatBillingIntervalLabel,
+  formatMoneyMinor,
+  resolveVerificationFee,
+  type MonetizationConfig,
+} from '../utils/monetizationLogic';
 
 interface RequestVerificationModalProps {
   isOpen: boolean;
@@ -20,11 +31,20 @@ interface RequestVerificationModalProps {
   onSubmit: (
     reason: string,
     links: string[],
-    documentUrls?: string[]
-  ) => Promise<{ ok: boolean; error?: string }>;
+    documentUrls?: string[],
+    paymentMeta?: {
+      paymentRequired?: boolean;
+      paymentStatus?: 'not_required' | 'unpaid' | 'pending' | 'waived';
+      paymentReference?: string;
+      billingMode?: 'one_time' | 'monthly' | 'annual';
+      paymentCurrency?: string;
+      paymentAmountMinor?: number;
+    }
+  ) => Promise<{ ok: boolean; requestId?: string; error?: string }>;
   theme: ThemeMode;
   targetType?: VerificationTargetType;
   businessProfile?: BusinessProfile | null;
+  storePlanTier?: string | null;
   initialReason?: string;
   initialLinks?: string[];
   initialDocumentUrls?: string[];
@@ -36,6 +56,7 @@ export function RequestVerificationModal({
   onSubmit,
   targetType = 'personal',
   businessProfile = null,
+  storePlanTier = null,
   initialReason = '',
   initialLinks = [],
   initialDocumentUrls = [],
@@ -49,8 +70,21 @@ export function RequestVerificationModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [monetizationConfig, setMonetizationConfig] = useState<MonetizationConfig>(() =>
+    createEmptyMonetizationConfig()
+  );
 
   const isBusiness = targetType === 'business' && Boolean(businessProfile);
+  const feeQuote = resolveVerificationFee({
+    targetType: isBusiness ? 'business' : 'personal',
+    storePlanTier: storePlanTier || null,
+    config: monetizationConfig,
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return subscribeMonetizationConfig(setMonetizationConfig);
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -115,10 +149,86 @@ export function RequestVerificationModal({
     setError(null);
     setSubmitting(true);
     try {
+      if (feeQuote.required) {
+        if (!feeQuote.configured || !feeQuote.amountMinor || !feeQuote.currency) {
+          setError(
+            feeQuote.reason || 'Paid verification is enabled but pricing is not configured yet.'
+          );
+          return;
+        }
+        const callbackUrl = `${window.location.origin}${window.location.pathname}?billing=verification_return`;
+        const checkout = await startVerificationCheckout({
+          targetType: isBusiness ? 'business' : 'personal',
+          businessProfileId: isBusiness ? businessProfile?.id : undefined,
+          storePlanTier: storePlanTier || undefined,
+          callbackUrl,
+          cancelUrl: callbackUrl,
+        });
+        if (!checkout.ok) {
+          setError(checkout.error || 'Unable to start verification payment checkout.');
+          return;
+        }
+        if (checkout.required === false) {
+          const freeRes = await onSubmit(
+            check.cleanReason || reason.trim(),
+            check.cleanLinks || links,
+            documentUrls,
+            {
+              paymentRequired: false,
+              paymentStatus: checkout.waivedByPlan ? 'waived' : 'not_required',
+            }
+          );
+          if (!freeRes.ok) {
+            setError(freeRes.error || 'Failed to submit verification request.');
+          } else {
+            setSuccess(true);
+          }
+          return;
+        }
+        if (!checkout.reference || !checkout.authorizationUrl) {
+          setError('Payment provider did not return a checkout link.');
+          return;
+        }
+        const submitRes = await onSubmit(
+          check.cleanReason || reason.trim(),
+          check.cleanLinks || links,
+          documentUrls,
+          {
+            paymentRequired: true,
+            paymentStatus: 'pending',
+            paymentReference: checkout.reference,
+            billingMode: feeQuote.billingMode,
+            paymentCurrency: feeQuote.currency,
+            paymentAmountMinor: feeQuote.amountMinor,
+          }
+        );
+        if (!submitRes.ok) {
+          setError(submitRes.error || 'Failed to create verification request before checkout.');
+          return;
+        }
+        try {
+          sessionStorage.setItem(
+            'looma_pending_verification_payment',
+            JSON.stringify({
+              reference: checkout.reference,
+              requestId: submitRes.requestId || '',
+            })
+          );
+        } catch {
+          // Ignore storage unavailability; URL query still carries provider reference
+        }
+        window.location.assign(checkout.authorizationUrl);
+        return;
+      }
+
       const res = await onSubmit(
         check.cleanReason || reason.trim(),
         check.cleanLinks || links,
-        documentUrls
+        documentUrls,
+        {
+          paymentRequired: false,
+          paymentStatus: feeQuote.waivedByPlan ? 'waived' : 'not_required',
+        }
       );
       if (!res.ok) {
         setError(res.error || 'Failed to submit verification request.');
@@ -176,7 +286,11 @@ export function RequestVerificationModal({
             disabled={submitting || uploadingDoc}
             className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60 transition-colors shrink-0"
           >
-            {submitting ? 'Submitting...' : 'Submit Request'}
+            {submitting
+              ? 'Processing...'
+              : feeQuote.required && feeQuote.configured
+                ? 'Continue to Payment'
+                : 'Submit Request'}
           </button>
         )}
       </header>
@@ -202,6 +316,13 @@ export function RequestVerificationModal({
                 {isBusiness
                   ? 'Business verification applies strictly to this Business Profile ID. Your personal handle remains separate.'
                   : 'Verification badges are granted only after administrator review.'}
+              </p>
+              <p className="text-slate-700 dark:text-slate-200 font-medium mt-1.5 tabular-nums">
+                {feeQuote.required
+                  ? feeQuote.configured
+                    ? `Review fee: ${formatMoneyMinor(feeQuote.amountMinor, feeQuote.currency)} (${formatBillingIntervalLabel(feeQuote.billingMode)}). Payment is verified server-side before review.`
+                    : feeQuote.reason
+                  : feeQuote.reason}
               </p>
             </div>
           </div>
@@ -383,7 +504,11 @@ export function RequestVerificationModal({
                   disabled={submitting || uploadingDoc}
                   className="min-h-[42px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shadow-xs inline-flex items-center gap-1.5"
                 >
-                  {submitting ? 'Submitting...' : 'Submit Request'}
+                  {submitting
+                    ? 'Processing...'
+                    : feeQuote.required && feeQuote.configured
+                      ? `Pay ${formatMoneyMinor(feeQuote.amountMinor, feeQuote.currency)} & Submit`
+                      : 'Submit Request'}
                 </button>
               </div>
             </form>

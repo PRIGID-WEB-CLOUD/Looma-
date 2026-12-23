@@ -20,6 +20,22 @@ import {
   subscribeBusinessMessagingSettings,
   subscribeBusinessVerificationRequests,
 } from '../../services/businessProfiles';
+import {
+  fetchStorePlanOverview,
+  startStorePlanCheckout,
+  subscribeMonetizationConfig,
+  verifyStorePlanUpgrade,
+  type StorePlanOverview,
+} from '../../services/monetization';
+import {
+  createEmptyMonetizationConfig,
+  formatCommissionBps,
+  formatMoneyMinor,
+  isPlanCheckoutAvailable,
+  resolvePlanPriceMinor,
+  type BillingInterval,
+  type MonetizationConfig,
+} from '../../utils/monetizationLogic';
 import { RequestVerificationModal } from '../RequestVerificationModal';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { Avatar } from '../Avatar';
@@ -34,8 +50,16 @@ interface BusinessSettingsViewProps {
     bp: BusinessProfile,
     reason: string,
     links: string[],
-    documentUrls?: string[]
-  ) => Promise<{ ok: boolean; error?: string }>;
+    documentUrls?: string[],
+    paymentMeta?: {
+      paymentRequired?: boolean;
+      paymentStatus?: 'not_required' | 'unpaid' | 'pending' | 'waived';
+      paymentReference?: string;
+      billingMode?: 'one_time' | 'monthly' | 'annual';
+      paymentCurrency?: string;
+      paymentAmountMinor?: number;
+    }
+  ) => Promise<{ ok: boolean; requestId?: string; error?: string }>;
   onResubmitVerificationRequest: (
     requestId: string,
     reason: string,
@@ -109,8 +133,90 @@ export function BusinessSettingsView({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [monetizationConfig, setMonetizationConfig] = useState<MonetizationConfig>(() =>
+    createEmptyMonetizationConfig()
+  );
+  const [planOverview, setPlanOverview] = useState<StorePlanOverview | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [billingInterval, setBillingInterval] = useState<BillingInterval>('monthly');
+  const [upgradingPlan, setUpgradingPlan] = useState<string | null>(null);
+
   const isAdminOrOwner = role === 'OWNER' || role === 'ADMIN';
   const canEditMessaging = role === 'OWNER' || role === 'ADMIN' || role === 'EDITOR';
+
+  useEffect(() => {
+    return subscribeMonetizationConfig(setMonetizationConfig);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdminOrOwner || !businessProfile.commerceStoreId) {
+      setPlanOverview(null);
+      setPlanError(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const res = await fetchStorePlanOverview();
+      if (cancelled) return;
+      if (!res.ok) {
+        setPlanError(res.error || null);
+      } else if (res.data) {
+        setPlanOverview(res.data);
+        setPlanError(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminOrOwner, businessProfile.commerceStoreId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAdminOrOwner || !businessProfile.commerceStoreId) return;
+    const params = new URLSearchParams(window.location.search || '');
+    if (params.get('billing') !== 'plan_return') return;
+    const ref = params.get('reference') || params.get('trxref') || params.get('transaction_id') || '';
+    if (!ref) return;
+
+    let cancelled = false;
+    void (async () => {
+      const res = await verifyStorePlanUpgrade(ref);
+      if (cancelled) return;
+      if (!res.ok) {
+        setError(res.error || 'Unable to confirm store plan upgrade payment.');
+      } else {
+        setNotice(`Store plan upgraded to ${res.planTier}.`);
+        const refreshed = await fetchStorePlanOverview();
+        if (refreshed.ok && refreshed.data) {
+          setPlanOverview(refreshed.data);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminOrOwner, businessProfile.commerceStoreId]);
+
+  const handleStartPlanUpgrade = async (targetPlan: 'growth' | 'enterprise') => {
+    setError(null);
+    setNotice(null);
+    setUpgradingPlan(targetPlan);
+    try {
+      const callbackUrl = `${window.location.origin}${window.location.pathname}?billing=plan_return`;
+      const res = await startStorePlanCheckout({
+        targetPlan,
+        interval: billingInterval,
+        callbackUrl,
+        cancelUrl: callbackUrl,
+      });
+      if (!res.ok || !res.authorizationUrl) {
+        setError(res.error || 'Unable to start store plan checkout.');
+        return;
+      }
+      window.location.assign(res.authorizationUrl);
+    } finally {
+      setUpgradingPlan(null);
+    }
+  };
 
   useEffect(() => {
     return subscribeBusinessMessagingSettings(businessProfile.id, (settings) => {
@@ -296,6 +402,112 @@ export function BusinessSettingsView({
               <Store className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
+        </div>
+      )}
+
+      {/* Store Plan, Quotas & Commission */}
+      {isAdminOrOwner && (
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Store Plan &amp; Platform Commission
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                {planOverview
+                  ? `Active tier: ${planOverview.currentPlan.toUpperCase()} · Commission: ${formatCommissionBps(planOverview.effectiveCommissionBps)} · ${planOverview.usage.products}${planOverview.usage.maxProducts ? `/${planOverview.usage.maxProducts}` : ''} products · ${planOverview.usage.teamMembers}${planOverview.usage.maxTeamMembers ? `/${planOverview.usage.maxTeamMembers}` : ''} team members`
+                  : businessProfile.commerceStoreId
+                    ? planError || 'Loading live plan usage from Commerce API...'
+                    : 'Connect a merchant storefront to activate plan billing and commission tiers.'}
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setBillingInterval('monthly')}
+                className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                  billingInterval === 'monthly'
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Monthly
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingInterval('annual')}
+                className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                  billingInterval === 'annual'
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Annual
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {(['starter', 'growth', 'enterprise'] as const).map((tierId) => {
+              const planSource = planOverview?.plans?.[tierId] || monetizationConfig.plans[tierId];
+              const currency = planOverview?.currency || monetizationConfig.currency;
+              const priceMinor = resolvePlanPriceMinor(planSource, billingInterval);
+              const isCurrent = (planOverview?.currentPlan || 'starter') === tierId;
+              const canUpgrade =
+                tierId !== 'starter' &&
+                !isCurrent &&
+                Boolean(businessProfile.commerceStoreId) &&
+                isPlanCheckoutAvailable(planSource, billingInterval, currency);
+
+              return (
+                <div
+                  key={tierId}
+                  className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
+                    isCurrent
+                      ? 'border-blue-600 dark:border-blue-500 bg-blue-50/40 dark:bg-blue-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                        {planSource.label}
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
+                      {priceMinor !== null && currency
+                        ? `${formatMoneyMinor(priceMinor, currency)} / ${billingInterval === 'annual' ? 'yr' : 'mo'}`
+                        : tierId === 'starter'
+                          ? 'Base tier'
+                          : 'Price not configured'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Products: {planSource.maxProducts ?? 'Unlimited'} · Team: {planSource.maxTeamMembers ?? 'Unlimited'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Commission: {planSource.commissionBps !== null ? formatCommissionBps(planSource.commissionBps) : 'Platform default'}
+                      {planSource.includesVerification ? ' · Verification included' : ''}
+                    </p>
+                  </div>
+                  {canUpgrade && (
+                    <button
+                      type="button"
+                      disabled={upgradingPlan !== null}
+                      onClick={() => void handleStartPlanUpgrade(tierId)}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {upgradingPlan === tierId ? 'Starting checkout...' : `Upgrade to ${planSource.label}`}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -538,10 +750,11 @@ export function BusinessSettingsView({
         theme={theme}
         targetType="business"
         businessProfile={businessProfile}
+        storePlanTier={planOverview?.currentPlan || null}
         initialReason={resubmitTarget?.reason || ''}
         initialLinks={resubmitTarget?.links || []}
         initialDocumentUrls={resubmitTarget?.documentUrls || []}
-        onSubmit={async (reason, links, documentUrls) => {
+        onSubmit={async (reason, links, documentUrls, paymentMeta) => {
           if (resubmitTarget && resubmitTarget.status === 'more_info_required') {
             return onResubmitVerificationRequest(
               resubmitTarget.id,
@@ -554,7 +767,8 @@ export function BusinessSettingsView({
             businessProfile,
             reason,
             links,
-            documentUrls
+            documentUrls,
+            paymentMeta
           );
         }}
       />

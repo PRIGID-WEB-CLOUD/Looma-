@@ -329,6 +329,14 @@ export interface VerificationRequest {
   status: VerificationRequestStatus;
   reviewerUid?: string;
   reviewerNote?: string;
+  paymentRequired?: boolean;
+  paymentStatus?: 'not_required' | 'unpaid' | 'pending' | 'paid' | 'waived' | 'refunded';
+  paymentReference?: string;
+  paymentProvider?: 'stripe' | 'paystack' | 'flutterwave' | 'loomapay';
+  paymentAmountMinor?: number;
+  paymentCurrency?: string;
+  billingMode?: 'one_time' | 'monthly' | 'annual';
+  paidAtMs?: number;
   createdAtMs: number;
   updatedAtMs: number;
 }

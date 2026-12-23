@@ -507,6 +507,20 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
     const storeName =
       typeof params.metadata?.storeName === "string" ? params.metadata.storeName.trim() : "";
 
+    const rawBps =
+      typeof params.commissionBps === "number" && Number.isFinite(params.commissionBps)
+        ? params.commissionBps
+        : Number(process.env.LOOMA_COMMISSION_BPS || 0);
+    const commissionBps = Math.max(0, Math.min(5000, Math.round(rawBps)));
+    const collectFee =
+      (params.platformFeeCollectionMode === "automatic_split" ||
+        (process.env.LOOMA_PAY_COLLECT_PLATFORM_FEE || "").trim().toLowerCase() === "true") &&
+      commissionBps > 0 &&
+      commissionBps <= 5000;
+    const platformFeeMinor = collectFee
+      ? Math.max(1, Math.round((finalAmount * commissionBps) / 10000))
+      : 0;
+
     const payload: Record<string, unknown> = {
       amount: finalAmount,
       amountDecimal: (finalAmount / 100).toFixed(2),
@@ -522,6 +536,13 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
       ...(structuredLineItems ? { lineItems: structuredLineItems } : {}),
       ...(shippingMinor !== undefined ? { shippingMinor } : {}),
       ...(discountMinor !== undefined ? { discountMinor } : {}),
+      ...(platformFeeMinor > 0 && platformFeeMinor < finalAmount
+        ? {
+            platformFeeMinor,
+            applicationFeeMinor: platformFeeMinor,
+            commissionBps,
+          }
+        : {}),
       checkoutSource,
       skipCustomerForm: isCommerceCheckout,
       ...(isCommerceCheckout ? { checkoutCustomerFields: [] } : {}),
@@ -544,6 +565,8 @@ export class LoomaPayPaymentProvider implements IPaymentProvider {
         baseCurrency,
         chargedCurrency: finalCurrency,
         exchangeRate: convRate,
+        commissionBps,
+        platformFeeMinor: platformFeeMinor > 0 && platformFeeMinor < finalAmount ? platformFeeMinor : 0,
       },
     };
 

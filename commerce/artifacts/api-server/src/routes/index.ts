@@ -29,6 +29,7 @@ import marketplaceRouter from "./marketplace";
 import ssoRouter from "./sso";
 
 import paymentsRouter from "./payments";
+import monetizationRouter from "./monetization";
 
 const router: IRouter = Router();
 
@@ -38,6 +39,7 @@ router.use(marketplaceRouter);
 router.use(geolocationRouter);
 router.use(webhooksRouter);
 router.use("/payments", paymentsRouter);
+router.use(monetizationRouter);
 router.use(authRouter);
 router.use(uploadRouter);
 router.use(eventsRouter);

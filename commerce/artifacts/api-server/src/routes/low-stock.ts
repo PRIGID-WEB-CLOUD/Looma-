@@ -74,7 +74,6 @@ export async function checkAndEmitLowStock(storeId: string) {
   const { threshold } = await readSettings(storeId);
   const products = await fetchLowStockProducts(threshold, storeId);
   const checkedAt = new Date().toISOString();
-  await writeSetting(LAST_CHECKED_KEY, checkedAt, storeId);
 
   // Always publish low_stock payload (even if products is empty or reduced) so clients auto-clear restocked products
   eventBus.publish({
@@ -84,6 +83,8 @@ export async function checkAndEmitLowStock(storeId: string) {
   });
 
   if (products.length === 0) return;
+
+  await writeSetting(LAST_CHECKED_KEY, checkedAt, storeId);
 
   // Dispatch low stock email & WhatsApp alert to verified store notification recipients
   try {
@@ -139,8 +140,11 @@ export async function checkAllStores() {
   }
 }
 
-if (!isCloudflareWorkerRuntime()) {
-  // Run check every 5 minutes in Node.js (Cloudflare Workers uses scheduled() Cron Trigger)
+if (
+  !isCloudflareWorkerRuntime() &&
+  (process.env.ENABLE_LOW_STOCK_POLLING || "").trim().toLowerCase() === "true"
+) {
+  // Opt-in only: polling every 5 minutes keeps serverless Postgres awake 24/7
   setInterval(() => { checkAllStores().catch(() => {}); }, 5 * 60 * 1000).unref();
 
   // Initial check after 30s so the server is fully ready

@@ -134,9 +134,12 @@ export function logSessionRequestFailure(info: {
   message: string;
 }): void {
   const statusLabel = info.status !== undefined ? String(info.status) : 'network/timeout';
-  console.error(
-    `[LoomaSession] ${info.method} ${info.url} failed (attempt ${info.attempt}/${info.maxAttempts}, status=${statusLabel}, kind=${info.kind}): ${info.message}`
-  );
+  const line = `[LoomaSession] ${info.method} ${info.url} failed (attempt ${info.attempt}/${info.maxAttempts}, status=${statusLabel}, kind=${info.kind}): ${info.message}`;
+  if (info.kind === 'network' && info.attempt < info.maxAttempts) {
+    console.warn(line);
+    return;
+  }
+  console.error(line);
 }
 
 let inMemorySessionSnapshot: CachedSessionSnapshot | null = null;
@@ -806,7 +809,9 @@ export function startSessionNetworkMonitor(options?: {
         message: "You're offline. Retrying...",
       });
       options?.onReconnect?.();
-      void verifySessionInBackground({ force: true });
+      if (!activeVerifyPromise) {
+        void verifySessionInBackground();
+      }
     } else {
       updateStatus({
         isOffline: false,

@@ -89,7 +89,7 @@ export function SystemOpsSection({
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             System Health, Feature Flags &amp; Audit Logs
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Run live infrastructure probes, trigger background maintenance jobs, toggle runtime feature flags, and inspect the immutable audit trail.
           </p>
         </div>
@@ -98,7 +98,7 @@ export function SystemOpsSection({
           type="button"
           disabled={checkingHealth}
           onClick={() => void onRunHealthProbes()}
-          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-spin' : ''}`}
@@ -120,11 +120,11 @@ export function SystemOpsSection({
           {healthProbes.map((probe) => (
             <div key={probe.id} className="p-5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                <span className="text-base font-semibold text-slate-900 dark:text-white">
                   {probe.service}
                 </span>
                 <span
-                  className={`font-mono text-[11px] uppercase font-bold ${
+                  className={`font-mono text-base uppercase font-bold ${
                     probe.status === 'healthy'
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : probe.status === 'degraded'
@@ -135,8 +135,8 @@ export function SystemOpsSection({
                   {probe.status}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300">{probe.detail}</p>
-              <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              <p className="text-base text-slate-600 dark:text-slate-300">{probe.detail}</p>
+              <p className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
                 {probe.latencyMs !== null ? `Latency: ${probe.latencyMs}ms · ` : ''}
                 Checked {formatRelativeTime(probe.checkedAtMs)}
               </p>
@@ -163,10 +163,10 @@ export function SystemOpsSection({
                   className="p-4 flex items-center justify-between gap-4"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                    <p className="text-base font-semibold text-slate-900 dark:text-white">
                       {item.label}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-base text-slate-500 dark:text-slate-400">
                       {item.description}
                     </p>
                   </div>
@@ -177,7 +177,7 @@ export function SystemOpsSection({
                     aria-checked={enabled}
                     aria-label={item.label}
                     onClick={() => void onToggleFlag(item.key)}
-                    className={`min-h-[34px] px-3 rounded-lg border font-mono text-xs font-semibold shrink-0 cursor-pointer ${
+                    className={`min-h-[34px] px-3 rounded-lg border font-mono text-base font-semibold shrink-0 cursor-pointer ${
                       enabled
                         ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                         : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400'
@@ -207,7 +207,7 @@ export function SystemOpsSection({
                 aria-checked={autoMaintenanceEnabled}
                 aria-label="Auto-run expired story purge every 5 minutes"
                 onClick={onToggleAutoMaintenance}
-                className={`min-h-[32px] px-3 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-3 rounded-lg border text-base font-semibold cursor-pointer whitespace-nowrap ${
                   autoMaintenanceEnabled
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                     : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400'
@@ -225,15 +225,15 @@ export function SystemOpsSection({
               >
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                    <span className="text-base font-semibold text-slate-900 dark:text-white">
                       {job.name}
                     </span>
-                    <span className="font-mono text-[11px] uppercase text-blue-600 dark:text-blue-400">
+                    <span className="font-mono text-base uppercase text-blue-600 dark:text-blue-400">
                       {job.lastStatus}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{job.description}</p>
-                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <p className="text-base text-slate-500 dark:text-slate-400">{job.description}</p>
+                  <p className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
                     {job.lastSummary} · Schedule: {job.cadence}
                   </p>
                 </div>
@@ -242,7 +242,7 @@ export function SystemOpsSection({
                   type="button"
                   disabled={job.lastStatus === 'running'}
                   onClick={() => void onRunBackgroundJob(job.id)}
-                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
                 >
                   <Play className="w-3 h-3" aria-hidden="true" />
                   <span>{job.lastStatus === 'running' ? 'Running' : 'Execute'}</span>
@@ -275,7 +275,7 @@ export function SystemOpsSection({
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
                 placeholder="Search actor, target, summary"
-                className="w-full sm:w-56 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full sm:w-56 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -283,7 +283,7 @@ export function SystemOpsSection({
               aria-label="Filter audit logs by action"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono"
+              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono"
             >
               <option value="all">All Actions</option>
               {uniqueActions.map((act) => (
@@ -296,7 +296,7 @@ export function SystemOpsSection({
         </div>
 
         {visibleLogs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
             No audit events match the current filter.
           </div>
         ) : (
@@ -305,17 +305,17 @@ export function SystemOpsSection({
               {visibleLogs.map((entry) => (
                 <div key={entry.id} className="p-4 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 truncate">
+                    <span className="font-mono text-base font-semibold text-blue-600 dark:text-blue-400 truncate">
                       {entry.action}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                    <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                       {formatRelativeTime(entry.createdAtMs)}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                  <p className="text-base text-slate-700 dark:text-slate-200 leading-relaxed">
                     {entry.summary}
                   </p>
-                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                  <p className="font-mono text-base text-slate-500 dark:text-slate-400 break-all">
                     {entry.actorEmail} → {entry.targetType}:{entry.targetId}
                   </p>
                 </div>
@@ -323,9 +323,9 @@ export function SystemOpsSection({
             </div>
 
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <table className="w-full text-left border-collapse text-base">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-base text-slate-500 dark:text-slate-400">
                     <th className="py-3 px-5 font-semibold">Timestamp</th>
                     <th className="py-3 px-4 font-semibold">Actor</th>
                     <th className="py-3 px-4 font-semibold">Action</th>
@@ -339,19 +339,19 @@ export function SystemOpsSection({
                       key={entry.id}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                     >
-                      <td className="py-2.5 px-5 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 px-5 font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                         {formatRelativeTime(entry.createdAtMs)}
                       </td>
-                      <td className="py-2.5 px-4 font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                      <td className="py-2.5 px-4 font-mono text-base text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {entry.actorEmail}
                       </td>
-                      <td className="py-2.5 px-4 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                      <td className="py-2.5 px-4 font-mono text-base font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                         {entry.action}
                       </td>
-                      <td className="py-2.5 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      <td className="py-2.5 px-4 font-mono text-base text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {entry.targetType}:{entry.targetId}
                       </td>
-                      <td className="py-2.5 px-5 text-xs text-slate-700 dark:text-slate-300">
+                      <td className="py-2.5 px-5 text-base text-slate-700 dark:text-slate-300">
                         {entry.summary}
                       </td>
                     </tr>

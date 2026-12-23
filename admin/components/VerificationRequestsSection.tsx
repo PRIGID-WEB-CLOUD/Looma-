@@ -135,7 +135,7 @@ export function VerificationRequestsSection({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-bold">Verification Badge Requests</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-base text-slate-500 dark:text-slate-400">
             Review personal and business verification submissions, supporting documents, and reference links.
           </p>
         </div>
@@ -150,7 +150,7 @@ export function VerificationRequestsSection({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`min-h-[32px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
+                className={`min-h-[32px] px-3 rounded-lg text-base font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
                   filter === tab.id
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -167,7 +167,7 @@ export function VerificationRequestsSection({
       {feedback && (
         <div
           role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded-2xl border px-4 py-3 text-xs font-medium ${
+          className={`rounded-2xl border px-4 py-3 text-base font-medium ${
             feedback.kind === 'error'
               ? 'border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
               : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
@@ -182,8 +182,8 @@ export function VerificationRequestsSection({
           <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
             <Award className="w-6 h-6" aria-hidden="true" />
           </div>
-          <h3 className="font-display text-sm font-bold">No verification requests found</h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+          <h3 className="font-display text-base font-bold">No verification requests found</h3>
+          <p className="text-base text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             There are no verification badge requests matching the selected filter.
           </p>
         </div>
@@ -203,12 +203,12 @@ export function VerificationRequestsSection({
                     <Avatar src={req.avatarUrl} name={req.displayName} size="md" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                        <span className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
                           {req.displayName}
                         </span>
                         {req.status === 'approved' && <VerifiedBadge size={14} />}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1.5">
+                      <p className="text-base text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1.5">
                         <span>@{req.handle}</span>
                         <span>·</span>
                         <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
@@ -223,7 +223,7 @@ export function VerificationRequestsSection({
                     </div>
                   </div>
                   <span
-                    className={`inline-flex px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${getStatusBadgeClasses(
+                    className={`inline-flex px-2.5 py-1 rounded-lg text-base font-semibold border shrink-0 ${getStatusBadgeClasses(
                       req.status
                     )}`}
                   >
@@ -232,17 +232,17 @@ export function VerificationRequestsSection({
                 </div>
 
                 <div className="rounded-2xl bg-slate-50 dark:bg-slate-950/50 p-3.5 space-y-2 border border-slate-100 dark:border-slate-800">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  <p className="text-base font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     Reason for Verification
                   </p>
-                  <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                  <p className="text-base text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                     {req.reason}
                   </p>
                 </div>
 
                 {req.links && req.links.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    <p className="text-base font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                       Reference Links
                     </p>
                     <div className="flex flex-col gap-1.5">
@@ -252,7 +252,7 @@ export function VerificationRequestsSection({
                           return (
                             <span
                               key={idx}
-                              className="inline-flex items-center gap-1.5 text-xs text-slate-400 break-all"
+                              className="inline-flex items-center gap-1.5 text-base text-slate-400 break-all"
                             >
                               Blocked invalid URL
                             </span>
@@ -264,7 +264,7 @@ export function VerificationRequestsSection({
                             href={safeHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline break-all"
+                            className="inline-flex items-center gap-1.5 text-base text-blue-600 dark:text-blue-400 hover:underline break-all"
                           >
                             <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>{safeHref}</span>
@@ -277,7 +277,7 @@ export function VerificationRequestsSection({
 
                 {req.documentUrls && req.documentUrls.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    <p className="text-base font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                       Supporting Documents ({req.documentUrls.length})
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -289,7 +289,7 @@ export function VerificationRequestsSection({
                           return (
                             <span
                               key={idx}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-400"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-400"
                             >
                               <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>Document #{idx + 1} (Blocked URL)</span>
@@ -302,7 +302,7 @@ export function VerificationRequestsSection({
                             href={safeDocHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-blue-600 dark:text-blue-400 hover:underline"
                           >
                             <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>Document #{idx + 1}</span>
@@ -313,9 +313,40 @@ export function VerificationRequestsSection({
                   </div>
                 )}
 
+                {req.paymentStatus && req.paymentStatus !== 'not_required' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-base text-slate-600 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-2.5 tabular-nums">
+                    <span className="font-medium">
+                      Payment:{' '}
+                      <span
+                        className={
+                          req.paymentStatus === 'paid' || req.paymentStatus === 'waived'
+                            ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                            : 'text-amber-700 dark:text-amber-300 font-semibold'
+                        }
+                      >
+                        {req.paymentStatus === 'waived'
+                          ? 'Waived by store plan'
+                          : req.paymentStatus.toUpperCase()}
+                      </span>
+                    </span>
+                    {req.paymentAmountMinor !== undefined && req.paymentAmountMinor > 0 && (
+                      <span>
+                        {(req.paymentAmountMinor / 100).toFixed(2)}{' '}
+                        {(req.paymentCurrency || '').toUpperCase()}
+                        {req.paymentProvider ? ` · ${req.paymentProvider}` : ''}
+                      </span>
+                    )}
+                    {req.paymentReference && (
+                      <span className="text-base text-slate-500 dark:text-slate-400 break-all">
+                        Ref: {req.paymentReference}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {req.reviewerNote && (
                   <div className="rounded-2xl bg-slate-50 dark:bg-slate-950/50 px-3.5 py-2.5 border border-slate-100 dark:border-slate-800">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <p className="text-base font-medium text-slate-500 dark:text-slate-400">
                       Reviewer note:{' '}
                       <span className="text-slate-700 dark:text-slate-200">{req.reviewerNote}</span>
                     </p>
@@ -337,7 +368,7 @@ export function VerificationRequestsSection({
                           setNoteById((prev) => ({ ...prev, [req.id]: e.target.value }))
                         }
                         placeholder="Reviewer note (required details if asking for more info or rejecting)..."
-                        className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
@@ -346,7 +377,7 @@ export function VerificationRequestsSection({
                           type="button"
                           disabled={isProcessing}
                           onClick={() => handleAction(req.id, req.uid, 'under_review')}
-                          className="min-h-[36px] px-3 rounded-xl border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-xl border border-blue-200 dark:border-blue-800 text-base font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Mark Under Review</span>
@@ -357,7 +388,7 @@ export function VerificationRequestsSection({
                           type="button"
                           disabled={isProcessing}
                           onClick={() => handleAction(req.id, req.uid, 'more_info_required')}
-                          className="min-h-[36px] px-3 rounded-xl border border-orange-200 dark:border-orange-800 text-xs font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-xl border border-orange-200 dark:border-orange-800 text-base font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Request Info</span>
@@ -367,7 +398,7 @@ export function VerificationRequestsSection({
                         type="button"
                         disabled={isProcessing}
                         onClick={() => handleAction(req.id, req.uid, 'approved')}
-                        className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                        className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-base font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                         <span>{isProcessing ? 'Processing...' : 'Grant Badge'}</span>
@@ -376,7 +407,7 @@ export function VerificationRequestsSection({
                         type="button"
                         disabled={isProcessing}
                         onClick={() => handleAction(req.id, req.uid, 'rejected')}
-                        className="min-h-[38px] px-3 rounded-xl border border-red-300 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-xl border border-red-300 dark:border-red-800 text-base font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <XCircle className="w-4 h-4" aria-hidden="true" />
                         <span>Reject</span>

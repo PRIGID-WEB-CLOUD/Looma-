@@ -27,6 +27,7 @@ export interface CommerceWorkerEnv {
   LOOMA_PAY_SERVICE?: WorkerServiceFetcher;
   DATABASE_URL?: string;
   USE_DIRECT_DATABASE_URL?: string;
+  RUN_STARTUP_SCHEMA_CHECKS?: string;
   CLOUDFLARE_WORKER?: string;
   NODE_ENV?: string;
   PUBLIC_APP_URL?: string;
@@ -198,6 +199,10 @@ function resolveDatabaseTarget(env: CommerceWorkerEnv): {
   return { connectionString: undefined, isHyperdrive: false };
 }
 
+function shouldRunStartupSchemaChecks(env: CommerceWorkerEnv): boolean {
+  return (env.RUN_STARTUP_SCHEMA_CHECKS || "").trim().toLowerCase() === "true";
+}
+
 export default {
   async fetch(
     request: Request,
@@ -211,7 +216,7 @@ export default {
     const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise);
 
     const requestPath = new URL(request.url).pathname;
-    const skipSchemaChecks = isHealthCheckPath(requestPath);
+    const skipSchemaChecks = isHealthCheckPath(requestPath) || !shouldRunStartupSchemaChecks(env);
 
     return runWithLoomaPayService(env.LOOMA_PAY_SERVICE, () =>
       runWithR2Bucket(env.R2_BUCKET, () =>
@@ -242,16 +247,19 @@ export default {
     populateWorkerEnv(env);
     const { connectionString, isHyperdrive } = resolveDatabaseTarget(env);
     const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise);
+    const runSchemaChecks = shouldRunStartupSchemaChecks(env);
 
     await runWithLoomaPayService(env.LOOMA_PAY_SERVICE, () =>
       runWithR2Bucket(env.R2_BUCKET, () =>
         runWithDbConnection(
           connectionString,
           async () => {
-            await ensureBuyerOrderSoftDeleteSchema(connectionString);
-            await ensureOrderCleanupAndDeveloperStores(connectionString);
-            if (connectionString) {
-              await ensureCategoryHierarchySchema();
+            if (runSchemaChecks) {
+              await ensureBuyerOrderSoftDeleteSchema(connectionString);
+              await ensureOrderCleanupAndDeveloperStores(connectionString);
+              if (connectionString) {
+                await ensureCategoryHierarchySchema();
+              }
             }
             await checkAllStores().catch((err) => console.error("[Cron] checkAllStores failed:", err));
             await processPendingOutbox({ limit: 100 }).catch((err) =>

@@ -259,7 +259,7 @@ export function AdminPublisherSection({
             <span>Admin Publisher Hub</span>
             <VerifiedBadge size={20} title="Master Admin Verified" />
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Publish official posts with master admin blue tick verification, hashtags, user mentions, and global workspace announcements.
           </p>
         </div>
@@ -268,7 +268,7 @@ export function AdminPublisherSection({
           <button
             type="button"
             onClick={() => setPublisherTab('post')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] px-3.5 rounded-lg text-base font-semibold cursor-pointer transition-colors whitespace-nowrap ${
               publisherTab === 'post'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -280,7 +280,7 @@ export function AdminPublisherSection({
             <button
               type="button"
               onClick={() => setPublisherTab('story')}
-              className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3.5 rounded-lg text-base font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 publisherTab === 'story'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -292,7 +292,7 @@ export function AdminPublisherSection({
           <button
             type="button"
             onClick={() => setPublisherTab('announcement')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+            className={`min-h-[36px] px-3.5 rounded-lg text-base font-semibold cursor-pointer transition-colors whitespace-nowrap ${
               publisherTab === 'announcement'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -314,15 +314,15 @@ export function AdminPublisherSection({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                <span className="font-semibold text-base text-slate-900 dark:text-white">
                   {currentProfile.displayName}
                 </span>
                 <VerifiedBadge size={15} />
-                <span className="text-xs font-mono text-blue-600 dark:text-blue-400 font-semibold">
+                <span className="text-base font-mono text-blue-600 dark:text-blue-400 font-semibold">
                   (Master Admin Publisher)
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-base text-slate-500 dark:text-slate-400">
                 @{currentProfile.handle} · Posts instantly appear in public feeds with verified badge
               </p>
             </div>
@@ -331,7 +331,7 @@ export function AdminPublisherSection({
           {postFeedback && (
             <div
               role="status"
-              className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+              className={`rounded-xl border px-4 py-3 text-base font-medium ${
                 postFeedback.type === 'err'
                   ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                   : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -343,13 +343,13 @@ export function AdminPublisherSection({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Post Category
               </span>
               <select
                 value={postCategory}
                 onChange={(e) => setPostCategory(e.target.value as PostCategory)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               >
                 {categoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
@@ -361,12 +361,12 @@ export function AdminPublisherSection({
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                   Media Image URL or R2 Upload
                 </span>
                 <div className="flex items-center gap-2">
                   {onUploadMedia && (
-                    <label className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1">
+                    <label className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1">
                       <Upload className="w-3 h-3" aria-hidden="true" />
                       <span>{uploadingPostMedia ? 'Uploading...' : 'Upload R2 Media'}</span>
                       <input
@@ -385,7 +385,7 @@ export function AdminPublisherSection({
                         setPostImageUrl('');
                         setPostVideoUrl('');
                       }}
-                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                      className="text-base font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                     >
                       Text Only
                     </button>
@@ -401,14 +401,14 @@ export function AdminPublisherSection({
                   setPostImageUrl(e.target.value);
                 }}
                 placeholder="/images/post_architecture_1794518948238.jpg or R2 URL"
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <Link2 className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                 <span>Reference Link URL (optional)</span>
               </span>
@@ -417,12 +417,12 @@ export function AdminPublisherSection({
                 value={postLinkUrl}
                 onChange={(e) => setPostLinkUrl(e.target.value)}
                 placeholder="https://example.com/release-notes"
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Link / Media Title (optional)
               </span>
               <input
@@ -431,14 +431,14 @@ export function AdminPublisherSection({
                 value={postMediaTitle}
                 onChange={(e) => setPostMediaTitle(e.target.value)}
                 placeholder="Optional editorial card title"
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               />
             </label>
           </div>
 
           {/* Preset Images */}
           <div className="space-y-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span className="text-base font-medium text-slate-500 dark:text-slate-400">
               Quick Preset Photos
             </span>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -456,7 +456,7 @@ export function AdminPublisherSection({
                   <div className="aspect-[16/9] rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 mb-1">
                     <img src={preset.url} alt={preset.label} className="w-full h-full object-cover" />
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block">
+                  <span className="text-base font-semibold text-slate-800 dark:text-slate-200 truncate block">
                     {preset.label}
                   </span>
                 </button>
@@ -465,7 +465,7 @@ export function AdminPublisherSection({
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Post Caption (supports #hashtags and @mentions)
             </span>
             <textarea
@@ -474,20 +474,20 @@ export function AdminPublisherSection({
               value={postCaption}
               onChange={(e) => setPostCaption(e.target.value)}
               placeholder="Share an official update, architectural feature, or community announcement..."
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white resize-none"
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white resize-none"
             />
           </label>
 
           {/* Hashtags & Member Mentions Builder */}
           <div className="space-y-3 pt-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Saved Tags:</span>
+              <span className="text-base font-medium text-slate-500 dark:text-slate-400">Saved Tags:</span>
               {displayTags.map((tag) => (
                 <button
                   key={tag}
                   type="button"
                   onClick={() => insertTag(tag)}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-mono font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/50 cursor-pointer"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-base font-mono font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/50 cursor-pointer"
                 >
                   #{tag}
                 </button>
@@ -502,13 +502,13 @@ export function AdminPublisherSection({
                   onChange={(e) => setNewTagInput(e.target.value)}
                   placeholder="New hashtag (e.g. looma_release)"
                   aria-label="Create and save new hashtag"
-                  className="min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <button
                   type="button"
                   disabled={savingTag || !newTagInput.trim()}
                   onClick={() => void handleSaveCustomTag()}
-                  className="min-h-[38px] px-3.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="min-h-[38px] px-3.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-base font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{savingTag ? 'Saving...' : 'Create & Save Hashtag'}</span>
@@ -517,14 +517,14 @@ export function AdminPublisherSection({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Mention Member:</span>
+              <span className="text-base font-medium text-slate-500 dark:text-slate-400">Mention Member:</span>
               {mentionMembers.length > 0 ? (
                 mentionMembers.map((member) => (
                   <button
                     key={member.uid}
                     type="button"
                     onClick={() => insertMention(member.handle)}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-base font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                   >
                     @{member.handle}
                   </button>
@@ -535,7 +535,7 @@ export function AdminPublisherSection({
                     key={handle}
                     type="button"
                     onClick={() => insertMention(handle)}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-base font-mono font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                   >
                     @{handle}
                   </button>
@@ -548,7 +548,7 @@ export function AdminPublisherSection({
             <button
               type="submit"
               disabled={postSubmitting || (!postCaption.trim() && !postImageUrl.trim() && !postVideoUrl.trim() && !postLinkUrl.trim())}
-              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-lg shadow-blue-600/20"
+              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-lg shadow-blue-600/20"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
               <span>{postSubmitting ? 'Publishing...' : 'Publish Official Post'}</span>
@@ -570,7 +570,7 @@ export function AdminPublisherSection({
           {storyFeedback && (
             <div
               role="status"
-              className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+              className={`rounded-xl border px-4 py-3 text-base font-medium ${
                 storyFeedback.type === 'err'
                   ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                   : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -582,11 +582,11 @@ export function AdminPublisherSection({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Story Visual Image URL
               </span>
               {onUploadMedia && (
-                <label className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1">
+                <label className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{uploadingStoryMedia ? 'Uploading...' : 'Upload R2 Story Photo'}</span>
                   <input
@@ -604,12 +604,12 @@ export function AdminPublisherSection({
               value={storyImageUrl}
               onChange={(e) => setStoryImageUrl(e.target.value)}
               placeholder="/images/post_architecture_1794518948238.jpg"
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
             />
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Story Overlay Caption (max 280 chars)
             </span>
             <input
@@ -618,7 +618,7 @@ export function AdminPublisherSection({
               value={storyCaption}
               onChange={(e) => setStoryCaption(e.target.value)}
               placeholder="e.g. Live studio spotlight from Looma HQ"
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
             />
           </label>
 
@@ -626,7 +626,7 @@ export function AdminPublisherSection({
             <button
               type="submit"
               disabled={storySubmitting || (!storyImageUrl.trim() && !storyCaption.trim())}
-              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{storySubmitting ? 'Publishing...' : 'Publish 24h Story'}</span>
@@ -648,7 +648,7 @@ export function AdminPublisherSection({
           {annFeedback && (
             <div
               role="status"
-              className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+              className={`rounded-xl border px-4 py-3 text-base font-medium ${
                 annFeedback.type === 'err'
                   ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                   : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -660,13 +660,13 @@ export function AdminPublisherSection({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Severity Level
               </span>
               <select
                 value={annSeverity}
                 onChange={(e) => setAnnSeverity(e.target.value as AnnouncementSeverity)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               >
                 <option value="info">Info / Notice</option>
                 <option value="warning">Warning / Alert</option>
@@ -675,13 +675,13 @@ export function AdminPublisherSection({
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
                 Target Audience
               </span>
               <select
                 value={annAudience}
                 onChange={(e) => setAnnAudience(e.target.value as AnnouncementAudience)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
               >
                 <option value="all">All Members</option>
                 <option value="verified">Verified Members Only</option>
@@ -691,7 +691,7 @@ export function AdminPublisherSection({
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Announcement Title
             </span>
             <input
@@ -700,12 +700,12 @@ export function AdminPublisherSection({
               value={annTitle}
               onChange={(e) => setAnnTitle(e.target.value)}
               placeholder="e.g. Scheduled Platform Upgrade & New Features"
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white"
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-base font-semibold text-slate-700 dark:text-slate-300">
               Announcement Body Message
             </span>
             <textarea
@@ -714,7 +714,7 @@ export function AdminPublisherSection({
               value={annBody}
               onChange={(e) => setAnnBody(e.target.value)}
               placeholder="Provide details about the announcement or maintenance notice..."
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white resize-none"
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-900 dark:text-white resize-none"
             />
           </label>
 
@@ -722,7 +722,7 @@ export function AdminPublisherSection({
             <button
               type="submit"
               disabled={annSubmitting || !annTitle.trim() || !annBody.trim()}
-              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-lg shadow-blue-600/20"
+              className="min-h-[42px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-lg shadow-blue-600/20"
             >
               <Megaphone className="w-4 h-4" aria-hidden="true" />
               <span>{annSubmitting ? 'Publishing...' : 'Publish Announcement Banner'}</span>
@@ -738,11 +738,11 @@ export function AdminPublisherSection({
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               Community Hashtags Registry
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-base text-slate-500 dark:text-slate-400">
               Live tag usage across posts and deletion controls for saved dynamic hashtags.
             </p>
           </div>
-          <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
             {hashtagStats.length} tags
           </span>
         </div>
@@ -753,7 +753,7 @@ export function AdminPublisherSection({
               key={item.tag}
               className="px-6 py-3 flex items-center justify-between gap-4"
             >
-              <div className="flex items-center gap-3 min-w-0 text-xs">
+              <div className="flex items-center gap-3 min-w-0 text-base">
                 <span className="font-mono font-semibold text-blue-600 dark:text-blue-400 truncate">
                   #{item.tag}
                 </span>
@@ -766,8 +766,8 @@ export function AdminPublisherSection({
                 <span className="text-slate-400" aria-hidden="true">
                   ·
                 </span>
-                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  {item.isDynamic ? 'Saved in Firestore' : 'Core Preset'}
+                <span className="font-mono text-base text-slate-500 dark:text-slate-400">
+                  {item.isDynamic ? 'Custom Tag' : 'Core Preset'}
                 </span>
               </div>
 
@@ -783,7 +783,7 @@ export function AdminPublisherSection({
                     );
                   }}
                   aria-label={`Delete hashtag #${item.tag}`}
-                  className="min-h-[34px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  className="min-h-[34px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Delete</span>

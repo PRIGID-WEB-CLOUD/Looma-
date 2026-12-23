@@ -74,6 +74,14 @@ export function parseCacheControlMaxAgeMs(cacheControl: string | null): number {
   return Math.min(Math.max(seconds * 1000, 30_000), 3_600_000);
 }
 
+const UPSTREAM_AUTH_TIMEOUT_MS = 5_000;
+
+function createUpstreamTimeoutSignal(): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(UPSTREAM_AUTH_TIMEOUT_MS)
+    : undefined;
+}
+
 export async function fetchGoogleFirebaseJwk(
   kid: string,
   fetcher: typeof fetch = fetch
@@ -83,7 +91,8 @@ export async function fetchGoogleFirebaseJwk(
     return cachedJwks.keysByKid.get(kid) || null;
   }
 
-  const res = await fetcher(GOOGLE_SECURETOKEN_JWK_URL);
+  const signal = createUpstreamTimeoutSignal();
+  const res = await fetcher(GOOGLE_SECURETOKEN_JWK_URL, signal ? { signal } : undefined);
   if (!res.ok) {
     throw new Error(`Unable to fetch Firebase public signing keys (HTTP ${res.status}).`);
   }
@@ -227,6 +236,7 @@ export async function verifyFirebaseIdTokenCrypto(
   if (options.checkAccountActive && options.firebaseApiKey) {
     const fetcher = options.fetcher || fetch;
     let lookupRes: Response;
+    const signal = createUpstreamTimeoutSignal();
     try {
       lookupRes = await fetcher(
         `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
@@ -236,6 +246,7 @@ export async function verifyFirebaseIdTokenCrypto(
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken }),
+          ...(signal ? { signal } : {}),
         }
       );
     } catch {

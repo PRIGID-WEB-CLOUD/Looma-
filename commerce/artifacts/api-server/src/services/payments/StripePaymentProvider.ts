@@ -276,13 +276,22 @@ export class StripePaymentProvider implements IPaymentProvider {
     };
 
     const buildCheckoutBody = (curr: string, amt: number, convRate: number) => {
-      const commissionBps = Number(process.env.LOOMA_COMMISSION_BPS || 0);
+      const rawBps =
+        typeof params.commissionBps === "number" && Number.isFinite(params.commissionBps)
+          ? params.commissionBps
+          : Number(process.env.LOOMA_COMMISSION_BPS || 0);
+      const commissionBps = Math.max(0, Math.min(5000, Math.round(rawBps)));
       const collectFee =
-        (process.env.STRIPE_COLLECT_PLATFORM_FEE || "").trim().toLowerCase() === "true" &&
+        (params.platformFeeCollectionMode === "automatic_split" ||
+          (process.env.STRIPE_COLLECT_PLATFORM_FEE || "").trim().toLowerCase() === "true") &&
         Number.isFinite(commissionBps) &&
         commissionBps > 0 &&
         commissionBps <= 5000;
       const appFeeAmount = collectFee ? Math.max(1, Math.round((amt * commissionBps) / 10000)) : 0;
+      const connectedAccountId =
+        typeof connection.metadata?.connectedAccountId === "string"
+          ? connection.metadata.connectedAccountId.trim()
+          : "";
 
       return new URLSearchParams({
         mode: "payment",
@@ -295,6 +304,11 @@ export class StripePaymentProvider implements IPaymentProvider {
         "metadata[orderId]": params.orderId || "",
         "metadata[chargedCurrency]": curr.toUpperCase(),
         "metadata[exchangeRate]": String(convRate),
+        "metadata[commissionBps]": String(commissionBps),
+        "metadata[platformFeeMinor]": String(appFeeAmount > 0 && appFeeAmount < amt ? appFeeAmount : 0),
+        ...(connectedAccountId.startsWith("acct_")
+          ? { "payment_intent_data[transfer_data][destination]": connectedAccountId }
+          : {}),
         ...(appFeeAmount > 0 && appFeeAmount < amt
           ? { "payment_intent_data[application_fee_amount]": String(appFeeAmount) }
           : {}),

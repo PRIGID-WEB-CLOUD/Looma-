@@ -185,6 +185,24 @@ export class FlutterwavePaymentProvider implements IPaymentProvider {
 
     const decimalAmount = (convertedMinor / 100).toFixed(2);
 
+    const rawBps =
+      typeof params.commissionBps === "number" && Number.isFinite(params.commissionBps)
+        ? params.commissionBps
+        : Number(process.env.LOOMA_COMMISSION_BPS || 0);
+    const commissionBps = Math.max(0, Math.min(5000, Math.round(rawBps)));
+    const collectFee =
+      (params.platformFeeCollectionMode === "automatic_split" ||
+        (process.env.FLUTTERWAVE_COLLECT_PLATFORM_FEE || "").trim().toLowerCase() === "true") &&
+      commissionBps > 0 &&
+      commissionBps <= 5000;
+    const platformFeeMinor = collectFee
+      ? Math.max(1, Math.round((convertedMinor * commissionBps) / 10000))
+      : 0;
+    const subaccountId =
+      (typeof connection.metadata?.subaccountId === "string"
+        ? connection.metadata.subaccountId.trim()
+        : "") || (process.env.PLATFORM_FLUTTERWAVE_SUBACCOUNT_ID || "").trim();
+
     const payload: Record<string, unknown> = {
       tx_ref: params.reference,
       amount: decimalAmount,
@@ -198,10 +216,23 @@ export class FlutterwavePaymentProvider implements IPaymentProvider {
         title: `${(params.metadata?.storeName as string) || "Store"} Checkout`,
         description: `Order ${params.reference}`,
       },
+      ...(subaccountId && platformFeeMinor > 0 && platformFeeMinor < convertedMinor
+        ? {
+            subaccounts: [
+              {
+                id: subaccountId,
+                transaction_charge_type: "flat",
+                transaction_charge: Number((platformFeeMinor / 100).toFixed(2)),
+              },
+            ],
+          }
+        : {}),
       meta: {
         storeId,
         orderId: params.orderId,
         reference: params.reference,
+        commissionBps,
+        platformFeeMinor: platformFeeMinor > 0 && platformFeeMinor < convertedMinor ? platformFeeMinor : 0,
       },
     };
 

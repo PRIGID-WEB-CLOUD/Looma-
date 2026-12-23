@@ -135,7 +135,7 @@ export function CommsMediaOpsSection({
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             Chats, Calls &amp; Media Storage
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Moderate group chat metadata while keeping private DMs confidential, terminate active WebRTC rooms, and inspect Cloudflare R2 media objects.
           </p>
         </div>
@@ -144,7 +144,7 @@ export function CommsMediaOpsSection({
           <button
             type="button"
             onClick={() => setSubTab('chats')}
-            className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+            className={`min-h-[36px] px-3 rounded-lg text-base font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
               subTab === 'chats'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -156,7 +156,7 @@ export function CommsMediaOpsSection({
           <button
             type="button"
             onClick={() => setSubTab('calls')}
-            className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+            className={`min-h-[36px] px-3 rounded-lg text-base font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
               subTab === 'calls'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -173,7 +173,7 @@ export function CommsMediaOpsSection({
                 void onLoadR2Objects(storagePrefix);
               }
             }}
-            className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+            className={`min-h-[36px] px-3 rounded-lg text-base font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
               subTab === 'storage'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -188,7 +188,7 @@ export function CommsMediaOpsSection({
       {feedback && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+          className={`rounded-xl border px-4 py-3 text-base font-medium ${
             feedback.type === 'err'
               ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
               : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -211,13 +211,13 @@ export function CommsMediaOpsSection({
               value={chatSearch}
               onChange={(e) => setChatSearch(e.target.value)}
               placeholder="Search title, ID, or snippet"
-              className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {filteredChats.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No chat threads found matching your filter.
               </div>
             ) : (
@@ -229,8 +229,8 @@ export function CommsMediaOpsSection({
                   <article key={chat.id} className="p-5 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                        <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
+                          <span className="font-semibold text-base text-slate-900 dark:text-white">
                             {chat.title}
                           </span>
                           <span className="font-mono uppercase font-semibold text-blue-600 dark:text-blue-400">
@@ -245,7 +245,7 @@ export function CommsMediaOpsSection({
                             {formatRelativeTime(chat.updatedAtMs)}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-[68ch]">
+                        <p className="text-base text-slate-600 dark:text-slate-300 truncate max-w-[68ch]">
                           Last preview: {chat.lastMessageText || 'No messages yet'}
                         </p>
                       </div>
@@ -261,7 +261,7 @@ export function CommsMediaOpsSection({
                               setEditingChatTitle(chat.title);
                             }
                           }}
-                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>{isEditing ? 'Cancel Edit' : 'Rename'}</span>
@@ -283,14 +283,14 @@ export function CommsMediaOpsSection({
                                     : { type: 'err', text: res.error || 'Delete failed.' }
                                 );
                               }}
-                              className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                              className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-base font-semibold cursor-pointer"
                             >
                               Confirm Delete
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteChatId(null)}
-                              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -299,7 +299,7 @@ export function CommsMediaOpsSection({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteChatId(chat.id)}
-                            className="min-h-[36px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Delete Thread</span>
@@ -316,13 +316,13 @@ export function CommsMediaOpsSection({
                           onChange={(e) => setEditingChatTitle(e.target.value)}
                           placeholder="Updated conversation title"
                           maxLength={80}
-                          className="flex-1 min-w-[200px] min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                          className="flex-1 min-w-[200px] min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
                         />
                         <button
                           type="button"
                           disabled={busyId === chat.id || !editingChatTitle.trim()}
                           onClick={() => void handleRenameSubmit(chat.id)}
-                          className="min-h-[38px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          className="min-h-[38px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer disabled:opacity-50"
                         >
                           Save Title
                         </button>
@@ -331,7 +331,7 @@ export function CommsMediaOpsSection({
 
                     {/* Participant chips with moderation remove action */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+                      <span className="text-base font-medium text-slate-500 dark:text-slate-400 mr-1">
                         Members:
                       </span>
                       {chat.memberIds.map((uid) => {
@@ -340,7 +340,7 @@ export function CommsMediaOpsSection({
                         return (
                           <div
                             key={uid}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-300"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-base text-slate-700 dark:text-slate-300"
                           >
                             <span className="truncate max-w-[160px]">{label}</span>
                             {chat.isGroup && chat.memberIds.length > 1 && (
@@ -382,7 +382,7 @@ export function CommsMediaOpsSection({
               aria-label="Filter call rooms by status"
               value={callFilter}
               onChange={(e) => setCallFilter(e.target.value as 'all' | 'active' | 'ended')}
-              className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+              className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
             >
               <option value="all">All Call Rooms ({calls.length})</option>
               <option value="active">Active &amp; Ringing</option>
@@ -392,7 +392,7 @@ export function CommsMediaOpsSection({
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {filteredCalls.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No call rooms match the selected filter.
               </div>
             ) : (
@@ -402,8 +402,8 @@ export function CommsMediaOpsSection({
                   className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                    <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
+                      <span className="font-semibold text-base text-slate-900 dark:text-white">
                         {call.title}
                       </span>
                       <span
@@ -426,7 +426,7 @@ export function CommsMediaOpsSection({
                         {call.memberIds.length} participants
                       </span>
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                    <p className="text-base text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                       Started by {call.callerName} · {formatRelativeTime(call.updatedAtMs)}
                     </p>
                   </div>
@@ -445,7 +445,7 @@ export function CommsMediaOpsSection({
                             : { type: 'err', text: res.error || 'Could not terminate call.' }
                         );
                       }}
-                      className="min-h-[38px] px-3.5 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="min-h-[38px] px-3.5 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                     >
                       <PhoneOff className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Force End Call</span>
@@ -461,7 +461,7 @@ export function CommsMediaOpsSection({
       {subTab === 'storage' && (
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 text-base font-mono tabular-nums">
               <span className="text-slate-700 dark:text-slate-200 font-semibold">
                 {r2Objects.length} objects
               </span>
@@ -482,7 +482,7 @@ export function CommsMediaOpsSection({
                   setStoragePrefix(next);
                   void onLoadR2Objects(next);
                 }}
-                className="min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                className="min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base"
               >
                 <option value="">All Folders</option>
                 <option value="uploads/">uploads/</option>
@@ -503,7 +503,7 @@ export function CommsMediaOpsSection({
                   value={storageSearch}
                   onChange={(e) => setStorageSearch(e.target.value)}
                   placeholder="Filter by key or UID"
-                  className="w-full sm:w-52 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full sm:w-52 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
@@ -511,7 +511,7 @@ export function CommsMediaOpsSection({
                 type="button"
                 disabled={r2Loading}
                 onClick={() => void onLoadR2Objects(storagePrefix)}
-                className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${r2Loading ? 'animate-spin' : ''}`}
@@ -525,7 +525,7 @@ export function CommsMediaOpsSection({
           {r2Error && (
             <div
               role="alert"
-              className="rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-800 dark:text-amber-300"
+              className="rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-base text-amber-800 dark:text-amber-300"
             >
               {r2Error}
             </div>
@@ -533,7 +533,7 @@ export function CommsMediaOpsSection({
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {filteredObjects.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 {r2Loading
                   ? 'Loading Cloudflare R2 bucket contents...'
                   : 'No R2 storage objects found. Click Refresh Bucket to query Cloudflare R2.'}
@@ -547,10 +547,10 @@ export function CommsMediaOpsSection({
                     className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-1">
-                      <p className="font-mono text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      <p className="font-mono text-base font-semibold text-slate-900 dark:text-white truncate">
                         {item.key}
                       </p>
-                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      <p className="text-base font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                         {formatStorageBytes(item.size)} · folder: {item.folder} · owner:{' '}
                         {item.ownerUid}
                         {item.lastModified
@@ -570,7 +570,7 @@ export function CommsMediaOpsSection({
                             href={safeInspectUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                           >
                             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Inspect</span>
@@ -594,14 +594,14 @@ export function CommsMediaOpsSection({
                                   : { type: 'err', text: res.error || 'Could not delete object.' }
                               );
                             }}
-                            className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-base font-semibold cursor-pointer"
                           >
                             Confirm Delete
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteKey(null)}
-                            className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -610,7 +610,7 @@ export function CommsMediaOpsSection({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(item.key)}
-                          className="min-h-[36px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[36px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Delete</span>

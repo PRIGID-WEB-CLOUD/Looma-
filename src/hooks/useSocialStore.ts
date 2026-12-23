@@ -821,8 +821,16 @@ export function useSocialStore() {
         targetType?: 'personal' | 'business';
         businessProfile?: BusinessProfile | null;
         documentUrls?: string[];
+        paymentMeta?: {
+          paymentRequired?: boolean;
+          paymentStatus?: 'not_required' | 'unpaid' | 'pending' | 'waived';
+          paymentReference?: string;
+          billingMode?: 'one_time' | 'monthly' | 'annual';
+          paymentCurrency?: string;
+          paymentAmountMinor?: number;
+        };
       }
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{ ok: boolean; requestId?: string; error?: string }> => {
       if (!firebaseUser && !autostart) {
         return { ok: false, error: 'Please sign in to submit a verification request.' };
       }
@@ -849,6 +857,38 @@ export function useSocialStore() {
             .slice(0, 5)
         : [];
 
+      const payMeta = options?.paymentMeta;
+      const safePaymentFields: Partial<VerificationRequest> = {};
+      if (payMeta) {
+        if (typeof payMeta.paymentRequired === 'boolean') {
+          safePaymentFields.paymentRequired = payMeta.paymentRequired;
+        }
+        if (
+          payMeta.paymentStatus === 'not_required' ||
+          payMeta.paymentStatus === 'unpaid' ||
+          payMeta.paymentStatus === 'pending' ||
+          payMeta.paymentStatus === 'waived'
+        ) {
+          safePaymentFields.paymentStatus = payMeta.paymentStatus;
+        }
+        if (typeof payMeta.paymentReference === 'string' && payMeta.paymentReference.trim()) {
+          safePaymentFields.paymentReference = payMeta.paymentReference.trim().slice(0, 128);
+        }
+        if (
+          payMeta.billingMode === 'one_time' ||
+          payMeta.billingMode === 'monthly' ||
+          payMeta.billingMode === 'annual'
+        ) {
+          safePaymentFields.billingMode = payMeta.billingMode;
+        }
+        if (typeof payMeta.paymentCurrency === 'string' && payMeta.paymentCurrency.trim()) {
+          safePaymentFields.paymentCurrency = payMeta.paymentCurrency.trim().toUpperCase().slice(0, 8);
+        }
+        if (typeof payMeta.paymentAmountMinor === 'number' && Number.isFinite(payMeta.paymentAmountMinor) && payMeta.paymentAmountMinor >= 0) {
+          safePaymentFields.paymentAmountMinor = Math.round(payMeta.paymentAmountMinor);
+        }
+      }
+
       const activeUid = firebaseUser?.uid || profile.uid;
       const reqId = makeSafeId('vr');
       const now = Date.now();
@@ -863,6 +903,7 @@ export function useSocialStore() {
         reason: check.cleanReason,
         links: check.cleanLinks,
         ...(cleanDocUrls.length > 0 ? { documentUrls: cleanDocUrls } : {}),
+        ...safePaymentFields,
         status: 'pending',
         reviewerUid: '',
         reviewerNote: '',
@@ -883,6 +924,7 @@ export function useSocialStore() {
             reason: newReq.reason,
             links: newReq.links,
             ...(cleanDocUrls.length > 0 ? { documentUrls: cleanDocUrls } : {}),
+            ...safePaymentFields,
             status: 'pending',
             reviewerUid: '',
             reviewerNote: '',
@@ -909,7 +951,7 @@ export function useSocialStore() {
         writeStorage(STORAGE_KEYS.VERIFICATION_REQUESTS, next);
         return next;
       });
-      return { ok: true };
+      return { ok: true, requestId: reqId };
     },
     [autostart, firebaseUser, profile]
   );
@@ -2771,6 +2813,22 @@ export function useSocialStore() {
             status: mappedStatus,
             reviewerUid: typeof d.reviewerUid === 'string' ? d.reviewerUid : '',
             reviewerNote: typeof d.reviewerNote === 'string' ? d.reviewerNote : '',
+            ...(typeof d.paymentRequired === 'boolean' ? { paymentRequired: d.paymentRequired } : {}),
+            ...(typeof d.paymentStatus === 'string'
+              ? { paymentStatus: d.paymentStatus as VerificationRequest['paymentStatus'] }
+              : {}),
+            ...(typeof d.paymentReference === 'string' ? { paymentReference: d.paymentReference } : {}),
+            ...(typeof d.paymentProvider === 'string'
+              ? { paymentProvider: d.paymentProvider as VerificationRequest['paymentProvider'] }
+              : {}),
+            ...(typeof d.paymentAmountMinor === 'number'
+              ? { paymentAmountMinor: d.paymentAmountMinor }
+              : {}),
+            ...(typeof d.paymentCurrency === 'string' ? { paymentCurrency: d.paymentCurrency } : {}),
+            ...(typeof d.billingMode === 'string'
+              ? { billingMode: d.billingMode as VerificationRequest['billingMode'] }
+              : {}),
+            ...(typeof d.paidAtMs === 'number' ? { paidAtMs: d.paidAtMs } : {}),
             createdAtMs: timestampToMs(d.createdAt),
             updatedAtMs: timestampToMs(d.updatedAt),
           });

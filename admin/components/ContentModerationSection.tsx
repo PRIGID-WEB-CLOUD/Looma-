@@ -134,7 +134,7 @@ export function ContentModerationSection({
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             Feed, Stories &amp; Comments Moderation
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Edit, hide, restore, or remove feed posts, 24-hour stories, and user comments.
           </p>
         </div>
@@ -143,7 +143,7 @@ export function ContentModerationSection({
           <button
             type="button"
             onClick={() => setSubTab('posts')}
-            className={`min-h-[34px] px-3 rounded-md text-xs font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
+            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
               subTab === 'posts'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
                 : 'text-slate-600 dark:text-slate-400'
@@ -154,7 +154,7 @@ export function ContentModerationSection({
           <button
             type="button"
             onClick={() => setSubTab('stories')}
-            className={`min-h-[34px] px-3 rounded-md text-xs font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
+            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
               subTab === 'stories'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
                 : 'text-slate-600 dark:text-slate-400'
@@ -165,7 +165,7 @@ export function ContentModerationSection({
           <button
             type="button"
             onClick={() => setSubTab('comments')}
-            className={`min-h-[34px] px-3 rounded-md text-xs font-semibold cursor-pointer tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 ${
+            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 ${
               subTab === 'comments'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
                 : 'text-slate-600 dark:text-slate-400'
@@ -180,7 +180,7 @@ export function ContentModerationSection({
       {feedback && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+          className={`rounded-xl border px-4 py-3 text-base font-medium ${
             feedback.type === 'err'
               ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
               : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -204,7 +204,7 @@ export function ContentModerationSection({
                 value={postSearch}
                 onChange={(e) => onChangePostSearch(e.target.value)}
                 placeholder="Search caption or author"
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -214,7 +214,7 @@ export function ContentModerationSection({
               onChange={(e) =>
                 onChangePostCategory(e.target.value as 'All' | PostCategory | 'Hidden')
               }
-              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="All">All Categories</option>
               <option value="Hidden">Hidden Only</option>
@@ -228,7 +228,7 @@ export function ContentModerationSection({
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {posts.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No posts match the current moderation filter.
               </div>
             ) : (
@@ -240,7 +240,7 @@ export function ContentModerationSection({
                   <article key={post.id} className="p-5 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {post.authorName}
                           </span>
@@ -263,11 +263,11 @@ export function ContentModerationSection({
                           </span>
                         </div>
 
-                        <p className="text-sm text-slate-700 dark:text-slate-300 line-clamp-2 max-w-[68ch]">
+                        <p className="text-base text-slate-700 dark:text-slate-300 line-clamp-2 max-w-[68ch]">
                           {post.caption || post.mediaTitle || 'Media post'}
                         </p>
 
-                        <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-3 text-base font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                           <span>
                             {post.likesCount} likes · {post.commentsCount} comments
                           </span>
@@ -301,7 +301,7 @@ export function ContentModerationSection({
                             onClick={() =>
                               isEditing ? setEditingPostId(null) : startEditingPost(post)
                             }
-                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                           >
                             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{isEditing ? 'Close Editor' : 'Edit Post'}</span>
@@ -311,7 +311,7 @@ export function ContentModerationSection({
                         <button
                           type="button"
                           onClick={() => onToggleHidePost(post.id)}
-                          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
                           {isHidden ? (
                             <>
@@ -332,14 +332,14 @@ export function ContentModerationSection({
                               type="button"
                               disabled={busyId === post.id}
                               onClick={() => void handleConfirmDeletePost(post.id)}
-                              className="min-h-[38px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                              className="min-h-[38px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-base font-semibold cursor-pointer"
                             >
                               Confirm Delete
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeletePostId(null)}
-                              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -349,7 +349,7 @@ export function ContentModerationSection({
                             type="button"
                             onClick={() => setConfirmDeletePostId(post.id)}
                             aria-label={`Delete post by ${post.authorName}`}
-                            className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Delete</span>
@@ -361,13 +361,13 @@ export function ContentModerationSection({
                     {isEditing && onEditPost && (
                       <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3">
                         <label className="block space-y-1">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                             Category
                           </span>
                           <select
                             value={editCategory}
                             onChange={(e) => setEditCategory(e.target.value as PostCategory)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
                           >
                             {mergeCategoryNames(
                               [...categoryOptions, editCategory].filter(Boolean),
@@ -381,31 +381,31 @@ export function ContentModerationSection({
                         </label>
 
                         <label className="block space-y-1">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                             Image URL
                           </span>
                           <input
                             type="text"
                             value={editImageUrl}
                             onChange={(e) => setEditImageUrl(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
                         <label className="block space-y-1">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                             Link URL (optional)
                           </span>
                           <input
                             type="url"
                             value={editLinkUrl}
                             onChange={(e) => setEditLinkUrl(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
                         <label className="block space-y-1">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                             Media Title (optional)
                           </span>
                           <input
@@ -413,12 +413,12 @@ export function ContentModerationSection({
                             maxLength={120}
                             value={editMediaTitle}
                             onChange={(e) => setEditMediaTitle(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
                         <label className="md:col-span-2 block space-y-1">
-                          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                             Caption
                           </span>
                           <textarea
@@ -426,7 +426,7 @@ export function ContentModerationSection({
                             maxLength={1200}
                             value={editCaption}
                             onChange={(e) => setEditCaption(e.target.value)}
-                            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-white resize-none"
+                            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white resize-none"
                           />
                         </label>
 
@@ -434,7 +434,7 @@ export function ContentModerationSection({
                           <button
                             type="button"
                             onClick={() => setEditingPostId(null)}
-                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -442,7 +442,7 @@ export function ContentModerationSection({
                             type="button"
                             disabled={busyId === post.id}
                             onClick={() => void handleSavePostEdit(post.id)}
-                            className="min-h-[36px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                            className="min-h-[36px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer disabled:opacity-50"
                           >
                             Save Post Changes
                           </button>
@@ -458,7 +458,7 @@ export function ContentModerationSection({
       ) : subTab === 'stories' ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
           {flatStories.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
               No active stories found in the workspace.
             </div>
           ) : (
@@ -470,7 +470,7 @@ export function ContentModerationSection({
                   className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         {story.authorName}
                       </span>
@@ -491,7 +491,7 @@ export function ContentModerationSection({
                         {expired ? 'EXPIRED TTL' : 'ACTIVE 24H'}
                       </span>
                     </div>
-                    <p className="text-sm text-slate-700 dark:text-slate-300">
+                    <p className="text-base text-slate-700 dark:text-slate-300">
                       {story.caption || 'Visual story frame'}
                     </p>
                   </div>
@@ -499,7 +499,7 @@ export function ContentModerationSection({
                   <button
                     type="button"
                     onClick={() => void onDeleteStory(story.id)}
-                    className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Remove Story</span>
@@ -522,13 +522,13 @@ export function ContentModerationSection({
               value={commentSearch}
               onChange={(e) => setCommentSearch(e.target.value)}
               placeholder="Search comment text, author, or post"
-              className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
             {visibleComments.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No comments match the active filter.
               </div>
             ) : (
@@ -538,7 +538,7 @@ export function ContentModerationSection({
                   className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         {comment.authorName}
                       </span>
@@ -548,10 +548,10 @@ export function ContentModerationSection({
                         {formatRelativeTime(comment.createdAtMs)}
                       </span>
                     </div>
-                    <p className="text-sm text-slate-800 dark:text-slate-200 max-w-[68ch]">
+                    <p className="text-base text-slate-800 dark:text-slate-200 max-w-[68ch]">
                       {comment.text}
                     </p>
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate max-w-[68ch]">
+                    <p className="text-base font-mono text-slate-500 dark:text-slate-400 truncate max-w-[68ch]">
                       On post {comment.postId}
                       {comment.postCaption ? `: "${comment.postCaption}"` : ''}
                     </p>
@@ -571,7 +571,7 @@ export function ContentModerationSection({
                             : { type: 'err', text: res.error || 'Could not delete comment.' }
                         );
                       }}
-                      className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Delete Comment</span>

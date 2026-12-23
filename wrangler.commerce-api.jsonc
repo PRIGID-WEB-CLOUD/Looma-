@@ -25,12 +25,11 @@
     }
   ],
   "triggers": {
-    "crons": [
-      "0 */6 * * *"
-    ]
+    "crons": []
   },
   "vars": {
     "NODE_ENV": "production",
+    "RUN_STARTUP_SCHEMA_CHECKS": "false",
     "PUBLIC_APP_URL": "https://looma.prigidcollection.workers.dev",
     "APP_URL": "https://looma.prigidcollection.workers.dev",
     "LOOMA_APP_URL": "https://looma.prigidcollection.workers.dev",

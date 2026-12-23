@@ -21,6 +21,7 @@ import {
 import { encryptCredential, decryptCredential } from "../credentialVault";
 import { enqueueOutboxEvent, processPendingOutbox } from "../firestoreSyncWorker";
 import { enqueueProductOutboxSnapshot, restoreOrderInventoryTx } from "../inventoryService";
+import { resolveEffectiveCheckoutCommission } from "../../lib/monetization";
 import {
   dispatchOrderConfirmationNotifications,
   dispatchOrderRefundNotifications,
@@ -961,6 +962,24 @@ export class PaymentService {
     const initialCurrency = (params.currency || baseCurrency).toUpperCase();
     const txId = randomUUID();
 
+    const resolvedCommission =
+      typeof params.commissionBps === "number" && Number.isFinite(params.commissionBps)
+        ? {
+            commissionBps: Math.max(0, Math.min(5000, Math.round(params.commissionBps))),
+            collectionMode: params.platformFeeCollectionMode || "ledger_settlement",
+          }
+        : await resolveEffectiveCheckoutCommission({
+            storeId,
+            storePlanTier: store?.planTier,
+            provider: activeProviderName,
+          });
+
+    const txMetadata: Record<string, unknown> = {
+      ...(params.metadata || {}),
+      commissionBps: resolvedCommission.commissionBps,
+      platformFeeCollectionMode: resolvedCommission.collectionMode,
+    };
+
     await db.insert(paymentTransactionsTable).values({
       id: txId,
       storeId,
@@ -976,7 +995,7 @@ export class PaymentService {
       expectedSettlementCurrency: initialCurrency,
       email: params.customerEmail,
       callbackUrl: params.callbackUrl,
-      metadata: params.metadata || {},
+      metadata: txMetadata,
     });
 
     let result: InitializePaymentResult;
@@ -985,8 +1004,10 @@ export class PaymentService {
         ...params,
         baseCurrency,
         currency: initialCurrency,
+        commissionBps: resolvedCommission.commissionBps,
+        platformFeeCollectionMode: resolvedCommission.collectionMode,
         metadata: {
-          ...(params.metadata || {}),
+          ...txMetadata,
           storeName: store?.name || "Store",
         },
       });
@@ -1378,9 +1399,16 @@ export class PaymentService {
   ): Promise<void> {
     const grossAmount = transaction.expectedSettlementAmount ?? transaction.amount;
     const currency = (transaction.expectedSettlementCurrency || transaction.currency || "USD").toUpperCase();
+    const txMeta = (transaction.metadata && typeof transaction.metadata === "object"
+      ? transaction.metadata
+      : {}) as Record<string, unknown>;
+    const lockedBps =
+      typeof txMeta.commissionBps === "number" && Number.isFinite(txMeta.commissionBps)
+        ? Math.max(0, Math.min(5000, Math.round(txMeta.commissionBps)))
+        : Number(process.env.LOOMA_COMMISSION_BPS || 0);
     const breakdown = computeCapturedLedgerBreakdown({
       grossAmount,
-      commissionBps: Number(process.env.LOOMA_COMMISSION_BPS || 0),
+      commissionBps: lockedBps,
     });
 
     await tx.insert(financialLedgerEntriesTable).values({
@@ -1408,6 +1436,11 @@ export class PaymentService {
         providerTransactionId: transaction.providerTransactionId || null,
         baseAmount: transaction.amount,
         baseCurrency: transaction.currency,
+        commissionBps: lockedBps,
+        platformFeeCollectionMode:
+          typeof txMeta.platformFeeCollectionMode === "string"
+            ? txMeta.platformFeeCollectionMode
+            : "ledger_settlement",
       },
     }).onConflictDoNothing();
   }

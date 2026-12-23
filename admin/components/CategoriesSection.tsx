@@ -121,7 +121,7 @@ export function CategoriesSection({
             <FolderKanban className="w-5 h-5 text-blue-600 dark:text-blue-400" />
             <span>Categories Management</span>
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-1">
             Create, classify, and organize post taxonomy for feeds, story filters, and community channels.
           </p>
         </div>
@@ -132,7 +132,7 @@ export function CategoriesSection({
             setFeedback(null);
             setIsModalOpen(true);
           }}
-          className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+          className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>Create Category</span>
@@ -142,7 +142,7 @@ export function CategoriesSection({
       {feedback && (
         <div
           role={feedback.type === 'err' ? 'alert' : 'status'}
-          className={`rounded-xl px-4 py-3 text-xs flex items-center gap-2.5 ${
+          className={`rounded-xl px-4 py-3 text-base flex items-center gap-2.5 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
               : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
@@ -160,31 +160,31 @@ export function CategoriesSection({
       {/* Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-mono uppercase text-slate-500 dark:text-slate-400">Total Topics</p>
+          <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">Total Topics</p>
           <p className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 tabular-nums">
             {allCategoryCards.length}
           </p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 inline-block">
+          <span className="text-base text-slate-500 dark:text-slate-400 mt-1 inline-block">
             Active in post composer
           </span>
         </div>
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-mono uppercase text-slate-500 dark:text-slate-400">Staff Created</p>
+          <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">Staff Created</p>
           <p className="text-2xl font-bold font-display text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
             {customCount}
           </p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 inline-block">
-            Live from Firestore
+          <span className="text-base text-slate-500 dark:text-slate-400 mt-1 inline-block">
+            Synced live
           </span>
         </div>
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs font-mono uppercase text-slate-500 dark:text-slate-400">Tagged Posts</p>
+          <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">Tagged Posts</p>
           <p className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 tabular-nums">
             {totalPosts}
           </p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 inline-block">
+          <span className="text-base text-slate-500 dark:text-slate-400 mt-1 inline-block">
             Distributed across feed
           </span>
         </div>
@@ -198,7 +198,7 @@ export function CategoriesSection({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter categories by name or description..."
-          className="w-full min-h-[42px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+          className="w-full min-h-[42px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
       </div>
 
@@ -213,20 +213,20 @@ export function CategoriesSection({
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-xs">
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-base">
                     {cat.name}
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-base font-mono font-semibold text-emerald-700 dark:text-emerald-300">
                     Staff Category
                   </span>
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3">
+                <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3">
                   {cat.description}
                 </p>
               </div>
 
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between gap-2">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <div className="text-base text-slate-500 dark:text-slate-400 tabular-nums">
                   <span className="font-semibold text-slate-900 dark:text-white">{cat.postCount}</span>{' '}
                   posts ({pct}%)
                 </div>
@@ -236,7 +236,7 @@ export function CategoriesSection({
                   onClick={() => handleDelete(cat)}
                   disabled={deletingId === cat.id}
                   aria-label={`Delete category ${cat.name}`}
-                  className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-base font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{deletingId === cat.id ? 'Deleting...' : 'Delete'}</span>
@@ -250,10 +250,10 @@ export function CategoriesSection({
       {filtered.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
           <Layers className="w-8 h-8 mx-auto text-slate-400" />
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+          <p className="text-base font-semibold text-slate-700 dark:text-slate-300">
             {allCategoryCards.length === 0 ? 'No categories created yet' : 'No categories found'}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-base text-slate-500 dark:text-slate-400">
             {allCategoryCards.length === 0
               ? 'Click "Create Category" above to add social media post categories for the community.'
               : `No category matches "${search}". Create a new category to expand your taxonomy.`}
@@ -280,7 +280,7 @@ export function CategoriesSection({
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-semibold cursor-pointer"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-base font-semibold cursor-pointer"
               >
                 Cancel
               </button>
@@ -290,7 +290,7 @@ export function CategoriesSection({
               <div>
                 <label
                   htmlFor="category-name-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Category Name *
                 </label>
@@ -302,9 +302,9 @@ export function CategoriesSection({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Technology, Fashion, Health"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
-                <span className="text-[11px] text-slate-400 mt-1 block">
+                <span className="text-base text-slate-400 mt-1 block">
                   1-40 characters. Will appear in post composer dropdown and feed filter chips.
                 </span>
               </div>
@@ -312,7 +312,7 @@ export function CategoriesSection({
               <div>
                 <label
                   htmlFor="category-desc-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-base font-semibold text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Description
                 </label>
@@ -323,9 +323,9 @@ export function CategoriesSection({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Brief description of what creators should share in this category..."
-                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
+                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
                 />
-                <span className="text-[11px] text-slate-400 mt-1 block">
+                <span className="text-base text-slate-400 mt-1 block">
                   Up to 160 characters.
                 </span>
               </div>
@@ -333,14 +333,14 @@ export function CategoriesSection({
               {/* Preview */}
               {name.trim() && (
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <span className="text-[10px] font-mono uppercase text-slate-400 block font-semibold">
+                  <span className="text-base font-mono uppercase text-slate-400 block font-semibold">
                     Preview
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-xs">
+                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-base">
                       {name.trim()}
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <span className="text-base text-slate-500 dark:text-slate-400 truncate">
                       {description.trim() || 'No description entered'}
                     </span>
                   </div>
@@ -351,14 +351,14 @@ export function CategoriesSection({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !name.trim()}
-                  className="min-h-[40px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center gap-2"
+                  className="min-h-[40px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center gap-2"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{submitting ? 'Creating...' : 'Create Category'}</span>

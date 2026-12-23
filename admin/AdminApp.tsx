@@ -45,6 +45,17 @@ import {
   subscribeAllMarketplaceStoresAdmin,
   updateMarketplaceOrderAdmin,
 } from '../src/services/commerce';
+import {
+  fetchAdminLedgerSummary,
+  syncAdminMonetizationToCommerce,
+} from '../src/services/monetization';
+import {
+  createEmptyMonetizationConfig,
+  parseMonetizationConfigJson,
+  serializeMonetizationConfigJson,
+  type MonetizationConfig,
+  type MonetizationLedgerSummary,
+} from '../src/utils/monetizationLogic';
 import type {
   MarketplaceOrder,
   MarketplaceProduct,
@@ -290,6 +301,14 @@ function AdminAppInner(_props: AdminAppProps) {
   const [marketplaceStores, setMarketplaceStores] = useState<MarketplaceStore[]>([]);
   const [marketplaceProducts, setMarketplaceProducts] = useState<MarketplaceProduct[]>([]);
   const [marketplaceOrders, setMarketplaceOrders] = useState<MarketplaceOrder[]>([]);
+  const [monetizationConfig, setMonetizationConfig] = useState<MonetizationConfig>(() =>
+    createEmptyMonetizationConfig()
+  );
+  const [monetizationLedger, setMonetizationLedger] = useState<MonetizationLedgerSummary | null>(
+    null
+  );
+  const [monetizationLedgerLoading, setMonetizationLedgerLoading] = useState(false);
+  const [monetizationLedgerError, setMonetizationLedgerError] = useState<string | null>(null);
 
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthProbes, setHealthProbes] = useState<SystemHealthProbe[]>(() => [
@@ -1062,6 +1081,7 @@ function AdminAppInner(_props: AdminAppProps) {
           let hasGuidelines = false;
           let hasTerms = false;
           let hasPrivacy = false;
+          let hasMonetization = false;
           snap.forEach((d) => {
             if (d.id === 'featureFlags') {
               hasFlags = true;
@@ -1095,6 +1115,15 @@ function AdminAppInner(_props: AdminAppProps) {
                 ...(raw as Partial<LegalPolicyConfig>),
                 updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt, 0),
               });
+            } else if (d.id === 'monetization') {
+              hasMonetization = true;
+              const raw = d.data() as { monetizationConfigJson?: string; updatedAtMs?: unknown; updatedAt?: unknown; updatedBy?: string };
+              const parsed = parseMonetizationConfigJson(raw.monetizationConfigJson);
+              setMonetizationConfig({
+                ...parsed,
+                updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt, 0),
+                updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+              });
             } else if (d.id === 'hiddenPosts') {
               const data = d.data() as { hiddenPostIds?: string[] };
               if (Array.isArray(data.hiddenPostIds)) {
@@ -1113,6 +1142,9 @@ function AdminAppInner(_props: AdminAppProps) {
           }
           if (!hasPrivacy) {
             setPrivacyConfig(DEFAULT_PRIVACY_CONFIG);
+          }
+          if (!hasMonetization) {
+            setMonetizationConfig(createEmptyMonetizationConfig());
           }
           setModeration((prev) => ({ ...prev, hiddenPostIds: nextHiddenPosts }));
         },
@@ -1237,6 +1269,28 @@ function AdminAppInner(_props: AdminAppProps) {
               status,
               reviewerUid: typeof raw.reviewerUid === 'string' ? raw.reviewerUid : '',
               reviewerNote: typeof raw.reviewerNote === 'string' ? raw.reviewerNote : '',
+              ...(typeof raw.paymentRequired === 'boolean' ? { paymentRequired: raw.paymentRequired } : {}),
+              ...(typeof raw.paymentStatus === 'string'
+                ? {
+                    paymentStatus: raw.paymentStatus as VerificationRequest['paymentStatus'],
+                  }
+                : {}),
+              ...(typeof raw.paymentReference === 'string' ? { paymentReference: raw.paymentReference } : {}),
+              ...(typeof raw.paymentProvider === 'string'
+                ? {
+                    paymentProvider: raw.paymentProvider as VerificationRequest['paymentProvider'],
+                  }
+                : {}),
+              ...(typeof raw.paymentAmountMinor === 'number'
+                ? { paymentAmountMinor: raw.paymentAmountMinor }
+                : {}),
+              ...(typeof raw.paymentCurrency === 'string' ? { paymentCurrency: raw.paymentCurrency } : {}),
+              ...(typeof raw.billingMode === 'string'
+                ? {
+                    billingMode: raw.billingMode as VerificationRequest['billingMode'],
+                  }
+                : {}),
+              ...(typeof raw.paidAtMs === 'number' ? { paidAtMs: raw.paidAtMs } : {}),
               createdAtMs: timestampToMs(raw.createdAtMs ?? raw.createdAt),
               updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt),
             });
@@ -3016,6 +3070,86 @@ function AdminAppInner(_props: AdminAppProps) {
     }
   };
 
+  const handleRefreshMonetizationLedger = useCallback(async () => {
+    setMonetizationLedgerLoading(true);
+    setMonetizationLedgerError(null);
+    const res = await fetchAdminLedgerSummary();
+    if (!res.ok) {
+      if (res.error) {
+        console.warn('[Monetization] Unable to refresh ledger:', res.error);
+      }
+      setMonetizationLedger(null);
+      setMonetizationLedgerError(
+        res.error || "Commerce sync isn't set up yet. Contact the developer."
+      );
+    } else if (res.data) {
+      setMonetizationLedger(res.data);
+    }
+    setMonetizationLedgerLoading(false);
+  }, []);
+
+  const handleSaveMonetizationConfig = async (
+    nextConfig: MonetizationConfig,
+    options?: { syncCommerce?: boolean }
+  ): Promise<{ ok: boolean; syncedCommerce?: boolean; syncError?: string; error?: string }> => {
+    const authErr = requirePermission('system.ops', true);
+    if (authErr || !firebaseUser) {
+      return { ok: false, error: authErr || 'Staff administrator privileges are required.' };
+    }
+
+    try {
+      const payload: Record<string, unknown> = {
+        id: 'monetization',
+        monetizationConfigJson: serializeMonetizationConfigJson(nextConfig),
+        currency: nextConfig.currency || '',
+        verificationFeeEnabled: nextConfig.verificationFeeEnabled,
+        updatedBy: firebaseUser.uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof nextConfig.defaultCommissionBps === 'number') {
+        payload.defaultCommissionBps = Math.round(nextConfig.defaultCommissionBps);
+      }
+
+      await setDoc(doc(db, 'adminConfig', 'monetization'), payload);
+      setMonetizationConfig({
+        ...nextConfig,
+        updatedBy: firebaseUser.uid,
+        updatedAtMs: Date.now(),
+      });
+      await recordAudit(
+        'monetization.update',
+        'config',
+        'monetization',
+        `Updated monetization settings (currency=${nextConfig.currency || 'unset'}, defaultBps=${nextConfig.defaultCommissionBps ?? 'unset'}, verificationFee=${nextConfig.verificationFeeEnabled ? 'ON' : 'OFF'}).`
+      );
+
+      let syncedCommerce = false;
+      let syncError: string | undefined;
+      if (options?.syncCommerce !== false) {
+        const syncRes = await syncAdminMonetizationToCommerce({ config: nextConfig });
+        syncedCommerce = syncRes.ok;
+        if (!syncRes.ok) {
+          syncError = syncRes.error || "Commerce sync isn't set up yet. Contact the developer.";
+          console.warn('[Monetization] Settings saved, commerce sync pending:', syncError);
+        } else {
+          void handleRefreshMonetizationLedger();
+        }
+      }
+      return { ok: true, syncedCommerce, syncError };
+    } catch (err) {
+      console.error('[Monetization] Save failed:', err);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, 'adminConfig/monetization');
+      } catch {
+        // Logged
+      }
+      return {
+        ok: false,
+        error: "Unable to save settings right now. Please try again or contact the developer.",
+      };
+    }
+  };
+
   const handleDeleteMarketplaceStore = async (
     storeId: string
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -3527,6 +3661,12 @@ function AdminAppInner(_props: AdminAppProps) {
       onUpdateMarketplaceOrder={handleUpdateMarketplaceOrder}
       onDeleteMarketplaceOrder={handleDeleteMarketplaceOrder}
       onCleanupCommerceDatabase={handleCleanupCommerceDatabase}
+      monetizationConfig={monetizationConfig}
+      monetizationLedger={monetizationLedger}
+      monetizationLedgerLoading={monetizationLedgerLoading}
+      monetizationLedgerError={monetizationLedgerError}
+      onRefreshMonetizationLedger={handleRefreshMonetizationLedger}
+      onSaveMonetizationConfig={handleSaveMonetizationConfig}
     />
   );
 }

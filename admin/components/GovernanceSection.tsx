@@ -145,7 +145,7 @@ export function GovernanceSection({
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
             Governance, Legal Policies &amp; Trust Playbook
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
             Publish announcements, manage live policy revisions, process DSAR privacy requests, and follow Looma&apos;s enforcement handbook.
           </p>
         </div>
@@ -160,7 +160,7 @@ export function GovernanceSection({
             role="tab"
             aria-selected={subTab === 'policies'}
             onClick={() => setSubTab('policies')}
-            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[34px] px-3 rounded-lg text-base font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
               subTab === 'policies'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -174,7 +174,7 @@ export function GovernanceSection({
             role="tab"
             aria-selected={subTab === 'dsar'}
             onClick={() => setSubTab('dsar')}
-            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[34px] px-3 rounded-lg text-base font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
               subTab === 'dsar'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -183,7 +183,7 @@ export function GovernanceSection({
             <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
             <span>DSAR Queue</span>
             {openDsarCount > 0 && (
-              <span className="font-mono text-[11px] font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+              <span className="font-mono text-base font-bold text-blue-600 dark:text-blue-400 tabular-nums">
                 ({openDsarCount})
               </span>
             )}
@@ -193,7 +193,7 @@ export function GovernanceSection({
             role="tab"
             aria-selected={subTab === 'handbook'}
             onClick={() => setSubTab('handbook')}
-            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[34px] px-3 rounded-lg text-base font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
               subTab === 'handbook'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -221,7 +221,7 @@ export function GovernanceSection({
       {feedback && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium ${
+          className={`rounded-xl border px-4 py-3 text-base font-medium ${
             feedback.type === 'err'
               ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
               : 'border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -245,7 +245,7 @@ export function GovernanceSection({
           </div>
 
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Title</span>
+            <span className="text-base font-medium text-slate-600 dark:text-slate-300">Title</span>
             <input
               type="text"
               required
@@ -254,12 +254,12 @@ export function GovernanceSection({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Scheduled R2 Storage Upgrade"
-              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Message</span>
+            <span className="text-base font-medium text-slate-600 dark:text-slate-300">Message</span>
             <textarea
               required
               rows={3}
@@ -268,19 +268,19 @@ export function GovernanceSection({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Provide concise member guidance and timing."
-              className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                 Severity
               </span>
               <select
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value as AnnouncementSeverity)}
-                className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base"
               >
                 <option value="info">Info</option>
                 <option value="warning">Warning</option>
@@ -289,13 +289,13 @@ export function GovernanceSection({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              <span className="text-base font-medium text-slate-600 dark:text-slate-300">
                 Audience
               </span>
               <select
                 value={audience}
                 onChange={(e) => setAudience(e.target.value as AnnouncementAudience)}
-                className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                className="w-full min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base"
               >
                 <option value="all">All Members</option>
                 <option value="verified">Verified Only</option>
@@ -306,7 +306,7 @@ export function GovernanceSection({
 
           <button
             type="submit"
-            className="w-full min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Broadcast Announcement</span>
@@ -318,13 +318,13 @@ export function GovernanceSection({
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               Published Announcements
             </h2>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
               {announcements.length} total
             </span>
           </div>
 
           {announcements.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
               No announcements created yet.
             </div>
           ) : (
@@ -335,7 +335,7 @@ export function GovernanceSection({
                   className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-base">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         {item.title}
                       </span>
@@ -357,7 +357,7 @@ export function GovernanceSection({
                         · {formatRelativeTime(item.createdAtMs)}
                       </span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    <p className="text-base text-slate-600 dark:text-slate-300">
                       {item.body}
                     </p>
                   </div>
@@ -366,7 +366,7 @@ export function GovernanceSection({
                     <button
                       type="button"
                       onClick={() => void onToggleAnnouncement(item.id)}
-                      className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      className={`min-h-[38px] px-3 rounded-lg border text-base font-semibold cursor-pointer ${
                         item.active
                           ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
                           : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -379,7 +379,7 @@ export function GovernanceSection({
                         type="button"
                         onClick={() => void onDeleteAnnouncement(item.id)}
                         aria-label={`Delete announcement ${item.title}`}
-                        className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-lg border border-red-200 dark:border-red-900 text-base font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Delete</span>
@@ -421,7 +421,7 @@ export function GovernanceSection({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setSelectedDocId(tab.id)}
-                    className={`min-h-[32px] px-3 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[32px] px-3 rounded-md text-base font-semibold cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -432,7 +432,7 @@ export function GovernanceSection({
                 );
               })}
             </div>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
               v{activePolicy.version}
             </span>
           </div>
@@ -440,7 +440,7 @@ export function GovernanceSection({
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span className="text-base font-medium text-slate-600 dark:text-slate-300">
               Policy Version
             </span>
             <input
@@ -449,11 +449,11 @@ export function GovernanceSection({
               maxLength={32}
               value={version}
               onChange={(e) => setVersion(e.target.value)}
-              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
           <label className="md:col-span-3 block space-y-1">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span className="text-base font-medium text-slate-600 dark:text-slate-300">
               Executive Summary
             </span>
             <input
@@ -463,13 +463,13 @@ export function GovernanceSection({
               maxLength={300}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
         </div>
 
         <label className="block space-y-1">
-          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          <span className="text-base font-medium text-slate-600 dark:text-slate-300">
             {activePolicyLabel} Sections &amp; Clauses (separate sections with blank lines)
           </span>
           <textarea
@@ -479,9 +479,9 @@ export function GovernanceSection({
             maxLength={40000}
             value={rulesText}
             onChange={(e) => setRulesText(e.target.value)}
-            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
-          <div className="text-right font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="text-right font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
             {rulesText.length.toLocaleString()} / 40,000 chars
           </div>
         </label>
@@ -489,7 +489,7 @@ export function GovernanceSection({
         <div className="flex justify-end">
           <button
             type="submit"
-            className="min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[40px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-base font-semibold cursor-pointer"
           >
             Save {activePolicyLabel} Revision
           </button>
@@ -505,10 +505,10 @@ export function GovernanceSection({
               Bootstrap Allowlist
             </h2>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          <p className="text-base text-slate-500 dark:text-slate-400 leading-relaxed">
             Verified operator accounts allowed direct console bootstrap:
           </p>
-          <ul className="space-y-2 text-xs font-mono text-slate-800 dark:text-slate-200">
+          <ul className="space-y-2 text-base font-mono text-slate-800 dark:text-slate-200">
             {ADMIN_EMAILS.map((addr) => (
               <li
                 key={addr}
@@ -529,13 +529,13 @@ export function GovernanceSection({
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               Workspace Access Requests
             </h2>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums">
               {inquiries.length} total
             </span>
           </div>
 
           {inquiries.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
               No pending workspace access inquiries.
             </div>
           ) : (
@@ -546,7 +546,7 @@ export function GovernanceSection({
                   className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 text-base text-slate-500 dark:text-slate-400">
                       <span className="font-semibold text-slate-900 dark:text-white">
                         {inq.fullName}
                       </span>
@@ -558,7 +558,7 @@ export function GovernanceSection({
                         {inq.status}
                       </span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                    <p className="text-base text-slate-700 dark:text-slate-300">
                       {inq.note}
                     </p>
                   </div>
@@ -567,14 +567,14 @@ export function GovernanceSection({
                     <button
                       type="button"
                       onClick={() => onUpdateInquiryStatus(inq.id, 'approved')}
-                      className="min-h-[34px] px-3 rounded-lg border border-emerald-300 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                      className="min-h-[34px] px-3 rounded-lg border border-emerald-300 dark:border-emerald-800 text-base font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
                       onClick={() => onUpdateInquiryStatus(inq.id, 'archived')}
-                      className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-base font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       Archive
                     </button>
@@ -597,7 +597,7 @@ export function GovernanceSection({
           </div>
           <a
             href="/legal"
-            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+            className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
           >
             <span>Open Legal Center</span>
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -613,14 +613,14 @@ export function GovernanceSection({
                 className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex flex-col justify-between gap-1"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  <span className="text-base font-semibold text-slate-900 dark:text-white truncate">
                     {docItem.title}
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                  <span className="font-mono text-base text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
                     v{docItem.version}
                   </span>
                 </div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                <span className="text-base text-slate-500 dark:text-slate-400 line-clamp-1">
                   {docItem.summary}
                 </span>
               </a>

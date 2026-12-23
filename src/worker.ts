@@ -130,6 +130,14 @@ import {
   openMobileAuthHandoff,
   sealMobileAuthHandoff,
 } from './utils/mobileAuthHandoff.ts';
+import {
+  isValidPaymentReference,
+  parseMonetizationConfigJson,
+  resolveVerificationFee,
+  serializeMonetizationConfigJson,
+  validateMonetizationConfigInput,
+  type MonetizationConfig,
+} from './utils/monetizationLogic.ts';
 
 export interface WorkerEnv {
   ASSETS?: Fetcher;
@@ -3146,6 +3154,389 @@ export function createWorkerApp() {
       return c.json(data, upstream.status as 200);
     } catch {
       return c.json({ error: 'Unable to run Commerce cleanup.' }, 502);
+    }
+  });
+
+  // --- Platform Monetization & Badge Verification Billing ---
+  const loadFirestoreMonetizationConfig = async (
+    env: WorkerEnv,
+    bearerToken?: string
+  ): Promise<MonetizationConfig> => {
+    const fb = getFirebaseSettings(env);
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents/adminConfig/monetization`;
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      return parseMonetizationConfigJson('');
+    }
+    const doc = (await res.json().catch(() => ({}))) as {
+      fields?: { monetizationConfigJson?: { stringValue?: string } };
+    };
+    return parseMonetizationConfigJson(doc.fields?.monetizationConfigJson?.stringValue || '');
+  };
+
+  app.get('/api/monetization/config', async (c) => {
+    try {
+      const config = await loadFirestoreMonetizationConfig(c.env);
+      const cfg = parseCommerceConfig(c.env);
+      return c.json({
+        config,
+        commerceConfigured: Boolean(cfg.apiUrl && cfg.internalSsoSecret),
+      });
+    } catch {
+      return c.json({ error: 'Failed to load monetization configuration.' }, 502);
+    }
+  });
+
+  app.get('/api/admin/monetization/ledger-summary', requireVerifiedAuth, async (c) => {
+    const isAdmin = await verifyAdminRequest(c, 'any');
+    if (!isAdmin) {
+      return c.json({ error: 'Forbidden: administrator access required.' }, 403);
+    }
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json(
+        {
+          error: "Commerce sync isn't set up yet. Contact the developer.",
+          code: 'COMMERCE_PROXY_UNCONFIGURED',
+        },
+        503
+      );
+    }
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/admin/monetization/ledger-summary`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+        }
+      );
+      const data = await upstream.json().catch(() => ({
+        error: "Commerce sync isn't set up yet. Contact the developer.",
+      }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: "Commerce sync isn't set up yet. Contact the developer." }, 502);
+    }
+  });
+
+  app.post('/api/admin/monetization/sync', requireVerifiedAuth, async (c) => {
+    const isAdmin = await verifyAdminRequest(c, 'staff');
+    if (!isAdmin) {
+      return c.json({ error: 'Forbidden: staff administrator access required.' }, 403);
+    }
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json(
+        {
+          error: "Commerce sync isn't set up yet. Contact the developer.",
+          code: 'COMMERCE_PROXY_UNCONFIGURED',
+        },
+        503
+      );
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      config?: unknown;
+      storeId?: string;
+      commissionBpsOverride?: number | null;
+    };
+    const validated = validateMonetizationConfigInput(body.config);
+    if (!validated.valid) {
+      return c.json({ error: validated.error }, 400);
+    }
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/admin/monetization/config`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+          body: JSON.stringify({
+            ...(body.storeId ? { storeId: body.storeId } : {}),
+            ...(body.commissionBpsOverride !== undefined
+              ? { commissionBpsOverride: body.commissionBpsOverride }
+              : {}),
+            config: JSON.parse(serializeMonetizationConfigJson(validated.config)),
+          }),
+        }
+      );
+      const data = await upstream.json().catch(() => ({
+        error: "Commerce sync isn't set up yet. Contact the developer.",
+      }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: "Commerce sync isn't set up yet. Contact the developer." }, 502);
+    }
+  });
+
+  app.post('/api/monetization/verification/checkout', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const authToken = c.get('authToken');
+    const body = (await c.req.json().catch(() => ({}))) as {
+      targetType?: string;
+      businessProfileId?: string;
+      storePlanTier?: string;
+      provider?: string;
+      callbackUrl?: string;
+      cancelUrl?: string;
+    };
+
+    const targetType: 'personal' | 'business' =
+      body.targetType === 'business' ? 'business' : 'personal';
+    const businessProfileId =
+      typeof body.businessProfileId === 'string' ? body.businessProfileId.trim() : '';
+
+    if (targetType === 'business' && !/^[a-zA-Z0-9_-]{1,128}$/.test(businessProfileId)) {
+      return c.json({ error: 'A valid businessProfileId is required.' }, 400);
+    }
+    if (targetType === 'business') {
+      const membership = await verifyBusinessMembershipServer(
+        c.env,
+        businessProfileId,
+        authUser.uid,
+        authToken
+      );
+      if (!membership.ok) {
+        return c.json({ error: membership.error }, membership.status as 403);
+      }
+    }
+
+    const config = await loadFirestoreMonetizationConfig(c.env, authToken);
+    const quote = resolveVerificationFee({
+      targetType,
+      storePlanTier: body.storePlanTier || null,
+      config,
+    });
+    if (!quote.required) {
+      return c.json({
+        required: false,
+        waivedByPlan: quote.waivedByPlan,
+        reason: quote.reason,
+      });
+    }
+    if (!quote.configured || !quote.amountMinor || !quote.currency) {
+      return c.json(
+        {
+          error: quote.reason || 'Verification fee pricing is not configured yet.',
+          code: 'VERIFICATION_FEE_NOT_CONFIGURED',
+        },
+        503
+      );
+    }
+
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json(
+        {
+          error: 'Commerce billing service is not configured yet.',
+          code: 'PLATFORM_BILLING_NOT_CONFIGURED',
+        },
+        503
+      );
+    }
+
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/internal/monetization/verification/checkout`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+          body: JSON.stringify({
+            uid: authUser.uid,
+            email: authUser.email || undefined,
+            customerName: authUser.email || 'Looma Member',
+            targetType,
+            businessProfileId: businessProfileId || undefined,
+            amountMinor: quote.amountMinor,
+            currency: quote.currency,
+            billingMode: quote.billingMode,
+            provider:
+              body.provider === 'stripe' ||
+              body.provider === 'paystack' ||
+              body.provider === 'flutterwave' ||
+              body.provider === 'loomapay'
+                ? body.provider
+                : undefined,
+            callbackUrl: typeof body.callbackUrl === 'string' ? body.callbackUrl : undefined,
+            cancelUrl: typeof body.cancelUrl === 'string' ? body.cancelUrl : undefined,
+          }),
+        }
+      );
+      const data = await upstream.json().catch(() => ({ error: 'Invalid response from Commerce billing API.' }));
+      return c.json(data, upstream.status as 200);
+    } catch {
+      return c.json({ error: 'Unable to initialize badge verification checkout.' }, 502);
+    }
+  });
+
+  app.post('/api/monetization/verification/verify', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const body = (await c.req.json().catch(() => ({}))) as {
+      reference?: string;
+      requestId?: string;
+    };
+    const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
+    const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
+
+    if (!isValidPaymentReference(reference)) {
+      return c.json({ error: 'A valid payment reference is required.' }, 400);
+    }
+    if (requestId && !/^[a-zA-Z0-9_-]{1,128}$/.test(requestId)) {
+      return c.json({ error: 'Invalid verification request ID.' }, 400);
+    }
+
+    const cfg = parseCommerceConfig(c.env);
+    if (!cfg.apiUrl || !cfg.internalSsoSecret) {
+      return c.json(
+        {
+          error: 'Commerce billing service is not configured yet.',
+          code: 'PLATFORM_BILLING_NOT_CONFIGURED',
+        },
+        503
+      );
+    }
+
+    try {
+      const upstream = await fetchCommerceUpstream(
+        c.env,
+        `${cfg.apiUrl}/api/internal/monetization/verification/verify`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Looma-Internal-Secret': cfg.internalSsoSecret,
+          },
+          body: JSON.stringify({
+            reference,
+            uid: authUser.uid,
+          }),
+        }
+      );
+      const data = (await upstream.json().catch(() => ({}))) as {
+        success?: boolean;
+        reference?: string;
+        provider?: string;
+        amountMinor?: number;
+        currency?: string;
+        billingMode?: string;
+        paidAtMs?: number;
+        error?: string;
+      };
+      if (!upstream.ok || !data.success) {
+        return c.json(
+          { error: data.error || 'Payment verification failed.' },
+          upstream.status as 402
+        );
+      }
+
+      let firestoreUpdated = false;
+      if (requestId) {
+        const serviceAccountJson = (c.env.FCM_SERVICE_ACCOUNT_JSON || '').trim();
+        if (!serviceAccountJson) {
+          return c.json(
+            {
+              error: 'Payment verified, but server Firestore write credentials (FCM_SERVICE_ACCOUNT_JSON) are not configured to stamp paymentStatus.',
+              code: 'FIRESTORE_ADMIN_UNCONFIGURED',
+              verified: data,
+            },
+            503
+          );
+        }
+        const saToken = await getGoogleOAuthTokenForFcm(serviceAccountJson);
+        if (!saToken) {
+          return c.json(
+            {
+              error: 'Unable to mint server Firestore credential to record verified payment.',
+              verified: data,
+            },
+            503
+          );
+        }
+        const fb = getFirebaseSettings(c.env);
+        const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          fb.projectId
+        )}/databases/${encodeURIComponent(
+          fb.databaseId
+        )}/documents/verificationRequests/${encodeURIComponent(requestId)}`;
+
+        const existingRes = await fetch(docUrl, {
+          headers: { Authorization: `Bearer ${saToken}` },
+        });
+        if (!existingRes.ok) {
+          return c.json({ error: 'Verification request document not found.' }, 404);
+        }
+        const existingDoc = (await existingRes.json()) as {
+          fields?: { uid?: { stringValue?: string } };
+        };
+        if (existingDoc.fields?.uid?.stringValue !== authUser.uid) {
+          return c.json({ error: 'Forbidden: verification request belongs to another account.' }, 403);
+        }
+
+        const mask = [
+          'paymentRequired',
+          'paymentStatus',
+          'paymentReference',
+          'paymentProvider',
+          'paymentAmountMinor',
+          'paymentCurrency',
+          'billingMode',
+          'paidAtMs',
+        ]
+          .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+          .join('&');
+
+        const patchRes = await fetch(`${docUrl}?${mask}`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${saToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields: {
+              paymentRequired: { booleanValue: true },
+              paymentStatus: { stringValue: 'paid' },
+              paymentReference: { stringValue: String(data.reference || reference) },
+              paymentProvider: { stringValue: String(data.provider || 'stripe') },
+              paymentAmountMinor: { integerValue: String(Math.round(data.amountMinor || 0)) },
+              paymentCurrency: { stringValue: String(data.currency || '').toUpperCase() },
+              billingMode: {
+                stringValue:
+                  data.billingMode === 'monthly' || data.billingMode === 'annual'
+                    ? data.billingMode
+                    : 'one_time',
+              },
+              paidAtMs: { integerValue: String(Math.round(data.paidAtMs || Date.now())) },
+            },
+          }),
+        });
+        if (!patchRes.ok) {
+          return c.json({ error: 'Failed to record verified payment on request document.' }, 502);
+        }
+        firestoreUpdated = true;
+      }
+
+      return c.json({
+        success: true,
+        firestoreUpdated,
+        ...data,
+      });
+    } catch {
+      return c.json({ error: 'Unable to verify badge verification payment.' }, 502);
     }
   });
 

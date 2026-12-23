@@ -212,12 +212,37 @@ export class PaystackPaymentProvider implements IPaymentProvider {
       ? Math.round(params.amount)
       : Math.max(100, Math.round(params.amount * initialRate));
 
+    const rawBps =
+      typeof params.commissionBps === "number" && Number.isFinite(params.commissionBps)
+        ? params.commissionBps
+        : Number(process.env.LOOMA_COMMISSION_BPS || 0);
+    const commissionBps = Math.max(0, Math.min(5000, Math.round(rawBps)));
+    const collectFee =
+      (params.platformFeeCollectionMode === "automatic_split" ||
+        (process.env.PAYSTACK_COLLECT_PLATFORM_FEE || "").trim().toLowerCase() === "true") &&
+      commissionBps > 0 &&
+      commissionBps <= 5000;
+    const platformFeeMinor = collectFee
+      ? Math.max(1, Math.round((finalAmount * commissionBps) / 10000))
+      : 0;
+    const subaccountCode =
+      (typeof connection.metadata?.subaccountCode === "string"
+        ? connection.metadata.subaccountCode.trim()
+        : "") || (process.env.PLATFORM_PAYSTACK_SUBACCOUNT_CODE || "").trim();
+
     const payload: Record<string, unknown> = {
       email: params.customerEmail,
       amount: finalAmount,
       currency: finalCurrency,
       reference: params.reference,
       callback_url: `${params.callbackUrl}${params.callbackUrl.includes("?") ? "&" : "?"}reference=${params.reference}&provider=paystack`,
+      ...(subaccountCode && platformFeeMinor > 0 && platformFeeMinor < finalAmount
+        ? {
+            subaccount: subaccountCode,
+            transaction_charge: platformFeeMinor,
+            bearer: "subaccount",
+          }
+        : {}),
       metadata: {
         storeId,
         orderId: params.orderId,
@@ -227,6 +252,8 @@ export class PaystackPaymentProvider implements IPaymentProvider {
         exchangeRate: initialRate,
         chargedCurrency: finalCurrency,
         chargedAmount: finalAmount / 100,
+        commissionBps,
+        platformFeeMinor: platformFeeMinor > 0 && platformFeeMinor < finalAmount ? platformFeeMinor : 0,
         custom_fields: [
           { display_name: "Store ID", variable_name: "store_id", value: storeId },
           { display_name: "Order Reference", variable_name: "order_reference", value: params.reference },

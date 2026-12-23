@@ -79,6 +79,8 @@ export interface InitializePaymentParams {
   billingAddress?: Record<string, unknown>;
   callbackUrl: string;
   cancelUrl?: string;
+  commissionBps?: number;
+  platformFeeCollectionMode?: "automatic_split" | "ledger_settlement" | "disabled";
   metadata?: Record<string, unknown>;
 }
 

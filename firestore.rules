@@ -620,7 +620,9 @@ service cloud.firestore {
           'id', 'storiesEnabled', 'voiceNotesEnabled', 'callsEnabled',
           'marketplaceEnabled', 'maintenanceMode', 'registrationsOpen',
           'strictModerationQueue', 'hiddenPostIds', 'version', 'summary',
-          'rulesText', 'updatedBy', 'updatedAt'
+          'rulesText', 'monetizationConfigJson', 'currency',
+          'defaultCommissionBps', 'verificationFeeEnabled',
+          'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
         && (!('storiesEnabled' in data) || data.storiesEnabled is bool)
@@ -634,6 +636,10 @@ service cloud.firestore {
         && (!('version' in data) || (data.version is string && data.version.size() <= 32))
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 300))
         && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 40000))
+        && (!('monetizationConfigJson' in data) || (data.monetizationConfigJson is string && data.monetizationConfigJson.size() <= 16000))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 8))
+        && (!('defaultCommissionBps' in data) || (data.defaultCommissionBps is int && data.defaultCommissionBps >= 0 && data.defaultCommissionBps <= 5000))
+        && (!('verificationFeeEnabled' in data) || data.verificationFeeEnabled is bool)
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -715,7 +721,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'uid', 'targetType', 'businessProfileId', 'displayName',
           'handle', 'avatarUrl', 'reason', 'links', 'documentUrls',
-          'status', 'reviewerUid', 'reviewerNote', 'createdAt', 'updatedAt'
+          'status', 'reviewerUid', 'reviewerNote',
+          'paymentRequired', 'paymentStatus', 'paymentReference',
+          'paymentProvider', 'paymentAmountMinor', 'paymentCurrency',
+          'billingMode', 'paidAtMs',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
@@ -749,6 +759,14 @@ service cloud.firestore {
         && data.status in ['pending', 'under_review', 'approved', 'rejected', 'more_info_required']
         && data.reviewerUid is string && data.reviewerUid.size() <= 128
         && data.reviewerNote is string && data.reviewerNote.size() <= 400
+        && (!('paymentRequired' in data) || data.paymentRequired is bool)
+        && (!('paymentStatus' in data) || data.paymentStatus in ['not_required', 'unpaid', 'pending', 'paid', 'waived', 'refunded'])
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128))
+        && (!('paymentProvider' in data) || data.paymentProvider in ['stripe', 'paystack', 'flutterwave', 'loomapay'])
+        && (!('paymentAmountMinor' in data) || (data.paymentAmountMinor is int && data.paymentAmountMinor >= 0 && data.paymentAmountMinor <= 100000000))
+        && (!('paymentCurrency' in data) || (data.paymentCurrency is string && data.paymentCurrency.size() <= 8))
+        && (!('billingMode' in data) || data.billingMode in ['one_time', 'monthly', 'annual'])
+        && (!('paidAtMs' in data) || (data.paidAtMs is int && data.paidAtMs >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -2057,7 +2075,7 @@ service cloud.firestore {
     match /adminConfig/{configId} {
       allow get: if isValidId(configId) && (
         isVerifiedUser()
-        || configId in ['featureFlags', 'guidelines', 'terms', 'privacy']
+        || configId in ['featureFlags', 'guidelines', 'terms', 'privacy', 'monetization']
       );
       allow list: if isAdmin();
       allow create, update: if (
@@ -2127,6 +2145,8 @@ service cloud.firestore {
         && incoming().reviewerNote == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && (!('paymentStatus' in incoming()) || incoming().paymentStatus in ['not_required', 'unpaid', 'pending', 'waived'])
+        && !('paidAtMs' in incoming())
         && (
           !('targetType' in incoming())
           || incoming().targetType == 'personal'
