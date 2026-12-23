@@ -31,7 +31,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1168.0",
     "@capacitor/camera": "^8.2.8",
     "@capacitor/filesystem": "^8.1.6",
-    "@capacitor/geolocation": "^8.2.6",
+    "@capacitor/geolocation": "^9.0.1",
     "@capacitor/network": "^8.0.1",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/push-notifications": "^8.1.3",
