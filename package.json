@@ -5,16 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && vite build --config vite.admin.config.ts && vite build --config vite.landing.config.ts && vite build --config vite.commerce.config.ts",
+    "build": "vite build && vite build --config vite.admin.config.ts && vite build --config vite.landing.config.ts && vite build --config vite.commerce.config.ts && vite build --config vite.music.config.ts",
     "start": "node server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-admin dist-landing dist-commerce server.js",
+    "clean": "rm -rf dist dist-admin dist-landing dist-commerce dist-music server.js",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts src/*/*.test.ts src/*/*/*.test.ts admin/*.test.ts landingpage/*.test.ts",
     "bun:check": "bun install --frozen-lockfile --dry-run",
     "bun:sync": "bun install --lockfile-only",
     "build:landing": "vite build --config vite.landing.config.ts",
     "build:admin": "vite build --config vite.admin.config.ts",
+    "build:music": "vite build --config vite.music.config.ts",
     "build:commerce": "vite build --config vite.commerce.config.ts",
     "build:commerce-api": "node commerce/artifacts/api-server/build-worker.mjs",
     "provision:sso": "tsx scripts/provision-sso-secret.ts",
@@ -22,7 +23,8 @@
     "deploy": "npm run build && tsx scripts/provision-sso-secret.ts && npx wrangler deploy",
     "deploy:commerce-api": "npm run build:commerce-api && tsx scripts/provision-sso-secret.ts && npx wrangler deploy --config wrangler.commerce-api.jsonc",
     "deploy:landing": "npm run build:landing && npx wrangler deploy --config wrangler.landing.jsonc",
-    "deploy:admin": "npm run build:admin && npx wrangler deploy --config wrangler.admin.jsonc"
+    "deploy:admin": "npm run build:admin && npx wrangler deploy --config wrangler.admin.jsonc",
+    "deploy:music": "npm run build:music && npx wrangler deploy --config wrangler.music.jsonc"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1168.0",

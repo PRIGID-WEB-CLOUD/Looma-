@@ -916,6 +916,51 @@ export function PostCard({
         </div>
       )}
 
+      {/* Attached Music Bar (Facebook Style) */}
+      {post.musicTrack && (
+        <div
+          data-testid="post-attached-music-bar"
+          className="mt-3.5 rounded-2xl border border-blue-200 dark:border-blue-800/80 bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-slate-50 dark:from-blue-950/40 dark:via-slate-900/60 dark:to-slate-950 p-3.5 flex items-center justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-900 shadow-md">
+              <img
+                src={post.musicTrack.coverUrl}
+                alt={post.musicTrack.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
+                <Music className="w-5 h-5 text-cyan-400" />
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {post.musicTrack.title}
+                </p>
+                <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-700 dark:text-blue-300">
+                  Original Audio
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {post.musicTrack.artist} {post.musicTrack.genre ? `· ${post.musicTrack.genre}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <audio
+              src={post.musicTrack.audioUrl}
+              controls
+              preload="none"
+              className="h-9 w-40 sm:w-48"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Audio Player Card */}
       {parsedAudio && (
         <div

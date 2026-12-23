@@ -3697,7 +3697,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               setAddStoryOpen(false);
               setStoryBusinessTarget(null);
             }}
-            onCreateStory={async (caption, imageUrl, chosenBusinessProfile) => {
+            onCreateStory={async (caption, imageUrl, chosenBusinessProfile, musicTrack) => {
               const targetBiz = accountCapabilities.business.publishBusinessStory
                 ? chosenBusinessProfile ?? null
                 : null;
@@ -3711,6 +3711,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                       verified: targetBiz.verified,
                     }
                   : null,
+                musicTrack: musicTrack || null,
               });
               setStoryBusinessTarget(null);
             }}

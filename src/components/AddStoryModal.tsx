@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
-import { ArrowLeft, Camera, ImagePlus, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, ImagePlus, Loader2, Music, Trash2, X } from 'lucide-react';
 import type { BusinessProfile } from '../types/business';
+import type { AttachedMusicTrack } from '../types/music';
 import {
   deleteUploadedMedia,
   uploadMediaToCloudflareR2,
@@ -13,6 +14,8 @@ import {
   type PermissionResult,
 } from '../utils/permissions';
 import { Avatar } from './Avatar';
+import { SongDiscoveryModal } from './SongDiscoveryModal';
+import { StoryMusicSticker } from './StoryMusicSticker';
 
 interface AddStoryModalProps {
   open: boolean;
@@ -22,7 +25,8 @@ interface AddStoryModalProps {
   onCreateStory: (
     caption: string,
     imageUrl: string,
-    targetBusinessProfile?: BusinessProfile | null
+    targetBusinessProfile?: BusinessProfile | null,
+    musicTrack?: AttachedMusicTrack | null
   ) => Promise<void>;
 }
 
@@ -46,6 +50,8 @@ export function AddStoryModal({
 }: AddStoryModalProps) {
   const [imageUrl, setImageUrl] = useState('');
   const [caption, setCaption] = useState('');
+  const [attachedMusicTrack, setAttachedMusicTrack] = useState<AttachedMusicTrack | null>(null);
+  const [musicModalOpen, setMusicModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mediaPermissionStatus, setMediaPermissionStatus] =
     useState<PermissionResult>('granted');
@@ -66,12 +72,16 @@ export function AddStoryModal({
 
   const effectiveBusiness =
     canPublishAsBusiness && activeBusinessProfile ? activeBusinessProfile : null;
-  const hasStoryContent = Boolean(caption.trim().length > 0 || imageUrl.trim());
+  const hasStoryContent = Boolean(
+    caption.trim().length > 0 || imageUrl.trim() || attachedMusicTrack
+  );
 
   const handleClose = () => {
     void deleteUploadedMedia(imageUrl);
     setCaption('');
     setImageUrl('');
+    setAttachedMusicTrack(null);
+    setMusicModalOpen(false);
     setError(null);
     onClose();
   };
@@ -138,17 +148,19 @@ export function AddStoryModal({
         ) {
           return;
         }
-        const status = await requestPermission('media');
-        setMediaPermissionStatus(status);
-        if (status !== 'granted') {
-          setError(
-            status === 'blocked'
-              ? 'Photos and media access was denied. Enable media access in Settings to continue.'
-              : 'Photos and media access is needed to attach a story photo.'
-          );
-          return;
-        }
+        // Fall back cleanly to standard HTML file input
       }
+    }
+
+    const permission = await requestPermission('camera');
+    setMediaPermissionStatus(permission);
+    if (permission === 'denied' || permission === 'blocked') {
+      setError(
+        permission === 'blocked'
+          ? 'Camera & photo permissions are blocked in device settings.'
+          : 'Camera permission denied.'
+      );
+      return;
     }
 
     fileRef.current?.click();
@@ -156,17 +168,28 @@ export function AddStoryModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!hasStoryContent) {
-      setError('Add a photo or write a short story note.');
-      return;
-    }
+    if (submitting || uploading || !hasStoryContent) return;
+
+    setError(null);
     setSubmitting(true);
     try {
-      await onCreateStory(caption, imageUrl, effectiveBusiness);
+      await onCreateStory(
+        caption.trim(),
+        imageUrl.trim(),
+        effectiveBusiness,
+        attachedMusicTrack
+      );
       setCaption('');
       setImageUrl('');
-      setError(null);
+      setAttachedMusicTrack(null);
+      setMusicModalOpen(false);
       onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not share story right now. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -177,18 +200,17 @@ export function AddStoryModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-story-title"
-      data-testid="add-story-fullscreen"
-      className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950 text-white flex flex-col overflow-hidden"
+      className="fixed inset-0 z-50 flex flex-col bg-slate-950 looma-safe-modal-container"
     >
-      {/* Flat Safe-Area Header */}
-      <header className="relative z-20 looma-safe-header-bar shrink-0 border-b border-white/10 bg-slate-950/85 backdrop-blur-md">
-        <div className="max-w-2xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+      {/* Top Header Bar */}
+      <header className="relative z-20 shrink-0 px-4 py-3 border-b border-white/10 bg-slate-950/90 backdrop-blur-md">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleClose}
-              aria-label="Close create story"
-              className="min-h-[44px] min-w-[44px] -ml-1.5 rounded-full flex items-center justify-center text-slate-200 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+              aria-label="Back to feed"
+              className="min-h-[44px] min-w-[44px] -ml-2 rounded-full text-white/80 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -210,20 +232,34 @@ export function AddStoryModal({
             </h2>
           </div>
 
-          {imageUrl && (
-            <button
-              type="button"
-              onClick={() => {
-                void deleteUploadedMedia(imageUrl);
-                setImageUrl('');
-              }}
-              aria-label="Remove story photo"
-              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Remove</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {attachedMusicTrack && (
+              <button
+                type="button"
+                onClick={() => setMusicModalOpen(true)}
+                title="Edit music clip or style"
+                className="min-h-[36px] px-3 rounded-full bg-blue-600/30 border border-blue-400/40 text-blue-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-blue-600/40 transition-colors"
+              >
+                <Music className="w-3.5 h-3.5" />
+                <span>Music</span>
+              </button>
+            )}
+
+            {imageUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  void deleteUploadedMedia(imageUrl);
+                  setImageUrl('');
+                }}
+                aria-label="Remove story photo"
+                className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Remove</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -267,6 +303,25 @@ export function AddStoryModal({
               </p>
             </div>
           </button>
+        )}
+
+        {/* Facebook-style Interactive Music Sticker Overlay */}
+        {attachedMusicTrack && (
+          <div className="absolute top-8 z-30 flex flex-col items-center gap-1.5">
+            <StoryMusicSticker
+              track={attachedMusicTrack}
+              isPlaying={false}
+              onTap={() => setMusicModalOpen(true)}
+            />
+            <button
+              type="button"
+              onClick={() => setAttachedMusicTrack(null)}
+              className="px-2 py-0.5 rounded-full bg-black/60 hover:bg-black/90 text-[10px] text-white/80 hover:text-white inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <X className="w-3 h-3" />
+              <span>Remove song</span>
+            </button>
+          </div>
         )}
 
         {caption.trim() && (
@@ -358,6 +413,22 @@ export function AddStoryModal({
               <ImagePlus className="w-5 h-5" aria-hidden="true" />
             </button>
 
+            {/* Music Discovery Button (Facebook-Style) */}
+            <button
+              type="button"
+              onClick={() => setMusicModalOpen(true)}
+              aria-label="Add music to story"
+              title="Add music"
+              className={`min-h-[44px] px-3.5 rounded-full inline-flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors ${
+                attachedMusicTrack
+                  ? 'bg-blue-600/30 text-blue-200 border border-blue-400/50'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              <Music className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+              <span>{attachedMusicTrack ? 'Change song' : 'Add Music'}</span>
+            </button>
+
             <button
               type="submit"
               disabled={submitting || uploading || !hasStoryContent}
@@ -377,6 +448,17 @@ export function AddStoryModal({
           </div>
         </div>
       </form>
+
+      {/* Song Discovery Modal */}
+      <SongDiscoveryModal
+        open={musicModalOpen}
+        mode="story"
+        initialSelectedTrack={attachedMusicTrack}
+        onClose={() => setMusicModalOpen(false)}
+        onSelectTrack={(track) => {
+          setAttachedMusicTrack(track);
+        }}
+      />
     </div>
   );
 }

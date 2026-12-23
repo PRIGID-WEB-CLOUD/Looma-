@@ -4485,6 +4485,9 @@ export function createWorkerApp() {
           return response;
         }
         const headers = new Headers(response.headers);
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        headers.set('Pragma', 'no-cache');
+        headers.set('Expires', '0');
         headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -4534,6 +4537,12 @@ export function createWorkerApp() {
       ) {
         return fetchAssetHtml('/landingpage/index.html');
       }
+      if (pathname === '/music') {
+        return c.redirect(`/music/${url.search}`, 301);
+      }
+      if (pathname === '/music/' || (pathname.startsWith('/music/') && !isStaticAssetFile(pathname))) {
+        return fetchAssetHtml('/music/index.html');
+      }
 
       const res = (await c.env.ASSETS.fetch(
         c.req.raw as unknown as Parameters<Fetcher['fetch']>[0]
@@ -4547,6 +4556,9 @@ export function createWorkerApp() {
         }
         if (pathname.startsWith('/landingpage') || pathname.startsWith('/landing')) {
           return fetchAssetHtml('/landingpage/index.html');
+        }
+        if (pathname.startsWith('/music')) {
+          return fetchAssetHtml('/music/index.html');
         }
       }
       return attachPermissionsPolicy(res);

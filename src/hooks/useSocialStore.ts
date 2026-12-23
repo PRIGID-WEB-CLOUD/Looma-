@@ -157,6 +157,7 @@ import type {
   UserProfile,
   VerificationRequest,
 } from '../types/social';
+import type { AttachedMusicTrack } from '../types/music';
 import {
   normalizeThemePreference,
   resolveEffectiveTheme,
@@ -4357,6 +4358,7 @@ export function useSocialStore() {
         audioUrl?: string;
         linkUrl?: string;
         mediaTitle?: string;
+        musicTrack?: AttachedMusicTrack;
         attachedProductIds?: string[];
         businessAuthor?: {
           id: string;
@@ -4375,6 +4377,7 @@ export function useSocialStore() {
       const audioUrl = extra?.audioUrl || '';
       const linkUrl = extra?.linkUrl || '';
       const mediaTitle = sanitizeMediaTitle(extra?.mediaTitle);
+      const musicTrack = extra?.musicTrack;
       const attachedProductIds = Array.isArray(extra?.attachedProductIds)
         ? extra.attachedProductIds.filter(Boolean).slice(0, 8)
         : undefined;
@@ -4399,6 +4402,7 @@ export function useSocialStore() {
         audioUrl,
         linkUrl,
         mediaTitle,
+        ...(musicTrack ? { musicTrack } : {}),
         category,
         likesCount: 0,
         commentsCount: 0,
@@ -4425,6 +4429,7 @@ export function useSocialStore() {
             audioUrl: newPost.audioUrl,
             linkUrl: newPost.linkUrl,
             mediaTitle: newPost.mediaTitle,
+            ...(musicTrack ? { musicTrack } : {}),
             category: newPost.category,
             likesCount: 0,
             commentsCount: 0,
@@ -6384,6 +6389,7 @@ export function useSocialStore() {
           logoUrl: string;
           verified?: boolean;
         } | null;
+        musicTrack?: AttachedMusicTrack | null;
       }
     ) => {
       requireAuthorized();
@@ -6399,6 +6405,7 @@ export function useSocialStore() {
           ? `${trimmedCaption.slice(0, 277).trimEnd()}...`
           : trimmedCaption;
       const businessAuthor = options?.businessAuthor || null;
+      const musicTrack = options?.musicTrack || undefined;
       const isBusiness = Boolean(businessAuthor);
       const isAuthorVerified = isBusiness
         ? Boolean(businessAuthor!.verified)
@@ -6416,6 +6423,7 @@ export function useSocialStore() {
         authorVerified: isAuthorVerified,
         imageUrl,
         caption: safeCaption,
+        ...(musicTrack ? { musicTrack } : {}),
         createdAtMs: now,
         expiresAtMs: now + 24 * 3_600_000,
       };
@@ -6434,6 +6442,7 @@ export function useSocialStore() {
             authorVerified: isAuthorVerified,
             imageUrl: newStory.imageUrl,
             caption: newStory.caption,
+            ...(musicTrack ? { musicTrack } : {}),
             expiresAtMs: newStory.expiresAtMs,
             createdAt: serverTimestamp(),
           });

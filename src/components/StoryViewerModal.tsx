@@ -26,6 +26,7 @@ import { formatRelativeTime } from '../utils/socialLogic';
 import { Avatar } from './Avatar';
 import type { AdReportReason } from './SponsoredFeedCard';
 import { VerifiedBadge } from './VerifiedBadge';
+import { StoryMusicSticker } from './StoryMusicSticker';
 
 interface StoryViewerModalProps {
   groups: StoryGroup[];
@@ -66,6 +67,10 @@ export function StoryViewerModal({
   const [deletingStory, setDeletingStory] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // Story background audio playback state
+  const [storyAudioMuted, setStoryAudioMuted] = useState(false);
+  const storyAudioRef = useRef<HTMLAudioElement | null>(null);
+
   const [activeStoryAd, setActiveStoryAd] = useState<{
     ad: ServedAd;
     afterGroupIndex: number;
@@ -93,6 +98,43 @@ export function StoryViewerModal({
     ? activeGroup.items[Math.min(frameIndex, activeGroup.items.length - 1)]
     : null;
 
+  // Manage story attached music playback
+  useEffect(() => {
+    const audio = storyAudioRef.current || new Audio();
+    storyAudioRef.current = audio;
+
+    if (!activeItem || !activeItem.musicTrack) {
+      audio.pause();
+      audio.currentTime = 0;
+      return;
+    }
+
+    const music = activeItem.musicTrack;
+    audio.src = music.audioUrl;
+    audio.preload = 'auto';
+    audio.muted = storyAudioMuted;
+    audio.currentTime = music.clipStartSeconds || 0;
+
+    void audio.play().catch((err) => {
+      console.warn('[StoryViewerModal] Background story music playback blocked:', err);
+    });
+
+    const clipDurationMs = (music.clipDurationSeconds || 15) * 1000;
+    const timer = window.setTimeout(() => {
+      if (storyAudioRef.current && activeItem?.musicTrack) {
+        storyAudioRef.current.currentTime = music.clipStartSeconds || 0;
+        void storyAudioRef.current.play().catch(() => {});
+      }
+    }, clipDurationMs);
+
+    return () => {
+      window.clearTimeout(timer);
+      if (storyAudioRef.current) {
+        storyAudioRef.current.pause();
+      }
+    };
+  }, [activeItem, storyAudioMuted]);
+
   useEffect(() => {
     setFrameIndex(0);
     setReplyText('');
@@ -108,6 +150,9 @@ export function StoryViewerModal({
     if (!activeAuthorId) {
       setActiveStoryAd(null);
       shownAdGroupsRef.current.clear();
+      if (storyAudioRef.current) {
+        storyAudioRef.current.pause();
+      }
     }
   }, [activeAuthorId]);
 
@@ -263,144 +308,117 @@ export function StoryViewerModal({
           <div className="flex items-center gap-1.5 max-w-3xl mx-auto w-full">
             <div className="h-1.5 flex-1 rounded-full bg-white" />
           </div>
-
           <div className="flex items-center justify-between gap-3 max-w-3xl mx-auto w-full">
-            <a
-              href={ad.destinationUrl}
-              target="_blank"
-              rel="noopener noreferrer sponsored"
-              onClick={() =>
-                void reportAdEvent({
-                  type: 'click',
-                  token: ad.tracking?.clickToken,
-                  requestId: ad.requestId,
-                })
-              }
-              className="flex items-center gap-3 min-w-0 text-left min-h-[44px]"
-            >
-              <Avatar src={undefined} name={ad.advertiserName} size="md" shape="business" />
+            <div className="flex items-center gap-3 min-w-0">
+              <Avatar
+                src={ad.advertiserAvatarUrl}
+                name={ad.advertiserName}
+                size="md"
+              />
               <div className="min-w-0">
-                <p className="font-display text-sm sm:text-base font-semibold text-white truncate">
-                  {ad.advertiserName}
+                <p className="font-display text-sm sm:text-base font-semibold text-white inline-flex items-center gap-1 max-w-full min-w-0">
+                  <span className="truncate">{ad.advertiserName}</span>
+                  <VerifiedBadge size={14} />
+                  <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-white/20 text-white/90">
+                    Sponsored
+                  </span>
                 </p>
-                <p className="text-xs text-slate-300 inline-flex items-center gap-1.5">
-                  <span>Sponsored</span>
-                  <span aria-hidden="true">·</span>
-                  <Globe className="w-3 h-3" aria-hidden="true" />
+                <p className="text-xs text-slate-300 truncate">
+                  Promoted Story · {ad.ctaText || 'Learn More'}
                 </p>
               </div>
-            </a>
+            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 shrink-0 relative">
               {ad.mediaType === 'video' && (
                 <button
                   type="button"
                   onClick={() => setAdVideoMuted((m) => !m)}
-                  aria-label={adVideoMuted ? 'Unmute story ad' : 'Mute story ad'}
-                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                  aria-label={adVideoMuted ? 'Unmute video' : 'Mute video'}
+                  className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   {adVideoMuted ? (
-                    <VolumeX className="w-4 h-4" aria-hidden="true" />
+                    <VolumeX className="w-5 h-5 text-red-400" />
                   ) : (
-                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    <Volume2 className="w-5 h-5" />
                   )}
                 </button>
               )}
 
-              <div ref={adMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setAdMenuOpen((prev) => !prev)}
-                  aria-haspopup="menu"
-                  aria-expanded={adMenuOpen}
-                  aria-label={`Ad options for ${ad.advertiserName}`}
-                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-                >
-                  <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
-                </button>
-                {adMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Sponsored story options"
-                    className="absolute right-0 top-full mt-1.5 w-48 rounded-2xl bg-slate-900 border border-white/15 shadow-2xl p-1.5 z-50 space-y-0.5"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        onHideAd?.(ad);
-                        advancePastStoryAd(afterGroupIndex);
-                      }}
-                      className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-white hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Hide ad</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAdMenuOpen(false);
-                        setAdReportOpen(true);
-                      }}
-                      className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-rose-300 hover:bg-rose-950/60 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Flag className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Report ad</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setAdMenuOpen((o) => !o)}
+                aria-label="Ad options"
+                className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <MoreHorizontal className="w-5 h-5" />
+              </button>
 
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close story viewer"
-                className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close stories"
+                className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                <X className="w-5 h-5" aria-hidden="true" />
+                <X className="w-5 h-5" />
               </button>
+
+              {adMenuOpen && (
+                <div
+                  ref={adMenuRef}
+                  className="absolute right-0 top-12 w-56 rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl py-2 z-40 text-slate-100 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdMenuOpen(false);
+                      if (onHideAd) onHideAd(ad);
+                      advancePastStoryAd(afterGroupIndex);
+                    }}
+                    className="w-full px-4 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer text-amber-300"
+                  >
+                    <EyeOff className="w-4 h-4 shrink-0" />
+                    <span>Hide this ad</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdMenuOpen(false);
+                      setAdReportOpen(true);
+                    }}
+                    className="w-full px-4 py-2.5 text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer text-red-300"
+                  >
+                    <Flag className="w-4 h-4 shrink-0" />
+                    <span>Report ad</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
         <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
-          {ad.mediaUrl && isStrictHttpsUrl(ad.mediaUrl) ? (
-            ad.mediaType === 'video' ? (
-              <video
-                ref={adVideoRef}
-                src={ad.mediaUrl}
-                muted={adVideoMuted}
-                playsInline
-                autoPlay
-                loop
-                onEnded={() =>
-                  void reportAdEvent({
-                    type: 'video_complete',
-                    token: ad.tracking?.videoToken,
-                    requestId: ad.requestId,
-                  })
-                }
-                className="relative z-10 w-full h-full object-contain px-0 sm:px-14"
-              />
-            ) : (
-              <img
-                src={ad.mediaUrl}
-                alt={ad.title}
-                referrerPolicy="no-referrer"
-                className="relative z-10 w-full h-full object-contain px-0 sm:px-14"
-              />
-            )
+          {ad.mediaType === 'video' && ad.videoUrl ? (
+            <video
+              ref={adVideoRef}
+              src={ad.videoUrl}
+              autoPlay
+              playsInline
+              muted={adVideoMuted}
+              loop
+              className="w-full h-full object-contain"
+            />
+          ) : ad.mediaType === 'image' && ad.imageUrl ? (
+            <img
+              src={ad.imageUrl}
+              alt={ad.advertiserName}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-contain"
+            />
           ) : (
-            <div className="w-full h-full bg-gradient-to-br from-slate-900 via-blue-950 to-slate-950 flex items-center justify-center p-8 text-center">
-              <div className="max-w-xl space-y-3">
-                <p className="font-display text-2xl sm:text-4xl font-bold text-white">
-                  {ad.title}
-                </p>
-                {ad.description && (
-                  <p className="text-sm sm:text-base text-slate-300">{ad.description}</p>
-                )}
-              </div>
+            <div className="p-8 text-center space-y-3">
+              <p className="font-display text-2xl font-bold">{ad.advertiserName}</p>
+              <p className="text-sm text-slate-300 max-w-md">{ad.caption}</p>
             </div>
           )}
 
@@ -417,123 +435,119 @@ export function StoryViewerModal({
             className="md:hidden absolute inset-y-4 right-0 w-1/4 z-20 cursor-pointer bg-transparent"
           />
 
-          <button
-            type="button"
-            onClick={handlePrev}
-            aria-label="Previous story"
-            className="hidden md:flex absolute left-5 top-1/2 -translate-y-1/2 z-30 w-12 h-12 rounded-full bg-black/55 hover:bg-black/85 border border-white/15 text-white items-center justify-center cursor-pointer"
-          >
-            <ChevronLeft className="w-6 h-6" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={handleNext}
-            aria-label="Next story"
-            className="hidden md:flex absolute right-5 top-1/2 -translate-y-1/2 z-30 w-12 h-12 rounded-full bg-black/55 hover:bg-black/85 border border-white/15 text-white items-center justify-center cursor-pointer"
-          >
-            <ChevronRight className="w-6 h-6" aria-hidden="true" />
-          </button>
-
-          <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-none z-20" />
-        </div>
-
-        <footer className="relative z-40 px-4 py-4 sm:px-6 bg-black/90 border-t border-white/10 shrink-0">
-          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-white truncate">{ad.title}</p>
-              {ad.description && (
-                <p className="text-xs text-slate-300 truncate">{ad.description}</p>
-              )}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleNext}
-                className="min-h-[44px] px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
-              >
-                Skip
-              </button>
+          <div className="absolute bottom-[calc(1.5rem+var(--looma-safe-bottom,0px))] inset-x-4 sm:inset-x-12 z-30 flex flex-col items-center gap-3">
+            {ad.caption && (
+              <p className="px-4 py-2.5 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15 text-sm font-medium text-white text-center max-w-xl shadow-lg">
+                {ad.caption}
+              </p>
+            )}
+            {ad.targetUrl && isStrictHttpsUrl(ad.targetUrl) && (
               <a
-                href={ad.destinationUrl}
+                href={ad.targetUrl}
                 target="_blank"
-                rel="noopener noreferrer sponsored"
-                onClick={() =>
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.stopPropagation();
                   void reportAdEvent({
                     type: 'click',
                     token: ad.tracking?.clickToken,
                     requestId: ad.requestId,
-                  })
-                }
-                className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
+                  });
+                }}
+                className="min-h-[44px] px-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-2xl transition-all active:scale-95"
               >
-                <span>{ad.ctaText || 'Learn more'}</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{ad.ctaText || 'Learn More'}</span>
+                <ExternalLink className="w-4 h-4" />
               </a>
-            </div>
+            )}
           </div>
-        </footer>
+        </div>
 
         {adReportOpen && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Report sponsored story"
-            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            aria-label="Report ad dialog"
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                onHideAd?.(ad);
-                advancePastStoryAd(afterGroupIndex);
-              }}
-              className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/15 p-5 space-y-4 text-white"
-            >
+            <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 text-white">
               <div className="flex items-center justify-between">
-                <h4 className="font-display text-base font-bold">Report ad</h4>
+                <h3 className="font-display text-base font-bold">Report Sponsored Story</h3>
                 <button
                   type="button"
                   onClick={() => setAdReportOpen(false)}
-                  aria-label="Close report dialog"
-                  className="min-h-[36px] min-w-[36px] rounded-xl hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800"
                 >
-                  <X className="w-4 h-4" aria-hidden="true" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              <select
-                value={adReportReason}
-                onChange={(e) => setAdReportReason(e.target.value as AdReportReason)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
-              >
-                <option value="misleading">Misleading or scam</option>
-                <option value="inappropriate">Inappropriate or offensive</option>
-                <option value="repetitive">Repetitive or irrelevant</option>
-                <option value="spam">Spam</option>
-                <option value="other">Other</option>
-              </select>
-              <textarea
-                value={adReportDetails}
-                onChange={(e) => setAdReportDetails(e.target.value)}
-                rows={3}
-                maxLength={400}
-                placeholder="Additional details (optional)..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white resize-none"
-              />
-              <div className="flex justify-end gap-2">
+
+              <div className="space-y-2">
+                <label className="text-xs text-slate-300 font-medium">Reason for reporting</label>
+                {(
+                  [
+                    ['misleading', 'Misleading or false claim'],
+                    ['inappropriate', 'Inappropriate or offensive content'],
+                    ['spam', 'Spam or scam'],
+                    ['copyright', 'Copyright infringement'],
+                    ['other', 'Other reason'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 cursor-pointer text-xs font-medium"
+                  >
+                    <input
+                      type="radio"
+                      name="story-ad-report-reason"
+                      checked={adReportReason === key}
+                      onChange={() => setAdReportReason(key)}
+                      className="text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-300 font-medium">Additional details (optional)</label>
+                <textarea
+                  rows={2}
+                  value={adReportDetails}
+                  onChange={(e) => setAdReportDetails(e.target.value)}
+                  placeholder="Tell us what is wrong with this ad..."
+                  className="w-full p-2.5 rounded-xl bg-slate-800 text-xs text-white placeholder:text-slate-500 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setAdReportOpen(false)}
-                  className="min-h-[40px] px-4 rounded-xl border border-slate-700 text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  className="min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-semibold cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    void reportAdEvent({
+                      type: 'report',
+                      token: ad.tracking?.reportToken,
+                      requestId: ad.requestId,
+                      reason: adReportReason,
+                      details: adReportDetails.trim() || undefined,
+                    });
+                    setAdReportOpen(false);
+                    if (onHideAd) onHideAd(ad);
+                    advancePastStoryAd(afterGroupIndex);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-semibold cursor-pointer"
                 >
-                  Submit & Hide Ad
+                  Submit Report
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         )}
       </div>
@@ -542,41 +556,45 @@ export function StoryViewerModal({
 
   if (!activeGroup || !activeItem) return null;
 
-  const isBusinessStory = activeGroup.authorType === 'business';
-  const managedBusinessId = activeGroup.businessProfileId || activeGroup.authorId;
+  const isBusinessStory =
+    activeGroup.authorType === 'business' || Boolean(activeGroup.businessProfileId);
   const isOwnStory =
     activeGroup.authorId === currentUid ||
-    (isBusinessStory &&
-      (canManageBusinessIds.includes(managedBusinessId) ||
-        activeGroup.items.some((item) => item.actorUid === currentUid)));
+    activeItem.actorUid === currentUid ||
+    canManageBusinessIds.includes(activeGroup.authorId);
+
+  const handleConfirmDeleteStory = async () => {
+    if (!onDeleteStory || !activeItem || deletingStory) return;
+    setDeletingStory(true);
+    setDeleteError(null);
+    try {
+      await onDeleteStory(activeItem);
+      if (activeGroup.items.length <= 1) {
+        onClose();
+      } else if (frameIndex >= activeGroup.items.length - 1) {
+        setFrameIndex(Math.max(0, activeGroup.items.length - 2));
+      }
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Could not delete story. Please try again.'
+      );
+    } finally {
+      setDeletingStory(false);
+      setConfirmingDelete(false);
+    }
+  };
 
   const handleSubmitReply = async (e: FormEvent) => {
     e.preventDefault();
     if (!replyText.trim()) return;
-    const text = replyText.trim();
+    const txt = replyText.trim();
     setReplyText('');
-    await onReplyToStory(activeGroup, text);
-    setSentNotice(true);
-    window.setTimeout(() => setSentNotice(false), 2500);
-  };
-
-  const handleConfirmDeleteStory = async () => {
-    if (!onDeleteStory || !activeItem || deletingStory) return;
-    setDeleteError(null);
-    setDeletingStory(true);
     try {
-      const remainingCount = activeGroup.items.length - 1;
-      await onDeleteStory(activeItem);
-      setConfirmingDelete(false);
-      if (remainingCount <= 0) {
-        onClose();
-      } else {
-        setFrameIndex((idx) => Math.max(0, Math.min(idx, remainingCount - 1)));
-      }
+      await onReplyToStory(activeGroup, txt);
+      setSentNotice(true);
+      setTimeout(() => setSentNotice(false), 2500);
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Unable to delete story.');
-    } finally {
-      setDeletingStory(false);
+      console.warn('Failed replying to story:', err);
     }
   };
 
@@ -584,19 +602,23 @@ export function StoryViewerModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`${activeGroup.authorName}'s story`}
-      data-testid="story-viewer-fullscreen"
+      aria-labelledby="story-viewer-title"
+      data-testid="story-viewer-modal"
       className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between h-[100dvh] w-screen overflow-hidden select-none"
     >
-      {/* Top Progress Bars, Header & Author Switcher */}
-      <header className="relative z-30 px-4 looma-safe-overlay-top pb-4 sm:px-6 bg-gradient-to-b from-black/90 via-black/65 to-transparent space-y-3 shrink-0">
-        <div className="flex items-center gap-1.5 max-w-3xl mx-auto w-full">
-          {activeGroup.items.map((item, idx) => (
+      <header className="relative z-30 px-4 looma-safe-overlay-top pb-3 sm:px-6 bg-gradient-to-b from-black/90 via-black/60 to-transparent space-y-3 shrink-0">
+        <h2 id="story-viewer-title" className="sr-only">
+          Story viewer from {activeGroup.authorName}
+        </h2>
+
+        {/* Progress Bars */}
+        <div className="flex items-center gap-1 max-w-3xl mx-auto w-full pt-2">
+          {activeGroup.items.map((it, idx) => (
             <button
-              key={item.id}
+              key={it.id}
               type="button"
               onClick={() => setFrameIndex(idx)}
-              aria-label={`View story frame ${idx + 1} of ${activeGroup.items.length}`}
+              aria-label={`Jump to story item ${idx + 1}`}
               className="h-1.5 flex-1 rounded-full bg-white/25 overflow-hidden cursor-pointer"
             >
               <div
@@ -637,6 +659,23 @@ export function StoryViewerModal({
           </button>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Story Audio Mute / Unmute Toggle */}
+            {activeItem.musicTrack && (
+              <button
+                type="button"
+                onClick={() => setStoryAudioMuted((m) => !m)}
+                aria-label={storyAudioMuted ? 'Unmute background music' : 'Mute background music'}
+                title={storyAudioMuted ? 'Unmute music' : 'Mute music'}
+                className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                {storyAudioMuted ? (
+                  <VolumeX className="w-4 h-4 text-red-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-cyan-400 animate-pulse" />
+                )}
+              </button>
+            )}
+
             {isOwnStory && onDeleteStory && (
               confirmingDelete ? (
                 <div className="flex items-center gap-1.5">
@@ -665,48 +704,41 @@ export function StoryViewerModal({
                   type="button"
                   onClick={() => setConfirmingDelete(true)}
                   aria-label="Delete story"
-                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-red-600/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+                  title="Delete story"
+                  className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white/90 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               )
             )}
+
             <button
               type="button"
               onClick={onClose}
               aria-label="Close story viewer"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"
             >
-              <X className="w-5 h-5" aria-hidden="true" />
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Full-screen Story Author Switcher */}
         {groups.length > 1 && (
-          <div
-            aria-label="Switch creator story"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-3xl mx-auto w-full pt-0.5"
-          >
-            {groups.map((grp) => {
-              const selected = grp.authorId === activeGroup.authorId;
-              const grpIsBiz = grp.authorType === 'business';
-              const grpShortName =
-                grp.authorId === currentUid
-                  ? 'Your Story'
-                  : grpIsBiz
-                    ? grp.authorName
-                    : grp.authorName.split(' ')[0];
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1">
+            {groups.map((grp, gIdx) => {
+              const isActiveGrp = grp.authorId === activeAuthorId;
+              const grpIsBiz = grp.authorType === 'business' || Boolean(grp.businessProfileId);
+              const grpShortName = grp.authorName.split(' ')[0] || grp.authorName;
               return (
                 <button
                   key={grp.authorId}
                   type="button"
                   onClick={() => onSelectAuthor(grp.authorId)}
-                  aria-current={selected ? 'true' : undefined}
-                  className={`min-h-[38px] pl-1.5 pr-3 py-1 rounded-xl flex items-center gap-2 shrink-0 border transition-colors cursor-pointer ${
-                    selected
-                      ? 'bg-white/20 border-white/40 text-white font-semibold'
-                      : 'bg-black/35 border-white/10 text-slate-300 hover:bg-white/10'
+                  aria-label={`View ${grp.authorName}'s stories`}
+                  className={`min-h-[34px] px-2.5 rounded-full inline-flex items-center gap-2 shrink-0 cursor-pointer transition-all ${
+                    isActiveGrp
+                      ? 'bg-white text-slate-950 font-bold shadow-lg scale-105'
+                      : 'bg-black/40 hover:bg-black/60 text-white font-medium border border-white/15'
                   }`}
                 >
                   <Avatar
@@ -761,6 +793,19 @@ export function StoryViewerModal({
 
         <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-none z-20" />
 
+        {/* Facebook-style Interactive Music Sticker Overlay */}
+        {activeItem.musicTrack && (
+          <div className="absolute top-20 sm:top-24 left-0 right-0 z-30 flex justify-center px-4">
+            <StoryMusicSticker
+              track={activeItem.musicTrack}
+              isPlaying={!storyAudioMuted}
+              onTap={() => {
+                setStoryAudioMuted((m) => !m);
+              }}
+            />
+          </div>
+        )}
+
         {/* Mobile Tap Navigation Zones */}
         <button
           type="button"
@@ -809,25 +854,33 @@ export function StoryViewerModal({
             onSubmit={handleSubmitReply}
             className="max-w-2xl mx-auto flex items-center gap-3"
           >
-            <input
-              type="text"
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              placeholder={
-                sentNotice
-                  ? `Reply sent to ${isBusinessStory ? activeGroup.authorName : activeGroup.authorName.split(' ')[0]}!`
-                  : `Reply to ${isBusinessStory ? activeGroup.authorName : activeGroup.authorName.split(' ')[0]}...`
-              }
-              maxLength={400}
-              className="flex-1 min-h-[48px] px-4 rounded-2xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            <div className="relative flex-1 min-w-0">
+              <label htmlFor="story-reply-input" className="sr-only">
+                Reply to story
+              </label>
+              <input
+                id="story-reply-input"
+                type="text"
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder={`Reply to ${activeGroup.authorName}...`}
+                maxLength={200}
+                className="w-full min-h-[44px] pl-4 pr-12 rounded-full bg-white/10 text-sm sm:text-base text-white placeholder:text-slate-400 border border-white/15 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
+              />
+              {sentNotice && (
+                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-full bg-emerald-600 text-[11px] font-bold text-white shadow-md animate-in fade-in">
+                  Sent!
+                </div>
+              )}
+            </div>
+
             <button
               type="submit"
-              aria-label="Send story reply"
-              className="min-h-[48px] px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-lg shrink-0"
+              disabled={!replyText.trim()}
+              aria-label="Send reply"
+              className="min-h-[44px] min-w-[44px] rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-lg"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
-              <span>Send</span>
             </button>
           </form>
         </footer>

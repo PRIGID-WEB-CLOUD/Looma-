@@ -1,3 +1,5 @@
+import type { AttachedMusicTrack } from './music';
+
 export type PostCategory = string;
 
 export interface PostCategoryRecord {
@@ -109,6 +111,7 @@ export interface Post {
   audioUrl?: string;
   linkUrl?: string;
   mediaTitle?: string;
+  musicTrack?: AttachedMusicTrack;
   category: PostCategory;
   likesCount: number;
   commentsCount: number;
@@ -288,6 +291,7 @@ export interface StoryItem {
   authorVerified?: boolean;
   imageUrl: string;
   caption: string;
+  musicTrack?: AttachedMusicTrack;
   createdAtMs: number;
   expiresAtMs: number;
 }
