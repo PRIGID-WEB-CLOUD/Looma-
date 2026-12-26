@@ -14,6 +14,7 @@ import {
   KeyRound,
   LogOut,
   MessageSquare,
+  Music,
   Palette,
   Scale,
   ShieldBan,
@@ -68,6 +69,7 @@ import { SettingsHeader } from './settings/SettingsHeader';
 import { SettingsLayout } from './settings/SettingsLayout';
 import { SettingsRow } from './settings/SettingsRow';
 import { SettingsSection } from './settings/SettingsSection';
+import { SavedAudioList } from './SavedAudioList';
 import { SupportScreen } from './settings/SupportScreen';
 import { VerificationStatusScreen } from './settings/VerificationStatusScreen';
 
@@ -411,6 +413,18 @@ export function ProfileSettingsView({
     return <ClearCacheScreen onBack={handleSubScreenBack} />;
   }
 
+  if (currentSection === 'saved-audio') {
+    return (
+      <SettingsLayout
+        header={<SettingsHeader title="Saved audio" onBack={handleSubScreenBack} />}
+      >
+        <div className="px-4 py-4">
+          <SavedAudioList />
+        </div>
+      </SettingsLayout>
+    );
+  }
+
   // Main Settings Menu (flat grouped list)
   const themeLabel =
     themePreference === 'dark'
@@ -609,6 +623,12 @@ export function ProfileSettingsView({
           onClick={onOpenSavedItems}
           disabled={!onOpenSavedItems}
           testId="settings-row-saved-items"
+        />
+        <SettingsRow
+          icon={<Music className="w-5 h-5" />}
+          label="Saved audio"
+          onClick={() => openSection('saved-audio')}
+          testId="settings-row-saved-audio"
         />
         <SettingsRow
           icon={<Building2 className="w-5 h-5" />}

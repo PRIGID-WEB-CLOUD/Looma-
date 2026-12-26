@@ -36,6 +36,7 @@ import {
   preacquireCallMediaStream,
   releasePreacquiredCallMediaStream,
 } from '../utils/mediaPermissions';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import { Avatar } from './Avatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -173,6 +174,11 @@ export function CallRoomModal({
   onPublishPeerSession,
   onSubscribeCallPeers,
 }: CallRoomModalProps) {
+  useEffect(() => {
+    if (session) {
+      stopAllActivePostAudio();
+    }
+  }, [session?.callId, session?.roomId, session?.chatId]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);

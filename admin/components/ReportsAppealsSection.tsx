@@ -32,6 +32,7 @@ const REPORT_TARGET_LABELS: Record<ReportTargetType, string> = {
   podcastRoom: 'Live Audio Room',
   businessProfile: 'Business Profile',
   ad: 'Sponsored Ad',
+  audio: 'Audio',
 };
 
 interface ReportsAppealsSectionProps {

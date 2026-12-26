@@ -221,7 +221,8 @@ export type ReportTargetType =
   | 'message'
   | 'podcastRoom'
   | 'businessProfile'
-  | 'ad';
+  | 'ad'
+  | 'audio';
 
 export type ReportCategory =
   | 'csam_child_safety'

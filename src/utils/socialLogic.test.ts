@@ -127,9 +127,11 @@ function makePost(index: number, category: Post['category'] = 'Design'): Post {
   };
 }
 
-test('validatePostInput enforces non-empty caption unless attachment is provided and validates category', () => {
+test('validatePostInput enforces non-empty caption unless attachment is provided and validates optional category', () => {
   assert.equal(validatePostInput('   ', 'Design').valid, false);
   assert.equal(validatePostInput('   ', 'Design', true).valid, true);
+  assert.equal(validatePostInput('Hello world', '').valid, true);
+  assert.equal(validatePostInput('   ', '', true).valid, true);
   assert.equal(validatePostInput('Hello world', 'InvalidCat').valid, false);
   assert.equal(validatePostInput('Hello world', 'Architecture').valid, true);
   assert.equal(validatePostInput('a'.repeat(1201), 'Journal').valid, false);

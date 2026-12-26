@@ -130,6 +130,16 @@ import {
   openMobileAuthHandoff,
   sealMobileAuthHandoff,
 } from './utils/mobileAuthHandoff.ts';
+import { STARTER_MUSIC_TRACKS } from './utils/musicLogic.ts';
+import {
+  mergeCatalogTracks,
+  parseFirestoreMusicTrackDoc,
+  queryCatalogTracks,
+  resolveBatchTracksForCountry,
+  resolveSingleTrackForCountry,
+  type FirestoreRestValue,
+} from './utils/musicCatalogApiLogic.ts';
+import type { MusicTrack } from './types/music.ts';
 import {
   isValidPaymentReference,
   parseMonetizationConfigJson,
@@ -142,6 +152,7 @@ import {
 export interface WorkerEnv {
   ASSETS?: Fetcher;
   R2_BUCKET?: R2Bucket;
+  MUSIC_R2_BUCKET?: R2Bucket;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_API_KEY?: string;
   FIREBASE_DATABASE_ID?: string;
@@ -565,7 +576,7 @@ export function createWorkerApp() {
       c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       c.header(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-Content-Type, X-Filename, X-Folder, X-Call-Session-Token, X-Idempotency-Key, X-Store-Id, X-Publishable-Key, X-Api-Key, X-Active-Profile-Id, X-Active-Profile-Type'
+        'Authorization, Content-Type, X-Content-Type, X-Filename, X-Folder, X-Kind, X-Call-Session-Token, X-Idempotency-Key, X-Store-Id, X-Publishable-Key, X-Api-Key, X-Active-Profile-Id, X-Active-Profile-Type'
       );
     } else if (reqOrigin) {
       if (c.req.method === 'OPTIONS') {
@@ -4420,6 +4431,795 @@ export function createWorkerApp() {
       return c.json({ ok: true, preview });
     } catch {
       return c.json({ error: 'Unable to fetch link preview metadata.' }, 502);
+    }
+  });
+
+  // =========================================================================
+  // Music Catalog API (Firestore-backed, Cloudflare geo-filtered)
+  // =========================================================================
+  const MUSIC_CATALOG_CACHE_TTL_MS = 25_000;
+  let cachedApprovedTracks: { at: number; byId: Map<string, MusicTrack> } | null = null;
+
+  const getVisitorCountry = (
+    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>
+  ): string => {
+    const rawReq = c.req.raw as Request & { cf?: { country?: unknown } };
+    return extractCloudflareCountry(rawReq.cf?.country) || '';
+  };
+
+  const loadApprovedMusicMap = async (
+    env: WorkerEnv
+  ): Promise<Map<string, MusicTrack>> => {
+    const now = Date.now();
+    if (cachedApprovedTracks && now - cachedApprovedTracks.at < MUSIC_CATALOG_CACHE_TTL_MS) {
+      return cachedApprovedTracks.byId;
+    }
+
+    const fb = getFirebaseSettings(env);
+    const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents:runQuery`;
+
+    const firestoreTracks: MusicTrack[] = [];
+    try {
+      const res = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'musicTracks' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'status' },
+                op: 'EQUAL',
+                value: { stringValue: 'approved' },
+              },
+            },
+            limit: 200,
+          },
+        }),
+      });
+      if (res.ok) {
+        const rows = (await res.json()) as Array<{
+          document?: {
+            name?: string;
+            fields?: Record<string, FirestoreRestValue>;
+          };
+        }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row.document?.fields) continue;
+            const parsed = parseFirestoreMusicTrackDoc(
+              row.document.name || '',
+              row.document.fields
+            );
+            if (parsed) firestoreTracks.push(parsed);
+          }
+        }
+      }
+    } catch {
+      // Fall back to starter catalog if Firestore REST request fails transiently
+    }
+
+    const merged = mergeCatalogTracks(firestoreTracks, STARTER_MUSIC_TRACKS);
+    cachedApprovedTracks = { at: now, byId: merged };
+    return merged;
+  };
+
+  const fetchSingleMusicTrackFromFirestore = async (
+    env: WorkerEnv,
+    trackId: string
+  ): Promise<MusicTrack | null> => {
+    const fb = getFirebaseSettings(env);
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(
+      fb.databaseId
+    )}/documents/musicTracks/${encodeURIComponent(trackId)}`;
+
+    try {
+      const res = await fetch(docUrl, { method: 'GET' });
+      if (res.status === 404 || res.status === 403) {
+        // 403 from public unauthenticated read means track is NOT approved (pending/rejected/removed)
+        if (res.status === 403) {
+          const starter = STARTER_MUSIC_TRACKS.find((t) => t.id === trackId);
+          if (starter) {
+            return { ...starter, status: 'removed' };
+          }
+          return {
+            id: trackId,
+            title: '',
+            artist: '',
+            genre: 'Afrobeats',
+            durationSeconds: 1,
+            coverUrl: '',
+            audioUrl: '',
+            playCount: 0,
+            status: 'removed',
+            createdAtMs: 0,
+            updatedAtMs: 0,
+          };
+        }
+        return null;
+      }
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        name?: string;
+        fields?: Record<string, FirestoreRestValue>;
+      };
+      return parseFirestoreMusicTrackDoc(body.name || trackId, body.fields);
+    } catch {
+      return null;
+    }
+  };
+
+  // --- Dedicated Music Cloud Storage (looma-music-media R2 Bucket) ---
+  const MUSIC_STORAGE_BUCKET_NAME = 'looma-music-media';
+  const MAX_MUSIC_AUDIO_BYTES = 50 * 1024 * 1024;
+  const MAX_MUSIC_COVER_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_MUSIC_AUDIO_TYPES = new Map<string, string>([
+    ['audio/mpeg', 'mp3'],
+    ['audio/mp3', 'mp3'],
+    ['audio/wav', 'wav'],
+    ['audio/x-wav', 'wav'],
+    ['audio/wave', 'wav'],
+    ['audio/mp4', 'm4a'],
+    ['audio/x-m4a', 'm4a'],
+    ['audio/m4a', 'm4a'],
+    ['audio/aac', 'aac'],
+    ['audio/ogg', 'ogg'],
+    ['audio/flac', 'flac'],
+    ['audio/webm', 'webm'],
+  ]);
+  const ALLOWED_MUSIC_COVER_TYPES = new Map<string, string>([
+    ['image/jpeg', 'jpg'],
+    ['image/jpg', 'jpg'],
+    ['image/png', 'png'],
+    ['image/webp', 'webp'],
+  ]);
+
+  const inferMusicExtensionMime = (filename: string, kind: 'audio' | 'cover'): string => {
+    const ext = filename.toLowerCase().split('.').pop() || '';
+    if (kind === 'cover') {
+      if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+      if (ext === 'png') return 'image/png';
+      if (ext === 'webp') return 'image/webp';
+      return '';
+    }
+    if (ext === 'mp3') return 'audio/mpeg';
+    if (ext === 'wav') return 'audio/wav';
+    if (ext === 'm4a' || ext === 'mp4') return 'audio/mp4';
+    if (ext === 'aac') return 'audio/aac';
+    if (ext === 'ogg') return 'audio/ogg';
+    if (ext === 'flac') return 'audio/flac';
+    if (ext === 'webm') return 'audio/webm';
+    return '';
+  };
+
+  const isValidMusicStorageKey = (key: string): boolean => {
+    if (!key || key.length > 260) return false;
+    if (!key.startsWith('music/')) return false;
+    if (key.includes('..') || key.includes('\\') || key.includes('\0')) return false;
+    return /^music\/[a-zA-Z0-9_-]{1,128}\/(audio|cover)\/[a-zA-Z0-9._-]{1,120}$/.test(key);
+  };
+
+  app.get('/api/music/storage/status', (c) => {
+    const bound = Boolean(c.env.MUSIC_R2_BUCKET);
+    return c.json({
+      provider: 'cloudflare-r2',
+      bucket: MUSIC_STORAGE_BUCKET_NAME,
+      bound,
+      maxAudioBytes: MAX_MUSIC_AUDIO_BYTES,
+      maxCoverBytes: MAX_MUSIC_COVER_BYTES,
+    });
+  });
+
+  app.post('/api/music/storage/upload', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const rate = rateLimiter.check(`music_upload:${authUser.uid}`, 30, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music upload rate limit exceeded. Try again shortly.' }, 429);
+    }
+
+    if (!c.env.MUSIC_R2_BUCKET) {
+      return c.json(
+        {
+          code: 'MUSIC_R2_NOT_BOUND',
+          error: 'Music cloud storage bucket (looma-music-media) is not bound on this Worker.',
+        },
+        503
+      );
+    }
+
+    const kindHeader = (c.req.header('x-kind') || '').trim().toLowerCase();
+    const kind: 'audio' | 'cover' = kindHeader === 'cover' ? 'cover' : 'audio';
+    const rawFilename = (() => {
+      try {
+        return decodeURIComponent(c.req.header('x-filename') || '');
+      } catch {
+        return '';
+      }
+    })();
+    const rawMime = (
+      c.req.header('x-content-type') ||
+      c.req.header('content-type') ||
+      ''
+    )
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const effectiveMime =
+      rawMime && rawMime !== 'application/octet-stream'
+        ? rawMime
+        : inferMusicExtensionMime(rawFilename, kind);
+
+    const ext =
+      kind === 'cover'
+        ? ALLOWED_MUSIC_COVER_TYPES.get(effectiveMime)
+        : ALLOWED_MUSIC_AUDIO_TYPES.get(effectiveMime);
+    if (!ext) {
+      return c.json(
+        {
+          error:
+            kind === 'cover'
+              ? 'Unsupported cover art format. Use JPG, PNG, or WebP.'
+              : 'Unsupported audio format. Use MP3, WAV, M4A, AAC, OGG, FLAC, or WebM.',
+        },
+        415
+      );
+    }
+
+    const maxBytes = kind === 'cover' ? MAX_MUSIC_COVER_BYTES : MAX_MUSIC_AUDIO_BYTES;
+    const declaredLength = Number(c.req.header('content-length') || 0);
+    if (declaredLength > maxBytes) {
+      return c.json(
+        {
+          error:
+            kind === 'cover'
+              ? 'Cover art must be 10 MB or smaller.'
+              : 'Audio file must be 50 MB or smaller.',
+        },
+        413
+      );
+    }
+
+    const payload = await c.req.arrayBuffer();
+    if (!payload.byteLength) {
+      return c.json({ error: 'Uploaded file is empty.' }, 400);
+    }
+    if (payload.byteLength > maxBytes) {
+      return c.json(
+        {
+          error:
+            kind === 'cover'
+              ? 'Cover art must be 10 MB or smaller.'
+              : 'Audio file must be 50 MB or smaller.',
+        },
+        413
+      );
+    }
+
+    const normalizedMime =
+      effectiveMime === 'audio/mp3'
+        ? 'audio/mpeg'
+        : effectiveMime === 'audio/x-wav' || effectiveMime === 'audio/wave'
+          ? 'audio/wav'
+          : effectiveMime === 'audio/x-m4a' || effectiveMime === 'audio/m4a'
+            ? 'audio/mp4'
+            : effectiveMime === 'image/jpg'
+              ? 'image/jpeg'
+              : effectiveMime;
+
+    const safeUid = authUser.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100) || 'creator';
+    const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    const key = `music/${safeUid}/${kind}/${Date.now()}-${rand}.${ext}`;
+
+    try {
+      await c.env.MUSIC_R2_BUCKET.put(key, payload, {
+        httpMetadata: {
+          contentType: normalizedMime,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+        customMetadata: {
+          uploadedBy: safeUid,
+          kind,
+          bucket: MUSIC_STORAGE_BUCKET_NAME,
+        },
+      });
+    } catch (err) {
+      const info = classifyR2BackendError(err);
+      return c.json({ code: info.code, error: info.message }, info.status as 502);
+    }
+
+    const publicBase = (c.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const filePath = `/api/music/storage/file/${key}`;
+    const url = publicBase ? `${publicBase}${filePath}` : filePath;
+
+    return c.json(
+      {
+        bucket: MUSIC_STORAGE_BUCKET_NAME,
+        key,
+        url,
+        contentType: normalizedMime,
+        size: payload.byteLength,
+        kind,
+      },
+      201
+    );
+  });
+
+  app.get('/api/music/storage/file/*', async (c) => {
+    if (!c.env.MUSIC_R2_BUCKET) {
+      return c.json({ error: 'Music cloud storage is not configured.' }, 503);
+    }
+
+    const pathname = new URL(c.req.url).pathname;
+    const prefix = '/api/music/storage/file/';
+    const rawKey = pathname.startsWith(prefix)
+      ? decodeURIComponent(pathname.slice(prefix.length))
+      : '';
+
+    if (!isValidMusicStorageKey(rawKey)) {
+      return c.json({ error: 'Invalid music storage object key.' }, 400);
+    }
+
+    try {
+      const head = await c.env.MUSIC_R2_BUCKET.head(rawKey);
+      if (!head) {
+        return c.json({ error: 'Music media object not found.' }, 404);
+      }
+
+      const rangeHeader = c.req.header('range') || '';
+      const parsedRange = parseHttpRangeHeader(rangeHeader, head.size);
+      if (parsedRange.kind === 'invalid') {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${head.size}`,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      const r2Obj =
+        parsedRange.kind === 'valid'
+          ? await c.env.MUSIC_R2_BUCKET.get(rawKey, {
+              range: {
+                offset: parsedRange.start,
+                length: parsedRange.length,
+              },
+            })
+          : await c.env.MUSIC_R2_BUCKET.get(rawKey);
+
+      if (!r2Obj || !r2Obj.body) {
+        return c.json({ error: 'Music media object not found.' }, 404);
+      }
+
+      const rawMime = (r2Obj.httpMetadata?.contentType || 'application/octet-stream')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const safeInline =
+        rawMime.startsWith('audio/') ||
+        rawMime === 'image/jpeg' ||
+        rawMime === 'image/png' ||
+        rawMime === 'image/webp';
+
+      const headers = new Headers();
+      headers.set('Content-Type', safeInline ? rawMime : 'application/octet-stream');
+      if (!safeInline) headers.set('Content-Disposition', 'attachment');
+      headers.set('Content-Security-Policy', "sandbox; default-src 'none'");
+      headers.set('Accept-Ranges', 'bytes');
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      if (r2Obj.httpEtag) headers.set('ETag', r2Obj.httpEtag);
+
+      if (parsedRange.kind === 'valid') {
+        headers.set('Content-Range', parsedRange.contentRange);
+        headers.set('Content-Length', String(parsedRange.length));
+        return new Response(r2Obj.body as unknown as ReadableStream, {
+          status: 206,
+          headers,
+        });
+      }
+
+      headers.set('Content-Length', String(r2Obj.size));
+      return new Response(r2Obj.body as unknown as ReadableStream, {
+        status: 200,
+        headers,
+      });
+    } catch (err) {
+      const info = classifyR2BackendError(err);
+      return c.json({ code: info.code, error: info.message }, info.status as 502);
+    }
+  });
+
+  app.get('/api/music/tracks', async (c) => {
+    const rate = rateLimiter.check(`music_search:${getRateLimitClientKey(c)}`, 120, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music search rate limit exceeded.' }, 429);
+    }
+
+    const countryCode = getVisitorCountry(c);
+    const map = await loadApprovedMusicMap(c.env);
+    const allTracks = Array.from(map.values());
+    const tracks = queryCatalogTracks(allTracks, {
+      query: c.req.query('q') || '',
+      genre: c.req.query('genre') || 'All',
+      mood: c.req.query('mood') || 'All',
+      albumId: c.req.query('albumId') || '',
+      artistId: c.req.query('artistId') || '',
+      limit: Number(c.req.query('limit')) || 40,
+      countryCode,
+    });
+
+    return c.json({
+      tracks,
+      country: countryCode || null,
+      total: tracks.length,
+    });
+  });
+
+  app.get('/api/music/trending', async (c) => {
+    const rate = rateLimiter.check(`music_trending:${getRateLimitClientKey(c)}`, 120, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music trending rate limit exceeded.' }, 429);
+    }
+
+    const countryCode = getVisitorCountry(c);
+    const map = await loadApprovedMusicMap(c.env);
+    const allTracks = Array.from(map.values());
+    const tracks = queryCatalogTracks(allTracks, {
+      query: c.req.query('q') || '',
+      genre: c.req.query('genre') || 'All',
+      trending: true,
+      limit: Number(c.req.query('limit')) || 25,
+      countryCode,
+    });
+
+    return c.json({
+      tracks,
+      country: countryCode || null,
+      total: tracks.length,
+    });
+  });
+
+  app.get('/api/music/tracks/:trackId', async (c) => {
+    const rate = rateLimiter.check(`music_get:${getRateLimitClientKey(c)}`, 180, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music lookup rate limit exceeded.' }, 429);
+    }
+
+    const trackId = (c.req.param('trackId') || '').trim();
+    if (!trackId || !/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
+      return c.json({ error: 'Invalid track ID.' }, 400);
+    }
+
+    const countryCode = getVisitorCountry(c);
+    const map = await loadApprovedMusicMap(c.env);
+    let track = map.get(trackId);
+    if (!track) {
+      const fetched = await fetchSingleMusicTrackFromFirestore(c.env, trackId);
+      if (fetched) track = fetched;
+    }
+
+    const resolved = resolveSingleTrackForCountry(track, trackId, countryCode);
+    return c.json({
+      track: resolved,
+      country: countryCode || null,
+    });
+  });
+
+  app.get('/api/music/tracks/:trackId/posts', requireVerifiedAuth, async (c) => {
+    const rate = rateLimiter.check(`music_posts:${getRateLimitClientKey(c)}`, 120, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Posts-by-audio rate limit exceeded.' }, 429);
+    }
+
+    const trackId = (c.req.param('trackId') || '').trim();
+    if (!trackId || !/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
+      return c.json({ error: 'Invalid track ID.' }, 400);
+    }
+
+    const authHeader = c.req.header('Authorization') || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!bearerToken) {
+      return c.json({ error: 'Authentication required.' }, 401);
+    }
+
+    const maxLimit = Math.min(400, Math.max(12, Number(c.req.query('limit')) || 120));
+    const fb = getFirebaseSettings(c.env);
+    const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents:runQuery`;
+
+    const strVal = (fields: Record<string, FirestoreRestValue>, key: string): string =>
+      fields[key]?.stringValue || '';
+    const numVal = (fields: Record<string, FirestoreRestValue>, key: string): number => {
+      const f = fields[key];
+      if (!f) return 0;
+      if (f.integerValue !== undefined) return Number(f.integerValue) || 0;
+      if (f.doubleValue !== undefined) return Number(f.doubleValue) || 0;
+      return 0;
+    };
+    const tsMs = (fields: Record<string, FirestoreRestValue>, key: string, fallbackKey: string): number => {
+      const raw = fields[key]?.timestampValue;
+      if (raw) {
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return numVal(fields, fallbackKey);
+    };
+
+    const parseRows = (
+      rows: Array<{ document?: { name?: string; fields?: Record<string, FirestoreRestValue> } }>,
+      strictFilter: boolean
+    ) => {
+      const items: Array<Record<string, unknown>> = [];
+      for (const row of rows) {
+        const fields = row.document?.fields;
+        if (!fields) continue;
+        const refFields = fields.musicRef?.mapValue?.fields;
+        const legacyFields = fields.musicTrack?.mapValue?.fields;
+        const matchedId =
+          refFields?.trackId?.stringValue || legacyFields?.trackId?.stringValue || '';
+        if (strictFilter && matchedId !== trackId) continue;
+
+        const docId = (row.document?.name || '').split('/').pop() || '';
+        const clipStartSeconds = Math.max(
+          0,
+          Number(
+            refFields?.clipStartSeconds?.integerValue ??
+              refFields?.clipStartSeconds?.doubleValue ??
+              legacyFields?.clipStartSeconds?.integerValue ??
+              legacyFields?.clipStartSeconds?.doubleValue ??
+              0
+          ) || 0
+        );
+        const fallbackDur =
+          Number(
+            legacyFields?.clipDurationSeconds?.integerValue ??
+              legacyFields?.clipDurationSeconds?.doubleValue ??
+              30
+          ) || 30;
+        const rawEnd =
+          refFields?.clipEndSeconds?.integerValue ?? refFields?.clipEndSeconds?.doubleValue;
+        const clipEndSeconds =
+          rawEnd !== undefined
+            ? Math.max(clipStartSeconds + 1, Number(rawEnd) || clipStartSeconds + fallbackDur)
+            : clipStartSeconds + fallbackDur;
+
+        const hasViews =
+          fields.viewsCount?.integerValue !== undefined ||
+          fields.viewsCount?.doubleValue !== undefined;
+
+        items.push({
+          id: strVal(fields, 'id') || docId,
+          authorId: strVal(fields, 'authorId'),
+          authorType: strVal(fields, 'authorType') === 'business' ? 'business' : 'personal',
+          authorName: strVal(fields, 'authorName') || 'Looma member',
+          authorHandle: strVal(fields, 'authorHandle'),
+          authorAvatar: strVal(fields, 'authorAvatar'),
+          authorVerified: Boolean(fields.authorVerified?.booleanValue),
+          caption: strVal(fields, 'caption'),
+          imageUrl: strVal(fields, 'imageUrl'),
+          ...(strVal(fields, 'videoUrl') ? { videoUrl: strVal(fields, 'videoUrl') } : {}),
+          ...(strVal(fields, 'audioUrl') ? { audioUrl: strVal(fields, 'audioUrl') } : {}),
+          ...(strVal(fields, 'linkUrl') ? { linkUrl: strVal(fields, 'linkUrl') } : {}),
+          ...(strVal(fields, 'mediaTitle') ? { mediaTitle: strVal(fields, 'mediaTitle') } : {}),
+          musicRef: {
+            trackId,
+            clipStartSeconds,
+            clipEndSeconds,
+          },
+          category: strVal(fields, 'category') || 'General',
+          likesCount: Math.max(0, numVal(fields, 'likesCount')),
+          commentsCount: Math.max(0, numVal(fields, 'commentsCount')),
+          ...(hasViews ? { viewsCount: Math.max(0, Math.round(numVal(fields, 'viewsCount'))) } : {}),
+          createdAtMs: tsMs(fields, 'createdAt', 'createdAtMs'),
+          updatedAtMs: tsMs(fields, 'updatedAt', 'updatedAtMs'),
+        });
+      }
+      return items.sort(
+        (a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0)
+      );
+    };
+
+    try {
+      const indexedRes = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'posts' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'category' },
+                      op: 'NOT_EQUAL',
+                      value: { stringValue: '' },
+                    },
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'musicRef.trackId' },
+                      op: 'EQUAL',
+                      value: { stringValue: trackId },
+                    },
+                  },
+                ],
+              },
+            },
+            limit: maxLimit,
+          },
+        }),
+      });
+
+      if (indexedRes.ok) {
+        const rows = (await indexedRes.json()) as Array<{
+          document?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+        }>;
+        const posts = Array.isArray(rows) ? parseRows(rows, true) : [];
+        return c.json({ posts, total: posts.length, indexed: true });
+      }
+
+      // Fallback when composite index on (category, musicRef.trackId) isn't provisioned yet
+      const fallbackRes = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'posts' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'category' },
+                op: 'NOT_EQUAL',
+                value: { stringValue: '' },
+              },
+            },
+            limit: 250,
+          },
+        }),
+      });
+
+      if (!fallbackRes.ok) {
+        return c.json({ error: 'Unable to load posts for this audio.' }, 502);
+      }
+      const rows = (await fallbackRes.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+      }>;
+      const posts = Array.isArray(rows) ? parseRows(rows, true) : [];
+      return c.json({ posts, total: posts.length, indexed: false });
+    } catch {
+      return c.json({ error: 'Unable to load posts for this audio.' }, 502);
+    }
+  });
+
+  app.post('/api/music/resolve', async (c) => {
+    const rate = rateLimiter.check(`music_resolve:${getRateLimitClientKey(c)}`, 180, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music resolve rate limit exceeded.' }, 429);
+    }
+
+    let body: { trackIds?: unknown } = {};
+    try {
+      body = (await c.req.json()) as { trackIds?: unknown };
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400);
+    }
+
+    const rawIds = Array.isArray(body.trackIds) ? body.trackIds : [];
+    const trackIds = Array.from(
+      new Set(
+        rawIds
+          .map((id) => String(id || '').trim())
+          .filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id))
+      )
+    ).slice(0, 50);
+
+    if (trackIds.length === 0) {
+      return c.json({ tracks: {}, country: getVisitorCountry(c) || null });
+    }
+
+    const countryCode = getVisitorCountry(c);
+    const map = await loadApprovedMusicMap(c.env);
+    const workingMap = new Map(map);
+
+    // Fetch any unknown IDs directly to detect pending/removed status accurately
+    const unknownIds = trackIds.filter((id) => !workingMap.has(id)).slice(0, 15);
+    if (unknownIds.length > 0) {
+      const fetched = await Promise.all(
+        unknownIds.map((id) => fetchSingleMusicTrackFromFirestore(c.env, id))
+      );
+      for (const item of fetched) {
+        if (item) workingMap.set(item.id, item);
+      }
+    }
+
+    const resolved = resolveBatchTracksForCountry(trackIds, workingMap, countryCode);
+    return c.json({
+      tracks: resolved,
+      country: countryCode || null,
+    });
+  });
+
+  app.post('/api/music/tracks/:trackId/event', async (c) => {
+    const rate = rateLimiter.check(`music_event:${getRateLimitClientKey(c)}`, 90, 60_000);
+    if (!rate.allowed) {
+      return c.json({ error: 'Music event rate limit exceeded.' }, 429);
+    }
+
+    const trackId = (c.req.param('trackId') || '').trim();
+    if (!trackId || !/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
+      return c.json({ error: 'Invalid track ID.' }, 400);
+    }
+
+    let body: { type?: unknown } = {};
+    try {
+      body = (await c.req.json()) as { type?: unknown };
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400);
+    }
+    const eventType = body.type === 'use' ? 'use' : body.type === 'play' ? 'play' : null;
+    if (!eventType) {
+      return c.json({ error: 'Invalid event type. Expected "play" or "use".' }, 400);
+    }
+
+    const authHeader = c.req.header('Authorization') || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return c.json({ ok: true, skipped: 'unauthenticated' });
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      return c.json({ ok: true, skipped: 'unauthenticated' });
+    }
+
+    const fb = getFirebaseSettings(c.env);
+    const fieldPath = eventType === 'use' ? 'useCount' : 'playCount';
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents:commit`;
+    const docPath = `projects/${fb.projectId}/databases/${fb.databaseId}/documents/musicTracks/${trackId}`;
+
+    try {
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              transform: {
+                document: docPath,
+                fieldTransforms: [
+                  {
+                    fieldPath,
+                    increment: { integerValue: '1' },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        cachedApprovedTracks = null;
+        return c.json({ ok: true, eventType, trackId });
+      }
+      return c.json({ ok: true, skipped: res.status === 404 ? 'starter_track' : 'rejected' });
+    } catch {
+      return c.json({ ok: false, error: 'Unable to record music event.' }, 502);
     }
   });
 

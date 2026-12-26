@@ -343,7 +343,8 @@ export type SettingsSubRoute =
   | 'support'
   | 'report-bug'
   | 'verification'
-  | 'clear-cache';
+  | 'clear-cache'
+  | 'saved-audio';
 
 const SETTINGS_ROUTE_MAP: Record<Exclude<SettingsSubRoute, 'menu'>, string> = {
   profile: '/settings/profile',
@@ -359,6 +360,7 @@ const SETTINGS_ROUTE_MAP: Record<Exclude<SettingsSubRoute, 'menu'>, string> = {
   'report-bug': '/settings/report-bug',
   verification: '/settings/verification',
   'clear-cache': '/settings/clear-cache',
+  'saved-audio': '/settings/saved-audio',
 };
 
 const PATH_TO_SETTINGS_ROUTE: Record<string, SettingsSubRoute> = {
@@ -379,6 +381,7 @@ const PATH_TO_SETTINGS_ROUTE: Record<string, SettingsSubRoute> = {
   '/settings/report-bug': 'report-bug',
   '/settings/verification': 'verification',
   '/settings/clear-cache': 'clear-cache',
+  '/settings/saved-audio': 'saved-audio',
 };
 
 export function parseSettingsRoute(pathname: string): SettingsSubRoute | null {

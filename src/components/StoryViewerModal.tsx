@@ -23,6 +23,7 @@ import {
   type ServedAd,
 } from '../utils/adFeedLogic';
 import { formatRelativeTime } from '../utils/socialLogic';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import { Avatar } from './Avatar';
 import type { AdReportReason } from './SponsoredFeedCard';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -97,6 +98,12 @@ export function StoryViewerModal({
   const activeItem = activeGroup
     ? activeGroup.items[Math.min(frameIndex, activeGroup.items.length - 1)]
     : null;
+
+  useEffect(() => {
+    if (activeAuthorId) {
+      stopAllActivePostAudio();
+    }
+  }, [activeAuthorId]);
 
   // Manage story attached music playback
   useEffect(() => {
@@ -311,7 +318,7 @@ export function StoryViewerModal({
           <div className="flex items-center justify-between gap-3 max-w-3xl mx-auto w-full">
             <div className="flex items-center gap-3 min-w-0">
               <Avatar
-                src={ad.advertiserAvatarUrl}
+                src={undefined}
                 name={ad.advertiserName}
                 size="md"
               />
@@ -398,27 +405,27 @@ export function StoryViewerModal({
         </header>
 
         <div className="relative flex-1 min-h-0 bg-slate-950 flex items-center justify-center overflow-hidden">
-          {ad.mediaType === 'video' && ad.videoUrl ? (
+          {ad.mediaType === 'video' && ad.mediaUrl ? (
             <video
               ref={adVideoRef}
-              src={ad.videoUrl}
+              src={ad.mediaUrl}
               autoPlay
               playsInline
               muted={adVideoMuted}
               loop
               className="w-full h-full object-contain"
             />
-          ) : ad.mediaType === 'image' && ad.imageUrl ? (
+          ) : ad.mediaUrl ? (
             <img
-              src={ad.imageUrl}
-              alt={ad.advertiserName}
+              src={ad.mediaUrl}
+              alt={ad.title || ad.advertiserName}
               referrerPolicy="no-referrer"
               className="w-full h-full object-contain"
             />
           ) : (
             <div className="p-8 text-center space-y-3">
-              <p className="font-display text-2xl font-bold">{ad.advertiserName}</p>
-              <p className="text-sm text-slate-300 max-w-md">{ad.caption}</p>
+              <p className="font-display text-2xl font-bold">{ad.title || ad.advertiserName}</p>
+              <p className="text-sm text-slate-300 max-w-md">{ad.description}</p>
             </div>
           )}
 
@@ -436,14 +443,14 @@ export function StoryViewerModal({
           />
 
           <div className="absolute bottom-[calc(1.5rem+var(--looma-safe-bottom,0px))] inset-x-4 sm:inset-x-12 z-30 flex flex-col items-center gap-3">
-            {ad.caption && (
+            {(ad.description || ad.title) && (
               <p className="px-4 py-2.5 rounded-2xl bg-black/60 backdrop-blur-md border border-white/15 text-sm font-medium text-white text-center max-w-xl shadow-lg">
-                {ad.caption}
+                {ad.description || ad.title}
               </p>
             )}
-            {ad.targetUrl && isStrictHttpsUrl(ad.targetUrl) && (
+            {ad.destinationUrl && isStrictHttpsUrl(ad.destinationUrl) && (
               <a
-                href={ad.targetUrl}
+                href={ad.destinationUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => {
@@ -488,8 +495,8 @@ export function StoryViewerModal({
                   [
                     ['misleading', 'Misleading or false claim'],
                     ['inappropriate', 'Inappropriate or offensive content'],
+                    ['repetitive', 'Too repetitive'],
                     ['spam', 'Spam or scam'],
-                    ['copyright', 'Copyright infringement'],
                     ['other', 'Other reason'],
                   ] as const
                 ).map(([key, label]) => (
@@ -531,14 +538,8 @@ export function StoryViewerModal({
                 <button
                   type="button"
                   onClick={() => {
-                    void reportAdEvent({
-                      type: 'report',
-                      token: ad.tracking?.reportToken,
-                      requestId: ad.requestId,
-                      reason: adReportReason,
-                      details: adReportDetails.trim() || undefined,
-                    });
                     setAdReportOpen(false);
+                    setAdReportDetails('');
                     if (onHideAd) onHideAd(ad);
                     advancePastStoryAd(afterGroupIndex);
                   }}

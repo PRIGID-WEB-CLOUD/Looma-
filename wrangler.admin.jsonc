@@ -18,6 +18,10 @@
     {
       "binding": "R2_BUCKET",
       "bucket_name": "looma"
+    },
+    {
+      "binding": "MUSIC_R2_BUCKET",
+      "bucket_name": "looma-music-media"
     }
   ],
   "services": [

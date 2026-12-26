@@ -14,6 +14,16 @@
       "/api/*"
     ]
   },
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "looma"
+    },
+    {
+      "binding": "MUSIC_R2_BUCKET",
+      "bucket_name": "looma-music-media"
+    }
+  ],
   "vars": {
     "PUBLIC_APP_URL": "https://looma-music.prigidcollection.workers.dev",
     "ALLOWED_ORIGINS": "https://looma.prigidcollection.workers.dev,https://looma-admin.prigidcollection.workers.dev,https://looma-music.prigidcollection.workers.dev,https://looma-landing.prigidcollection.workers.dev",

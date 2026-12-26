@@ -16,6 +16,7 @@ import {
   Menu,
   MessagesSquare,
   Moon,
+  Music,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -40,6 +41,7 @@ import type {
   StorePublishStatus,
 } from '../src/types/marketplace';
 import type { LegalDocId } from '../src/utils/legalLogic';
+import type { MusicTrack, MusicTrackStatus } from '../src/types/music';
 import type { MonetizationConfig, MonetizationLedgerSummary } from '../src/utils/monetizationLogic';
 import {
   computeCategoryBreakdown,
@@ -91,10 +93,12 @@ import { CategoriesSection } from './components/CategoriesSection';
 import { HashtagsSection } from './components/HashtagsSection';
 import { CommerceOpsSection } from './components/CommerceOpsSection';
 import { MonetizationSection } from './components/MonetizationSection';
+import { MusicReviewSection } from './components/MusicReviewSection';
 
 export type AdminSectionId =
   | 'overview'
   | 'verification'
+  | 'music'
   | 'categories'
   | 'hashtags'
   | 'publisher'
@@ -343,6 +347,17 @@ interface AdminViewProps {
     nextConfig: MonetizationConfig,
     options?: { syncCommerce?: boolean }
   ) => Promise<{ ok: boolean; syncedCommerce?: boolean; syncError?: string; error?: string }>;
+  musicTracks?: MusicTrack[];
+  musicTracksLoading?: boolean;
+  onRefreshMusicTracks?: () => Promise<void>;
+  onReviewMusicTrack?: (
+    trackId: string,
+    decision: {
+      status: MusicTrackStatus;
+      reviewNote?: string;
+      isTrending?: boolean;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const SECTION_NAV: Array<{
@@ -352,6 +367,7 @@ const SECTION_NAV: Array<{
 }> = [
   { id: 'overview', label: 'Overview & Analytics', icon: LayoutDashboard },
   { id: 'verification', label: 'Verification Requests', icon: Award },
+  { id: 'music', label: 'Music Catalog Review', icon: Music },
   { id: 'categories', label: 'Categories', icon: FolderKanban },
   { id: 'hashtags', label: 'Hashtags', icon: Hash },
   { id: 'publisher', label: 'Publisher Hub', icon: Sparkles },
@@ -466,10 +482,20 @@ export function AdminView({
   monetizationLedgerError = null,
   onRefreshMonetizationLedger,
   onSaveMonetizationConfig,
+  musicTracks = [],
+  musicTracksLoading = false,
+  onRefreshMusicTracks,
+  onReviewMusicTrack,
 }: AdminViewProps) {
   const [section, setSection] = useState<AdminSectionId>(() => {
     if (typeof window === 'undefined') return 'overview';
     const params = new URLSearchParams(window.location.search || '');
+    if (
+      params.get('tab') === 'music' ||
+      params.get('section') === 'music'
+    ) {
+      return 'music';
+    }
     if (
       params.get('tab') === 'commerce' ||
       params.get('section') === 'commerce'
@@ -643,8 +669,14 @@ export function AdminView({
     [marketplaceOrders]
   );
 
+  const pendingMusicCount = useMemo(
+    () => musicTracks.filter((t) => (t.status || (t.isLegacy ? 'approved' : 'pending')) === 'pending').length,
+    [musicTracks]
+  );
+
   const getSectionBadgeCount = (itemId: AdminSectionId): number => {
     if (itemId === 'verification') return pendingVerificationsCount;
+    if (itemId === 'music') return pendingMusicCount;
     if (itemId === 'commerce') return pendingOrdersCount;
     if (itemId === 'reports') return metrics.openReports + metrics.pendingAppeals;
     if (itemId === 'governance') return metrics.pendingInquiries;
@@ -1130,6 +1162,18 @@ export function AdminView({
             <VerificationRequestsSection
               requests={verificationRequests}
               onReviewRequest={onReviewVerificationRequest}
+            />
+          )}
+
+          {section === 'music' && (
+            <MusicReviewSection
+              tracks={musicTracks}
+              loading={musicTracksLoading}
+              onRefresh={onRefreshMusicTracks}
+              onReviewTrack={
+                onReviewMusicTrack ||
+                (async () => ({ ok: false, error: 'Music review handler unavailable.' }))
+              }
             />
           )}
 

@@ -44,6 +44,7 @@ import {
   stepMediaIndex,
   type PostMediaDescriptor,
 } from '../utils/socialLogic';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import { Avatar } from './Avatar';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -149,7 +150,9 @@ export function MediaViewerModal({
   }, [activePostId, open]);
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      stopAllActivePostAudio();
+    } else {
       setActiveReelAd(null);
       setAdMenuOpen(false);
       setAdReportOpen(false);

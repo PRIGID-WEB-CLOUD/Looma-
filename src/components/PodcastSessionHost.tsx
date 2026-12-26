@@ -12,6 +12,7 @@ import {
   canEndPodcastRoom,
   type PartitionedPodcastParticipants,
 } from '../utils/podcastLogic';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import { PodcastMiniPlayer } from './PodcastMiniPlayer';
 import { PodcastRoomModal } from './PodcastRoomModal';
 
@@ -115,6 +116,10 @@ export function PodcastSessionHost({
 }: PodcastSessionHostProps) {
   const [audioNeedsUnlock, setAudioNeedsUnlock] = useState(false);
   const [unlockNonce, setUnlockNonce] = useState(0);
+
+  useEffect(() => {
+    stopAllActivePostAudio();
+  }, [room.id]);
 
   const audio = usePodcastAudioEngine({
     roomId: room.id,

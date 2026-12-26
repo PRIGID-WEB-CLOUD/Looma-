@@ -21,6 +21,7 @@ import {
 import { planVideoPreloadTargets } from '../utils/performanceLogic';
 import { syncVideoPreloadHints } from '../utils/routePrefetch';
 import { shouldAutoplayVideo } from '../utils/settingsLogic';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import {
   computeRequiredFeedAdSlots,
   DEFAULT_FEED_AD_CADENCE,
@@ -59,7 +60,10 @@ interface FeedViewProps {
   categories?: string[];
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
-  onOpenComposer: () => void;
+  onOpenComposer: (options?: {
+    mode?: 'text' | 'voice';
+    panel?: 'gallery';
+  }) => void;
   onOpenStory: (group: StoryGroup) => void;
   onOpenAddStory: () => void;
   onToggleLike: (post: Post) => void;
@@ -368,6 +372,21 @@ export function FeedView({
     return () => cardObserver.disconnect();
   }, [items.length]);
 
+  const allowAutoplay = useMemo(() => {
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { connection?: { type?: string; effectiveType?: string; saveData?: boolean } })
+            .connection
+        : undefined;
+    return shouldAutoplayVideo({
+      dataSaver,
+      videoAutoplay,
+      connectionType: conn?.type || null,
+      effectiveType: conn?.effectiveType || null,
+      systemSaveData: Boolean(conn?.saveData),
+    });
+  }, [dataSaver, videoAutoplay]);
+
   useEffect(() => {
     const container = snapStreamRef.current;
     if (!container || typeof IntersectionObserver === 'undefined') return;
@@ -408,7 +427,7 @@ export function FeedView({
       observer.observe(v);
     }
     return () => observer.disconnect();
-  }, [items, dataSaver, videoAutoplay]);
+  }, [items, allowAutoplay]);
 
   const categoryList = useMemo(
     () => mergeCategoryNames(categories, []),
@@ -482,7 +501,8 @@ export function FeedView({
         />
         <button
           type="button"
-          onClick={onOpenComposer}
+          onClick={() => onOpenComposer({ mode: 'text' })}
+          data-testid="feed-composer-prompt-btn"
           className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-slate-100/80 dark:bg-slate-900 md:bg-slate-50 md:dark:bg-slate-950 md:border md:border-slate-200 md:dark:border-slate-800 text-left text-sm text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer truncate"
         >
           {platformMode === 'business' && activeBusinessProfile
@@ -492,28 +512,23 @@ export function FeedView({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={onOpenComposer}
-            aria-label="Upload photo post"
+            onClick={() => onOpenComposer({ panel: 'gallery' })}
+            data-testid="feed-composer-gallery-btn"
+            aria-label="Open gallery picker"
             className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <ImagePlus className="w-5 h-5" aria-hidden="true" />
           </button>
-          {onOpenPodcastLauncher && (
-            <button
-              type="button"
-              onClick={() => onOpenPodcastLauncher('create')}
-              data-testid="feed-start-podcast-btn"
-              aria-label="Start or join live audio room"
-              title="Live audio room"
-              className={`min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full transition-colors cursor-pointer ${
-                activePodcastRoomId
-                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Mic className="w-5 h-5" aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onOpenComposer({ mode: 'voice' })}
+            data-testid="feed-voice-note-btn"
+            aria-label="Record voice note post"
+            title="Voice note"
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <Mic className="w-5 h-5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
@@ -554,7 +569,7 @@ export function FeedView({
           {posts.length === 0 ? (
             <button
               type="button"
-              onClick={onOpenComposer}
+              onClick={() => onOpenComposer({ mode: 'text' })}
               className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 text-white text-sm font-semibold cursor-pointer"
             >
               Create first post
@@ -594,6 +609,7 @@ export function FeedView({
                       ? 'none'
                       : videoPreloadPlan.tierByPostId[entry.post.id] || 'metadata'
                   }
+                  autoplayEnabled={allowAutoplay}
                   currentUserId={profile.uid}
                   canManageBusinessIds={canManageBusinessIds}
                   canManagePost={
@@ -620,9 +636,10 @@ export function FeedView({
                   onAuthorClick={onAuthorClick}
                   onSelectHashtag={applyHashtagFilter}
                   onMentionClick={onMentionClick}
-                  onOpenMedia={(clickedPost) =>
-                    setActiveMediaPostId(clickedPost.id)
-                  }
+                  onOpenMedia={(clickedPost) => {
+                    stopAllActivePostAudio();
+                    setActiveMediaPostId(clickedPost.id);
+                  }}
                 />
               </div>
             )

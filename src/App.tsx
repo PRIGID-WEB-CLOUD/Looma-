@@ -34,6 +34,7 @@ import type {
   TabId,
   UserProfile,
 } from './types/social';
+import type { PostMusicRef, ResolvedMusicTrackAvailable } from './types/music';
 import {
   computeOtherUserConnections,
   countUnreadNotifications,
@@ -73,12 +74,21 @@ import {
   resolveAuthModeFromUrl,
   resolveRouteAccess,
 } from './utils/workspaceAccess';
-import { getSettingsRoutePath } from './utils/settingsLogic';
+import { getSettingsRoutePath, normalizeVideoAutoplay, shouldAutoplayVideo } from './utils/settingsLogic';
+import {
+  OPEN_AUDIO_SHEET_EVENT,
+  OPEN_MUSIC_DETAIL_EVENT,
+  setPostMusicAutoplayAllowed,
+  stopAllActivePostAudio,
+  subscribePostAudioLifecycleStops,
+  type OpenMusicDetailPayload,
+} from './utils/activePostAudio';
 import {
   resolveSafeNotificationTarget,
   sanitizeActiveTabForMode,
 } from './utils/profileIsolation';
 import { resolveAccountCapabilities } from './utils/accountCapabilities';
+import { AudioBottomSheet } from './components/AudioBottomSheet';
 import { Avatar } from './components/Avatar';
 import { AuthView, type AuthMode } from './components/AuthView';
 import { BusinessPlatformLayout } from './components/BusinessPlatformLayout';
@@ -108,9 +118,9 @@ const BusinessProfileModal = lazy(() =>
     default: m.BusinessProfileModal,
   }))
 );
-const CreatePostModal = lazy(() =>
-  import('./components/CreatePostModal').then((m) => ({
-    default: m.CreatePostModal,
+const CreatePostScreen = lazy(() =>
+  import('./components/CreatePostScreen').then((m) => ({
+    default: m.CreatePostScreen,
   }))
 );
 const IncomingCallModal = lazy(() =>
@@ -201,6 +211,11 @@ const SearchView = lazy(() =>
 const CommentThreadView = lazy(() =>
   import('./components/CommentThreadView').then((m) => ({
     default: m.CommentThreadView,
+  }))
+);
+const MusicDetailView = lazy(() =>
+  import('./components/MusicDetailView').then((m) => ({
+    default: m.MusicDetailView,
   }))
 );
 const AdminApp = lazy(() => import('../admin/AdminApp'));
@@ -376,7 +391,55 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [publicProfileReturnTab, setPublicProfileReturnTab] = useState<
     'feed' | 'connections' | 'profile' | 'messages' | 'marketplace'
   >('feed');
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerInitialMusic, setComposerInitialMusic] = useState<{
+    ref: PostMusicRef;
+    preview: ResolvedMusicTrackAvailable;
+    openClipPicker?: boolean;
+  } | null>(null);
+  const [composerReturnTab, setComposerReturnTab] = useState<TabId>('feed');
+  const [audioSheetPayload, setAudioSheetPayload] =
+    useState<OpenMusicDetailPayload | null>(null);
+  const openComposerRoute = (options?: {
+    mode?: 'text' | 'voice';
+    panel?: 'gallery';
+    music?: {
+      ref: PostMusicRef;
+      preview: ResolvedMusicTrackAvailable;
+      openClipPicker?: boolean;
+    } | null;
+  }) => {
+    stopAllActivePostAudio();
+    if (activeTab !== 'create') {
+      setComposerReturnTab(activeTab);
+    }
+    setComposerInitialMusic(options?.music ?? null);
+    const params = new URLSearchParams();
+    if (options?.mode === 'voice') {
+      params.set('mode', 'voice');
+    }
+    if (options?.panel === 'gallery') {
+      params.set('panel', 'gallery');
+    }
+    const qs = params.toString();
+    setActiveTab('create');
+    navigateToPath(qs ? `/create?${qs}` : '/create');
+  };
+  const closeComposerRoute = () => {
+    setComposerInitialMusic(null);
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      window.history.back();
+    } else {
+      selectWorkspaceTab(composerReturnTab === 'create' ? 'feed' : composerReturnTab);
+    }
+  };
+  const openComposerWithAudio = (
+    ref: PostMusicRef,
+    preview: ResolvedMusicTrackAvailable
+  ) => {
+    openComposerRoute({
+      music: { ref, preview, openClipPicker: true },
+    });
+  };
   const [podcastLauncherOpen, setPodcastLauncherOpen] = useState(false);
   const [podcastLauncherMode, setPodcastLauncherMode] =
     useState<PodcastLauncherMode>('create');
@@ -464,6 +527,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [selectedCommentPostId, setSelectedCommentPostId] = useState<string | null>(null);
   const [selectedCommentHighlight, setSelectedCommentHighlight] = useState<string | null>(null);
+  const [selectedMusicTrackId, setSelectedMusicTrackId] = useState<string | null>(null);
+  const [selectedMusicFallback, setSelectedMusicFallback] =
+    useState<OpenMusicDetailPayload | null>(null);
   const [addStoryOpen, setAddStoryOpen] = useState(false);
   const [storyBusinessTarget, setStoryBusinessTarget] =
     useState<BusinessProfile | null>(null);
@@ -590,6 +656,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   };
 
   useEffect(() => {
+    stopAllActivePostAudio();
     if (activeTab === 'notifications') {
       store.dismissToast();
     }
@@ -597,6 +664,67 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       setIsMarketplaceCheckoutOpen(false);
     }
   }, [activeTab]);
+
+  // Global background / Android Capacitor App pause / popstate cleanup for post music
+  useEffect(() => {
+    return subscribePostAudioLifecycleStops();
+  }, []);
+
+  // Keep global post music autoplay preference aligned with user's media autoplay & data saver settings
+  useEffect(() => {
+    const syncAutoplayPref = () => {
+      const conn =
+        typeof navigator !== 'undefined'
+          ? (
+              navigator as Navigator & {
+                connection?: {
+                  type?: string;
+                  effectiveType?: string;
+                  saveData?: boolean;
+                  addEventListener?: (e: string, cb: () => void) => void;
+                  removeEventListener?: (e: string, cb: () => void) => void;
+                };
+              }
+            ).connection
+          : undefined;
+      setPostMusicAutoplayAllowed(
+        shouldAutoplayVideo({
+          dataSaver: Boolean(store.privateSettings.dataSaver),
+          videoAutoplay: normalizeVideoAutoplay(store.privateSettings.videoAutoplay),
+          connectionType: conn?.type || null,
+          effectiveType: conn?.effectiveType || null,
+          systemSaveData: Boolean(conn?.saveData),
+        })
+      );
+    };
+    syncAutoplayPref();
+    const conn =
+      typeof navigator !== 'undefined'
+        ? (
+            navigator as Navigator & {
+              connection?: {
+                addEventListener?: (e: string, cb: () => void) => void;
+                removeEventListener?: (e: string, cb: () => void) => void;
+              };
+            }
+          ).connection
+        : undefined;
+    conn?.addEventListener?.('change', syncAutoplayPref);
+    return () => {
+      conn?.removeEventListener?.('change', syncAutoplayPref);
+    };
+  }, [store.privateSettings.dataSaver, store.privateSettings.videoAutoplay]);
+
+  // Stop & reset any playing post music when navigating between post details/music details or when calls, rooms, or stories take audio focus
+  useEffect(() => {
+    stopAllActivePostAudio();
+  }, [selectedCommentPostId, selectedMusicTrackId]);
+
+  useEffect(() => {
+    if (store.callSession || store.incomingCallInvite || podcast.activeRoom || activeStoryAuthorId) {
+      stopAllActivePostAudio();
+    }
+  }, [store.callSession, store.incomingCallInvite, podcast.activeRoom, activeStoryAuthorId]);
 
   const verifiedUidSet = useMemo(() => {
     const set = new Set<string>();
@@ -892,6 +1020,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     if (routeAccess.postId !== undefined) {
       setSelectedCommentPostId(routeAccess.postId || null);
     }
+    if (routeAccess.musicTrackId !== undefined) {
+      setSelectedMusicTrackId(routeAccess.musicTrackId || null);
+    }
     if (routeAccess.tab === 'search') {
       const q = params.get('q');
       if (q !== null) {
@@ -910,6 +1041,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     activeBusinessProfile,
     isBusinessMode,
     routeAccess.businessSlug,
+    routeAccess.musicTrackId,
     routeAccess.postId,
     routeAccess.productId,
     routeAccess.redirectedFromPersonalRoute,
@@ -933,7 +1065,6 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     setSelectedPublicProfile(null);
     setConnectionsOwner(null);
     setRemoteOtherConnections(null);
-    setComposerOpen(false);
     setAddStoryOpen(false);
     setActiveStoryAuthorId(null);
     setBusinessModalOpen(false);
@@ -945,14 +1076,22 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       return;
     }
 
+    const preserveCreateRoute =
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/create' || window.location.pathname === '/create/');
+
     if (isBusinessMode && activeBusinessProfile) {
       setSelectedBusinessSlug(activeBusinessProfile.slug);
-      setActiveTab('feed');
-      navigateToPath('/feed', true);
+      if (!preserveCreateRoute) {
+        setActiveTab('feed');
+        navigateToPath('/feed', true);
+      }
     } else {
       setSelectedBusinessSlug(null);
-      setActiveTab('feed');
-      navigateToPath('/feed', true);
+      if (!preserveCreateRoute) {
+        setActiveTab('feed');
+        navigateToPath('/feed', true);
+      }
     }
   }, [activeBusinessProfile, isBusinessMode, store.isAuthorized, switchEpoch]);
 
@@ -996,6 +1135,42 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     setActiveTab('post-comments');
     navigateToPath(`/post/${clean}/comments`);
   };
+
+  const openMusicDetailRoute = (
+    trackId: string,
+    fallback?: OpenMusicDetailPayload | null
+  ) => {
+    const clean = trackId.trim();
+    if (!clean) return;
+    stopAllActivePostAudio();
+    setSelectedMusicTrackId(clean);
+    setSelectedMusicFallback(fallback || null);
+    setActiveTab('music-detail');
+    navigateToPath(`/audio/${encodeURIComponent(clean)}`);
+  };
+
+  const openMusicDetailRouteRef = useRef(openMusicDetailRoute);
+  openMusicDetailRouteRef.current = openMusicDetailRoute;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOpenMusicDetail = (event: Event) => {
+      const detail = (event as CustomEvent<OpenMusicDetailPayload>).detail;
+      if (!detail?.trackId) return;
+      openMusicDetailRouteRef.current(detail.trackId, detail);
+    };
+    const handleOpenAudioSheet = (event: Event) => {
+      const detail = (event as CustomEvent<OpenMusicDetailPayload>).detail;
+      if (!detail?.trackId) return;
+      setAudioSheetPayload(detail);
+    };
+    window.addEventListener(OPEN_MUSIC_DETAIL_EVENT, handleOpenMusicDetail);
+    window.addEventListener(OPEN_AUDIO_SHEET_EVENT, handleOpenAudioSheet);
+    return () => {
+      window.removeEventListener(OPEN_MUSIC_DETAIL_EVENT, handleOpenMusicDetail);
+      window.removeEventListener(OPEN_AUDIO_SHEET_EVENT, handleOpenAudioSheet);
+    };
+  }, []);
 
   const handleOpenActivityNotification = (notif: ActivityNotificationItem) => {
     if (notif.isAnnouncement) return;
@@ -1321,7 +1496,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       setSelectedBusinessSlug(null);
       setConnectionsOwner(null);
       setRemoteOtherConnections(null);
-      setComposerOpen(false);
+      setComposerInitialMusic(null);
       setAddStoryOpen(false);
       setActiveStoryAuthorId(null);
       setBusinessModalOpen(false);
@@ -2206,7 +2381,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               categories={store.categories}
               searchQuery={feedSearchQuery}
               onSearchQueryChange={setFeedSearchQuery}
-              onOpenComposer={() => setComposerOpen(true)}
+              onOpenComposer={(options) => openComposerRoute(options)}
               onOpenStory={(group) => setActiveStoryAuthorId(group.authorId)}
               onOpenAddStory={() => {
                 setStoryBusinessTarget(
@@ -2351,6 +2526,63 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               />
             </Suspense>
           )}
+
+          {effectiveBusinessTab === 'music-detail' && selectedMusicTrackId && (
+            <Suspense fallback={<RouteSkeleton variant="feed" />}>
+              <MusicDetailView
+                trackId={selectedMusicTrackId}
+                fallback={selectedMusicFallback}
+                posts={visiblePosts}
+                onBack={() => {
+                  if (typeof window !== 'undefined' && window.history.length > 1) {
+                    window.history.back();
+                  } else {
+                    selectWorkspaceTab('feed');
+                  }
+                }}
+                onOpenPost={(post) => openPostCommentsRoute(post.id)}
+                onOpenArtist={(track) => openSearchRoute(track.artist)}
+                onUseAudio={openComposerWithAudio}
+              />
+            </Suspense>
+          )}
+
+          {effectiveBusinessTab === 'create' && (() => {
+            const createParams = new URLSearchParams(routeLocation.search || '');
+            const initialMode = createParams.get('mode') === 'voice' ? 'voice' : 'text';
+            const initialPanel = createParams.get('panel') === 'gallery' ? 'gallery' : null;
+            return (
+              <Suspense fallback={<RouteSkeleton variant="generic" />}>
+                <CreatePostScreen
+                  profile={store.profile}
+                  activeBusinessProfile={
+                    accountCapabilities.business.publishBusinessPost
+                      ? activeBusinessProfile
+                      : null
+                  }
+                  canPublishAsBusiness={accountCapabilities.business.publishBusinessPost}
+                  communityUsers={store.communityUsers}
+                  savedHashtags={store.savedHashtags}
+                  categories={store.categories}
+                  voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}
+                  initialMode={initialMode}
+                  initialPanel={initialPanel}
+                  initialMusic={composerInitialMusic}
+                  onSaveHashtag={store.saveHashtag}
+                  onBack={closeComposerRoute}
+                  onCreatePost={async (caption, category, imageUrl, extra) => {
+                    await store.createPost(caption, category, imageUrl, extra);
+                    setComposerInitialMusic(null);
+                    if (composerReturnTab === 'profile' || composerReturnTab === 'business-profile') {
+                      selectWorkspaceTab(composerReturnTab);
+                    } else {
+                      selectWorkspaceTab('feed');
+                    }
+                  }}
+                />
+              </Suspense>
+            );
+          })()}
 
           {effectiveBusinessTab === 'marketplace' && (() => {
             const mktParams = new URLSearchParams(routeLocation.search || '');
@@ -2575,7 +2807,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   setBusinessModalOpen(true);
                 }}
                 onCreateBusinessPost={() => {
-                  setComposerOpen(true);
+                  openComposerRoute({ mode: 'text' });
                 }}
                 onOpenStory={(group) => setActiveStoryAuthorId(group.authorId)}
                 onAddBusinessStory={(bp) => {
@@ -2682,7 +2914,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               categories={store.categories}
               searchQuery={feedSearchQuery}
               onSearchQueryChange={setFeedSearchQuery}
-              onOpenComposer={() => setComposerOpen(true)}
+              onOpenComposer={(options) => openComposerRoute(options)}
               onOpenStory={(group) => setActiveStoryAuthorId(group.authorId)}
               onOpenAddStory={() => {
                 setStoryBusinessTarget(
@@ -2843,6 +3075,71 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             </Suspense>
           )}
 
+          {activeTab === 'music-detail' && selectedMusicTrackId && (
+            <Suspense fallback={<RouteSkeleton variant="feed" />}>
+              <MusicDetailView
+                trackId={selectedMusicTrackId}
+                fallback={selectedMusicFallback}
+                posts={visiblePosts}
+                onBack={() => {
+                  if (typeof window !== 'undefined' && window.history.length > 1) {
+                    window.history.back();
+                  } else {
+                    selectWorkspaceTab('feed');
+                  }
+                }}
+                onOpenPost={(post) => openPostCommentsRoute(post.id)}
+                onOpenArtist={(track) => {
+                  if (track.uploadedBy && track.uploadedBy !== 'system') {
+                    handleOpenPublicProfile(track.uploadedBy);
+                  } else {
+                    openSearchRoute(track.artist);
+                  }
+                }}
+                onUseAudio={openComposerWithAudio}
+              />
+            </Suspense>
+          )}
+
+          {activeTab === 'create' && (() => {
+            const createParams = new URLSearchParams(routeLocation.search || '');
+            const initialMode = createParams.get('mode') === 'voice' ? 'voice' : 'text';
+            const initialPanel = createParams.get('panel') === 'gallery' ? 'gallery' : null;
+            return (
+              <Suspense fallback={<RouteSkeleton variant="generic" />}>
+                <CreatePostScreen
+                  profile={store.profile}
+                  activeBusinessProfile={
+                    isBusinessMode && accountCapabilities.business.publishBusinessPost
+                      ? activeBusinessProfile
+                      : null
+                  }
+                  canPublishAsBusiness={
+                    isBusinessMode && accountCapabilities.business.publishBusinessPost
+                  }
+                  communityUsers={store.communityUsers}
+                  savedHashtags={store.savedHashtags}
+                  categories={store.categories}
+                  voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}
+                  initialMode={initialMode}
+                  initialPanel={initialPanel}
+                  initialMusic={composerInitialMusic}
+                  onSaveHashtag={store.saveHashtag}
+                  onBack={closeComposerRoute}
+                  onCreatePost={async (caption, category, imageUrl, extra) => {
+                    await store.createPost(caption, category, imageUrl, extra);
+                    setComposerInitialMusic(null);
+                    if (composerReturnTab === 'profile' || composerReturnTab === 'business-profile') {
+                      selectWorkspaceTab(composerReturnTab);
+                    } else {
+                      selectWorkspaceTab('feed');
+                    }
+                  }}
+                />
+              </Suspense>
+            );
+          })()}
+
           {activeTab === 'business-profile' && selectedBusinessSlug && (
             <Suspense fallback={<RouteSkeleton variant="profile" />}>
               <BusinessProfilePage
@@ -2894,7 +3191,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 }}
                 onCreateBusinessPost={(bp) => {
                   switchToBusiness(bp.id);
-                  setComposerOpen(true);
+                  openComposerRoute({ mode: 'text' });
                 }}
                 onOpenStory={(group) => setActiveStoryAuthorId(group.authorId)}
                 onAddBusinessStory={(bp) => {
@@ -3355,7 +3652,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                     setBusinessModalOpen(true);
                   }}
                   onCreateBusinessPost={() => {
-                    setComposerOpen(true);
+                    openComposerRoute({ mode: 'text' });
                   }}
                   onOpenStory={(group) => setActiveStoryAuthorId(group.authorId)}
                   onAddBusinessStory={(bp) => {
@@ -3599,36 +3896,19 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   return (
     <>
       {renderAuthenticatedWorkspaceShell()}
-      {composerOpen && (
-        <Suspense fallback={null}>
-          <CreatePostModal
-            open={composerOpen}
-            profile={store.profile}
-            activeBusinessProfile={
-              isBusinessMode && accountCapabilities.business.publishBusinessPost
-                ? activeBusinessProfile
-                : null
-            }
-            canPublishAsBusiness={
-              isBusinessMode && accountCapabilities.business.publishBusinessPost
-            }
-            communityUsers={store.communityUsers}
-            savedHashtags={store.savedHashtags}
-            categories={store.categories}
-            voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}
-            onSaveHashtag={store.saveHashtag}
-            onClose={() => setComposerOpen(false)}
-            onCreatePost={async (caption, category, imageUrl, extra) => {
-              await store.createPost(caption, category, imageUrl, extra);
-              if (activeTab === 'profile' || activeTab === 'business-profile') {
-                selectWorkspaceTab(activeTab);
-              } else {
-                selectWorkspaceTab('feed');
-              }
-            }}
-          />
-        </Suspense>
-      )}
+
+      <AudioBottomSheet
+        payload={audioSheetPayload}
+        onClose={() => setAudioSheetPayload(null)}
+        onOpenArtist={(track) => {
+          if (!isBusinessMode && track.uploadedBy && track.uploadedBy !== 'system') {
+            handleOpenPublicProfile(track.uploadedBy);
+          } else {
+            openSearchRoute(track.artist);
+          }
+        }}
+        onUseAudio={openComposerWithAudio}
+      />
 
       {businessModalOpen && (
         <Suspense fallback={null}>
@@ -3844,8 +4124,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
             isMinimized={podcast.isMinimized}
             hasBottomNav={
               !isMarketplaceCheckoutOpen &&
+              activeTab !== 'create' &&
               activeTab !== 'product-detail' &&
               activeTab !== 'post-comments' &&
+              activeTab !== 'music-detail' &&
               !(activeTab === 'messages' && isChatConversationOpen)
             }
             onMinimize={() => podcast.setIsMinimized(true)}
@@ -3926,8 +4208,10 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
       <OfflineIndicator
         hasBottomNav={
           !isMarketplaceCheckoutOpen &&
+          activeTab !== 'create' &&
           activeTab !== 'product-detail' &&
           activeTab !== 'post-comments' &&
+          activeTab !== 'music-detail' &&
           !(activeTab === 'messages' && isChatConversationOpen)
         }
       />

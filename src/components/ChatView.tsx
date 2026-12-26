@@ -76,6 +76,7 @@ import {
   resolveThreadReadStatus,
   type CuratedGif,
 } from '../utils/socialLogic';
+import { stopAllActivePostAudio } from '../utils/activePostAudio';
 import {
   buildDirectoryTargets,
   buildSenderIdentityOptions,
@@ -204,6 +205,7 @@ function VoiceNoteBubble({
     if (isPlaying) {
       audioRef.current.pause();
     } else {
+      stopAllActivePostAudio();
       audioRef.current.play().catch(() => {});
     }
   };
@@ -220,7 +222,10 @@ function VoiceNoteBubble({
         ref={audioRef}
         src={url}
         preload="metadata"
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          stopAllActivePostAudio();
+          setIsPlaying(true);
+        }}
         onPause={() => setIsPlaying(false)}
         onEnded={() => {
           setIsPlaying(false);
@@ -1363,6 +1368,7 @@ export function ChatView({
       return;
     }
     try {
+      stopAllActivePostAudio();
       const { acquireVoiceNoteStream } = await import('../utils/mediaPermissions');
       const { stream, error } = await acquireVoiceNoteStream();
       if (!stream) {

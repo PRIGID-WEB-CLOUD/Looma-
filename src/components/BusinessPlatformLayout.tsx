@@ -72,7 +72,10 @@ export function BusinessPlatformLayout({
   children,
 }: BusinessPlatformLayoutProps) {
   const isMessagesFullScreen = activeTab === 'messages';
-  const isCommentsFullScreen = activeTab === 'post-comments';
+  const isCommentsFullScreen =
+    activeTab === 'post-comments' ||
+    activeTab === 'music-detail' ||
+    activeTab === 'create';
   const isProductDetailFullScreen = activeTab === 'product-detail';
   const isViewportLockedFullScreen =
     isMessagesFullScreen || isCommentsFullScreen;
@@ -141,7 +144,7 @@ export function BusinessPlatformLayout({
         <PullToRefreshIndicator state={pullState} />
       )}
 
-      {maintenanceMode && (
+      {activeTab !== 'create' && maintenanceMode && (
         <div className="max-w-7xl w-full mx-auto px-4 md:px-6 pt-3.5 shrink-0">
           <div
             role="status"

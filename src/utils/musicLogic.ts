@@ -1,12 +1,22 @@
 import type {
   AttachedMusicTrack,
+  CountryAvailability,
   MusicFilterOptions,
-  MusicGenre,
-  MusicMood,
   MusicTrack,
+  MusicTrackCredits,
   MusicUploadPayload,
+  PostMusicRef,
+} from '../types/music';
+import {
+  MAX_COUNTRY_CODES,
+  MAX_POST_CLIP_SECONDS,
+  MIN_POST_CLIP_SECONDS,
 } from '../types/music';
 
+/**
+ * Legacy starter tracks kept strictly for backward compatibility and preview.
+ * All NEW uploads enter `status: 'pending'` and require admin approval in Looma Admin.
+ */
 export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
   {
     id: 'track-afro-lagos-groove',
@@ -18,12 +28,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 168,
     bpm: 108,
     coverUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/682/682129_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
     clipStartSeconds: 15,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: true,
     isFeatured: true,
     playCount: 14200,
+    useCount: 380,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714000000000,
@@ -39,12 +54,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 210,
     bpm: 112,
     coverUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/648/648358_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
     clipStartSeconds: 30,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: true,
     isFeatured: true,
     playCount: 28900,
+    useCount: 740,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714100000000,
@@ -60,12 +80,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 145,
     bpm: 82,
     coverUrl: 'https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/612/612095_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
     clipStartSeconds: 0,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: true,
     isFeatured: false,
     playCount: 19500,
+    useCount: 510,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714200000000,
@@ -81,12 +106,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 192,
     bpm: 96,
     coverUrl: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/615/615694_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3',
     clipStartSeconds: 45,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: false,
     isFeatured: true,
     playCount: 9400,
+    useCount: 190,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714300000000,
@@ -102,12 +132,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 176,
     bpm: 124,
     coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/659/659614_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3',
     clipStartSeconds: 20,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: true,
     isFeatured: false,
     playCount: 31200,
+    useCount: 620,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714400000000,
@@ -123,12 +158,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 158,
     bpm: 78,
     coverUrl: 'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/580/580193_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3',
     clipStartSeconds: 10,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: false,
     isFeatured: false,
     playCount: 6800,
+    useCount: 145,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714500000000,
@@ -144,12 +184,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 240,
     bpm: 88,
     coverUrl: 'https://images.unsplash.com/photo-1519741497674-611481863552?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/568/568340_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-7.mp3',
     clipStartSeconds: 60,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: false,
     isFeatured: true,
     playCount: 11400,
+    useCount: 280,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714600000000,
@@ -165,12 +210,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 185,
     bpm: 140,
     coverUrl: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/682/682129_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3',
     clipStartSeconds: 15,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: true,
     isFeatured: false,
     playCount: 22100,
+    useCount: 410,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714700000000,
@@ -186,12 +236,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 205,
     bpm: 128,
     coverUrl: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/659/659614_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-9.mp3',
     clipStartSeconds: 28,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: false,
     isFeatured: false,
     playCount: 8900,
+    useCount: 160,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714800000000,
@@ -207,12 +262,17 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
     durationSeconds: 160,
     bpm: 75,
     coverUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=600&auto=format&fit=crop&q=80',
-    audioUrl: 'https://cdn.freesound.org/previews/612/612095_11861866-lq.mp3',
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-10.mp3',
     clipStartSeconds: 5,
-    clipDurationSeconds: 15,
+    clipDurationSeconds: 30,
+    countryAvailability: { mode: 'worldwide', countryCodes: [] },
+    rightsConfirmed: true,
+    status: 'approved',
+    isLegacy: true,
     isTrending: false,
     isFeatured: true,
     playCount: 13500,
+    useCount: 230,
     uploadedBy: 'system',
     uploaderName: 'Looma Editorial',
     createdAtMs: 1714900000000,
@@ -220,11 +280,100 @@ export const STARTER_MUSIC_TRACKS: MusicTrack[] = [
   },
 ];
 
+export function normalizeIsoCountryCode(code: string | undefined | null): string {
+  const cleaned = String(code || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(cleaned) && cleaned !== 'XX' && cleaned !== 'T1') {
+    return cleaned;
+  }
+  return '';
+}
+
+export function normalizeCountryCodes(codes: string[] | undefined): string[] {
+  if (!Array.isArray(codes)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of codes) {
+    const code = normalizeIsoCountryCode(raw);
+    if (code && !seen.has(code)) {
+      seen.add(code);
+      out.push(code);
+      if (out.length >= MAX_COUNTRY_CODES) break;
+    }
+  }
+  return out;
+}
+
+export function isTrackAvailableInCountry(
+  availability: CountryAvailability | undefined | null,
+  visitorCountryCode: string | undefined | null
+): boolean {
+  if (!availability || availability.mode === 'worldwide') return true;
+  const visitor = normalizeIsoCountryCode(visitorCountryCode);
+  const codes = normalizeCountryCodes(availability.countryCodes);
+
+  if (availability.mode === 'allow') {
+    if (!visitor) return false;
+    return codes.includes(visitor);
+  }
+  if (availability.mode === 'block') {
+    if (!visitor) return true;
+    return !codes.includes(visitor);
+  }
+  return true;
+}
+
+export function validateCountryAvailability(
+  availability: CountryAvailability | undefined
+): { valid: boolean; error?: string } {
+  if (!availability || availability.mode === 'worldwide') {
+    return { valid: true };
+  }
+  if (availability.mode !== 'allow' && availability.mode !== 'block') {
+    return { valid: false, error: 'Invalid country availability mode.' };
+  }
+  const codes = normalizeCountryCodes(availability.countryCodes);
+  if (codes.length === 0) {
+    return {
+      valid: false,
+      error:
+        availability.mode === 'allow'
+          ? 'Select at least one allowed country.'
+          : 'Select at least one country to block.',
+    };
+  }
+  return { valid: true };
+}
+
+export function formatCountryAvailabilitySummary(
+  availability: CountryAvailability | undefined
+): string {
+  if (!availability || availability.mode === 'worldwide') return 'Worldwide';
+  const count = normalizeCountryCodes(availability.countryCodes).length;
+  if (availability.mode === 'allow') {
+    return `Allowed in ${count} ${count === 1 ? 'country' : 'countries'}`;
+  }
+  return `Blocked in ${count} ${count === 1 ? 'country' : 'countries'}`;
+}
+
+export function computeTrendingScore(track: Pick<MusicTrack, 'useCount' | 'playCount' | 'isFeatured' | 'isTrending'>): number {
+  const uses = Number(track.useCount || 0);
+  const plays = Number(track.playCount || 0);
+  const boost = (track.isTrending ? 500 : 0) + (track.isFeatured ? 150 : 0);
+  return uses * 10 + plays + boost;
+}
+
 export function formatTrackDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function formatClipRange(startSeconds: number, endSeconds: number): string {
+  const start = Math.max(0, Math.round(startSeconds || 0));
+  const end = Math.max(start, Math.round(endSeconds || 0));
+  const len = end - start;
+  return `${formatTrackDuration(start)}–${formatTrackDuration(end)} (${len}s)`;
 }
 
 export function formatPlayCount(count: number): string {
@@ -235,7 +384,19 @@ export function formatPlayCount(count: number): string {
   if (count >= 1_000) {
     return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K plays`;
   }
-  return `${count} plays`;
+  return `${count} ${count === 1 ? 'play' : 'plays'}`;
+}
+
+export function formatUseCount(count: number | undefined): string {
+  const val = Number(count || 0);
+  if (val <= 0) return '0 uses';
+  if (val >= 1_000_000) {
+    return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M uses`;
+  }
+  if (val >= 1_000) {
+    return `${(val / 1_000).toFixed(1).replace(/\.0$/, '')}K uses`;
+  }
+  return `${val} ${val === 1 ? 'use' : 'uses'}`;
 }
 
 export function sanitizeClipWindow(
@@ -252,6 +413,88 @@ export function sanitizeClipWindow(
   return { clipStartSeconds: start, clipDurationSeconds: dur };
 }
 
+/**
+ * Clamp and normalize a post music reference to strictly 15–60 seconds
+ * (or the full track duration if the song itself is shorter than 15s).
+ */
+export function sanitizePostMusicRef(
+  trackId: string,
+  startSeconds: number,
+  endSeconds: number,
+  trackTotalSeconds: number
+): PostMusicRef {
+  const total = Math.max(1, Math.round(trackTotalSeconds || MAX_POST_CLIP_SECONDS));
+  const minLen = Math.min(MIN_POST_CLIP_SECONDS, total);
+  const maxLen = Math.min(MAX_POST_CLIP_SECONDS, total);
+
+  let start = Math.max(0, Math.round(Number.isFinite(startSeconds) ? startSeconds : 0));
+  let end = Math.round(Number.isFinite(endSeconds) ? endSeconds : start + Math.min(30, maxLen));
+
+  let length = end - start;
+  if (length < minLen) length = minLen;
+  if (length > maxLen) length = maxLen;
+
+  if (start + length > total) {
+    start = Math.max(0, total - length);
+  }
+  end = Math.min(total, start + length);
+
+  return {
+    trackId: String(trackId || '').trim(),
+    clipStartSeconds: start,
+    clipEndSeconds: end,
+  };
+}
+
+export function validatePostMusicRef(
+  ref: unknown,
+  trackDurationSeconds?: number
+): { valid: boolean; error?: string } {
+  if (!ref || typeof ref !== 'object') {
+    return { valid: false, error: 'Invalid music reference.' };
+  }
+  const r = ref as Partial<PostMusicRef>;
+  if (typeof r.trackId !== 'string' || !r.trackId.trim()) {
+    return { valid: false, error: 'Music track ID is required.' };
+  }
+  if (typeof r.clipStartSeconds !== 'number' || !Number.isFinite(r.clipStartSeconds) || r.clipStartSeconds < 0) {
+    return { valid: false, error: 'Clip start time must be 0 or greater.' };
+  }
+  if (typeof r.clipEndSeconds !== 'number' || !Number.isFinite(r.clipEndSeconds) || r.clipEndSeconds <= r.clipStartSeconds) {
+    return { valid: false, error: 'Clip end time must be after clip start time.' };
+  }
+  const len = r.clipEndSeconds - r.clipStartSeconds;
+  const maxAllowed = MAX_POST_CLIP_SECONDS;
+  const minAllowed =
+    trackDurationSeconds && trackDurationSeconds < MIN_POST_CLIP_SECONDS
+      ? Math.max(1, Math.floor(trackDurationSeconds))
+      : MIN_POST_CLIP_SECONDS;
+
+  if (len < minAllowed) {
+    return { valid: false, error: `Clip must be at least ${minAllowed} seconds.` };
+  }
+  if (len > maxAllowed) {
+    return { valid: false, error: `Clip cannot exceed ${maxAllowed} seconds.` };
+  }
+  if (trackDurationSeconds && r.clipEndSeconds > trackDurationSeconds + 1) {
+    return { valid: false, error: 'Clip exceeds the track length.' };
+  }
+  return { valid: true };
+}
+
+export function sanitizeMusicCredits(
+  credits: MusicTrackCredits | undefined
+): MusicTrackCredits | undefined {
+  if (!credits) return undefined;
+  const cleaned: MusicTrackCredits = {};
+  if (credits.composers?.trim()) cleaned.composers = credits.composers.trim().slice(0, 200);
+  if (credits.producers?.trim()) cleaned.producers = credits.producers.trim().slice(0, 200);
+  if (credits.performers?.trim()) cleaned.performers = credits.performers.trim().slice(0, 200);
+  if (credits.isrc?.trim()) cleaned.isrc = credits.isrc.trim().toUpperCase().slice(0, 32);
+  if (credits.labelName?.trim()) cleaned.labelName = credits.labelName.trim().slice(0, 120);
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+}
+
 export function filterMusicTracks(
   tracks: MusicTrack[],
   options: MusicFilterOptions = {}
@@ -259,13 +502,27 @@ export function filterMusicTracks(
   const query = (options.query || '').trim().toLowerCase();
   const genre = options.genre && options.genre !== 'All' ? options.genre : null;
   const mood = options.mood && options.mood !== 'All' ? options.mood : null;
+  const status = options.status && options.status !== 'All' ? options.status : null;
+  const onlyApproved = Boolean(options.onlyApproved);
   const onlyTrending = Boolean(options.onlyTrending);
   const sortBy = options.sortBy || 'trending';
 
-  let filtered = tracks.filter((t) => {
+  const filtered = tracks.filter((t) => {
+    const effectiveStatus = t.status || (t.isLegacy ? 'approved' : 'pending');
+    if (onlyApproved && effectiveStatus !== 'approved') return false;
+    if (status && effectiveStatus !== status) return false;
+    if (options.accountId && t.accountId !== options.accountId) return false;
+    if (options.artistId && t.artistId !== options.artistId) return false;
+    if (options.albumId && t.albumId !== options.albumId) return false;
     if (genre && t.genre !== genre) return false;
     if (mood && t.mood !== mood) return false;
-    if (onlyTrending && !t.isTrending) return false;
+    if (onlyTrending && !t.isTrending && computeTrendingScore(t) < 200) return false;
+    if (
+      options.countryCode &&
+      !isTrackAvailableInCountry(t.countryAvailability, options.countryCode)
+    ) {
+      return false;
+    }
 
     if (query) {
       const matchTitle = t.title.toLowerCase().includes(query);
@@ -273,7 +530,15 @@ export function filterMusicTracks(
       const matchAlbum = (t.album || '').toLowerCase().includes(query);
       const matchGenre = t.genre.toLowerCase().includes(query);
       const matchMood = (t.mood || '').toLowerCase().includes(query);
-      return matchTitle || matchArtist || matchAlbum || matchGenre || matchMood;
+      const matchCredits = [
+        t.credits?.composers,
+        t.credits?.producers,
+        t.credits?.performers,
+        t.credits?.isrc,
+      ]
+        .filter(Boolean)
+        .some((field) => field!.toLowerCase().includes(query));
+      return matchTitle || matchArtist || matchAlbum || matchGenre || matchMood || matchCredits;
     }
     return true;
   });
@@ -282,23 +547,22 @@ export function filterMusicTracks(
     if (sortBy === 'plays') {
       return (b.playCount || 0) - (a.playCount || 0);
     }
+    if (sortBy === 'uses') {
+      return (b.useCount || 0) - (a.useCount || 0);
+    }
     if (sortBy === 'latest') {
       return (b.createdAtMs || 0) - (a.createdAtMs || 0);
     }
     if (sortBy === 'title') {
       return a.title.localeCompare(b.title);
     }
-    // Default 'trending': featured/trending first, then play count
-    if (a.isTrending && !b.isTrending) return -1;
-    if (!a.isTrending && b.isTrending) return 1;
-    if (a.isFeatured && !b.isFeatured) return -1;
-    if (!a.isFeatured && b.isFeatured) return 1;
-    return (b.playCount || 0) - (a.playCount || 0);
+    return computeTrendingScore(b) - computeTrendingScore(a);
   });
 }
 
 export function validateMusicTrackPayload(
-  payload: Partial<MusicUploadPayload>
+  payload: Partial<MusicUploadPayload>,
+  options: { requireRightsConfirmation?: boolean } = { requireRightsConfirmation: true }
 ): { valid: boolean; error?: string } {
   if (!payload.title || !payload.title.trim()) {
     return { valid: false, error: 'Song title is required.' };
@@ -325,6 +589,16 @@ export function validateMusicTrackPayload(
   if (!Number.isFinite(duration) || duration <= 0) {
     return { valid: false, error: 'Valid duration is required.' };
   }
+  const countryCheck = validateCountryAvailability(payload.countryAvailability);
+  if (!countryCheck.valid) {
+    return countryCheck;
+  }
+  if (options.requireRightsConfirmation && payload.rightsConfirmed !== true) {
+    return {
+      valid: false,
+      error: 'You must confirm that you own or control the rights to upload this song.',
+    };
+  }
   return { valid: true };
 }
 
@@ -346,10 +620,10 @@ export function createAttachedMusicTrack(
     trackId: track.id,
     title: track.title,
     artist: track.artist,
-    album: track.album,
+    ...(track.album ? { album: track.album } : {}),
     coverUrl: track.coverUrl,
     audioUrl: track.audioUrl,
-    genre: track.genre,
+    ...(track.genre ? { genre: track.genre } : {}),
     clipStartSeconds: sanitized.clipStartSeconds,
     clipDurationSeconds: sanitized.clipDurationSeconds,
     stickerStyle: options?.stickerStyle || 'vinyl',
@@ -357,8 +631,8 @@ export function createAttachedMusicTrack(
 }
 
 /**
- * Generate a deterministic array of simulated equalizer/waveform amplitudes (0.15 - 1.0)
- * based on the track title and ID for visual waveform rendering.
+ * Generate a deterministic array of simulated equalizer/waveform amplitudes (0.2 - 1.0)
+ * based on the track seed for visual waveform rendering.
  */
 export function generateWaveformPattern(seed: string, barCount = 24): number[] {
   let hash = 0;
@@ -369,7 +643,6 @@ export function generateWaveformPattern(seed: string, barCount = 24): number[] {
   const result: number[] = [];
   for (let i = 0; i < barCount; i++) {
     const pseudo = Math.abs(Math.sin((hash + i * 37) * 0.123));
-    // Scale between 0.2 and 1.0 with natural rhythm
     const val = 0.2 + pseudo * 0.8;
     result.push(Number(val.toFixed(2)));
   }

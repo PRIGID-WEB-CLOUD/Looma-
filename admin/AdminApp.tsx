@@ -32,6 +32,8 @@ import {
 } from '../src/services/firebase';
 import { uploadMediaToCloudflareR2 } from '../src/services/storage';
 import { emitBusinessNotification } from '../src/services/businessProfiles';
+import { fetchAdminMusicTracks, reviewMusicTrack } from '../src/services/music';
+import type { MusicTrack, MusicTrackStatus } from '../src/types/music';
 import {
   deleteAdminPostgresOrder,
   deleteMarketplaceOrderAdmin,
@@ -309,6 +311,8 @@ function AdminAppInner(_props: AdminAppProps) {
   );
   const [monetizationLedgerLoading, setMonetizationLedgerLoading] = useState(false);
   const [monetizationLedgerError, setMonetizationLedgerError] = useState<string | null>(null);
+  const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
+  const [musicTracksLoading, setMusicTracksLoading] = useState(false);
 
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthProbes, setHealthProbes] = useState<SystemHealthProbe[]>(() => [
@@ -678,6 +682,7 @@ function AdminAppInner(_props: AdminAppProps) {
       setMarketplaceStores([]);
       setMarketplaceProducts([]);
       setMarketplaceOrders([]);
+      setMusicTracks([]);
       setR2Objects([]);
       setR2TotalBytes(0);
       setR2Error(null);
@@ -1333,6 +1338,15 @@ function AdminAppInner(_props: AdminAppProps) {
       )
     );
 
+    setMusicTracksLoading(true);
+    void fetchAdminMusicTracks()
+      .then((items) => {
+        clearSyncError('musicTracks');
+        setMusicTracks(items);
+      })
+      .catch((err) => reportSyncError(err, 'musicTracks'))
+      .finally(() => setMusicTracksLoading(false));
+
     return () => {
       for (const unsub of unsubs) unsub();
     };
@@ -1345,6 +1359,19 @@ function AdminAppInner(_props: AdminAppProps) {
     reportSyncError,
     runHealthProbes,
   ]);
+
+  const handleRefreshMusicTracks = useCallback(async () => {
+    setMusicTracksLoading(true);
+    try {
+      const items = await fetchAdminMusicTracks();
+      clearSyncError('musicTracks');
+      setMusicTracks(items);
+    } catch (err) {
+      reportSyncError(err, 'musicTracks');
+    } finally {
+      setMusicTracksLoading(false);
+    }
+  }, [clearSyncError, reportSyncError]);
 
   const recordAudit = useCallback(
     async (action: string, targetType: string, targetId: string, summary: string) => {
@@ -3546,6 +3573,52 @@ function AdminAppInner(_props: AdminAppProps) {
     [communityUsers, currentProfile, verificationRequests]
   );
 
+  const handleReviewMusicTrack = useCallback(
+    async (
+      trackId: string,
+      decision: {
+        status: MusicTrackStatus;
+        reviewNote?: string;
+        isTrending?: boolean;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        await reviewMusicTrack(trackId, decision);
+        setMusicTracks((prev) =>
+          prev.map((t) =>
+            t.id === trackId
+              ? {
+                  ...t,
+                  status: decision.status,
+                  reviewNote: decision.reviewNote?.trim() || undefined,
+                  isTrending:
+                    decision.isTrending !== undefined ? decision.isTrending : t.isTrending,
+                  reviewedBy: firebaseUser?.uid,
+                  reviewedAtMs: Date.now(),
+                  updatedAtMs: Date.now(),
+                }
+              : t
+          )
+        );
+        await recordAudit(
+          `music.${decision.status}`,
+          'musicTrack',
+          trackId,
+          `Set music track ${trackId} status to ${decision.status}${
+            decision.reviewNote ? ` (${decision.reviewNote})` : ''
+          }`
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to review music track.',
+        };
+      }
+    },
+    [firebaseUser?.uid, recordAudit]
+  );
+
   return (
     <AdminView
       theme={theme}
@@ -3667,6 +3740,10 @@ function AdminAppInner(_props: AdminAppProps) {
       monetizationLedgerError={monetizationLedgerError}
       onRefreshMonetizationLedger={handleRefreshMonetizationLedger}
       onSaveMonetizationConfig={handleSaveMonetizationConfig}
+      musicTracks={musicTracks}
+      musicTracksLoading={musicTracksLoading}
+      onRefreshMusicTracks={handleRefreshMusicTracks}
+      onReviewMusicTrack={handleReviewMusicTrack}
     />
   );
 }

@@ -25,6 +25,7 @@ export interface RouteAccessResolution {
   businessSlug?: string | null;
   productId?: string | null;
   postId?: string | null;
+  musicTrackId?: string | null;
   blockedPath?: string | null;
   blockedResourceLabel?: string | null;
   protectedNotice?: string | null;
@@ -44,6 +45,8 @@ const TAB_PATH_MAP: Record<ProtectedWorkspaceTab, string> = {
   'product-detail': '/marketplace',
   search: '/search',
   'post-comments': '/feed',
+  'music-detail': '/feed',
+  create: '/create',
   'business-workspace': '/business-workspace',
 };
 
@@ -55,6 +58,7 @@ const PROTECTED_TAB_BY_PATH: Record<string, { tab: ProtectedWorkspaceTab; label:
   '/profile': { tab: 'profile', label: 'Member profile' },
   '/settings': { tab: 'settings', label: 'Settings' },
   '/search': { tab: 'search', label: 'Search' },
+  '/create': { tab: 'create', label: 'Create post' },
   '/business-workspace': { tab: 'business-workspace', label: 'Business workspace' },
 };
 
@@ -82,6 +86,12 @@ export function parseBusinessSlugFromPath(pathname: string): string | null {
 export function parsePostCommentsRoute(pathname: string): string | null {
   const rawClean = (pathname || '/').split('?')[0].trim().replace(/\/+$/, '') || '/';
   const match = rawClean.match(/^\/post\/([a-zA-Z0-9_-]+)\/comments$/i);
+  return match?.[1] || null;
+}
+
+export function parseMusicDetailRoute(pathname: string): string | null {
+  const rawClean = (pathname || '/').split('?')[0].trim().replace(/\/+$/, '') || '/';
+  const match = rawClean.match(/^\/(?:audio|music)\/([a-zA-Z0-9_-]+)$/i);
   return match?.[1] || null;
 }
 
@@ -127,6 +137,14 @@ export function parseProtectedWorkspacePath(
       canonicalPath: `/post/${postCommentId}/comments`,
     };
   }
+  const musicTrackId = parseMusicDetailRoute(pathname);
+  if (musicTrackId) {
+    return {
+      tab: 'music-detail',
+      label: 'Audio',
+      canonicalPath: `/audio/${musicTrackId}`,
+    };
+  }
   const match = PROTECTED_TAB_BY_PATH[normalized];
   if (!match) return null;
   return {
@@ -163,7 +181,11 @@ export function buildAuthModeUrl(mode: AuthMode, currentSearch = ''): string {
 }
 
 export function buildProtectedRedirectNotice(resourceLabel: string): string {
-  const isSingular = resourceLabel === 'Member profile' || resourceLabel === 'Search' || resourceLabel === 'Business workspace';
+  const isSingular =
+    resourceLabel === 'Member profile' ||
+    resourceLabel === 'Search' ||
+    resourceLabel === 'Business workspace' ||
+    resourceLabel === 'Create post';
   const verb = isSingular ? 'is' : 'are';
   return `Protected Workspace Access: ${resourceLabel} ${verb} restricted to authenticated members from the auth page.`;
 }
@@ -209,6 +231,7 @@ export function resolveRouteAccess(input: {
   const businessSlug = parseBusinessSlugFromPath(pathname);
   const marketplaceRoute = parseMarketplaceRoute(input.pathname);
   const postCommentsId = parsePostCommentsRoute(input.pathname);
+  const musicTrackId = parseMusicDetailRoute(input.pathname);
 
   if (!input.authReady) {
     return { surface: 'auth', authMode: resolveAuthModeFromUrl(pathname, search) };
@@ -300,6 +323,14 @@ export function resolveRouteAccess(input: {
       };
     }
 
+    if (musicTrackId) {
+      return {
+        surface: 'workspace',
+        tab: 'music-detail',
+        musicTrackId,
+      };
+    }
+
     if (protectedTab) {
       if (
         protectedTab.tab === 'connections' ||
@@ -359,6 +390,14 @@ export function resolveRouteAccess(input: {
     };
   }
 
+  if (musicTrackId) {
+    return {
+      surface: 'workspace',
+      tab: 'music-detail',
+      musicTrackId,
+    };
+  }
+
   if (protectedTab) {
     return {
       surface: 'workspace',
@@ -384,6 +423,7 @@ export function getCanonicalPathForSurface(
     businessSlug?: string;
     productId?: string;
     postId?: string;
+    musicTrackId?: string;
   }
 ): string {
   if (surface === 'admin') return '/admin';
@@ -403,6 +443,9 @@ export function getCanonicalPathForSurface(
   if (surface === 'workspace') {
     if (options?.tab === 'post-comments' && options?.postId) {
       return `/post/${options.postId}/comments`;
+    }
+    if (options?.tab === 'music-detail' && options?.musicTrackId) {
+      return `/audio/${options.musicTrackId}`;
     }
     return getTabRoutePath(options?.tab || 'feed');
   }

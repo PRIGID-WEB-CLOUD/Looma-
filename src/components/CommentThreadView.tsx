@@ -8,6 +8,8 @@ import {
   Pencil,
   Send,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { BusinessProfile, PlatformMode } from '../types/business';
@@ -21,7 +23,15 @@ import {
   isViewerOwnComment,
 } from '../utils/screensRefactorLogic';
 import { formatRelativeTime, normalizeAssetUrl } from '../utils/socialLogic';
+import { usePostMusicPlayback } from '../hooks/usePostMusicPlayback';
+import {
+  claimActivePostAudio,
+  dispatchOpenAudioSheet,
+  releaseActivePostAudio,
+  stopAllActivePostAudio,
+} from '../utils/activePostAudio';
 import { Avatar } from './Avatar';
+import { MusicAttributionLine } from './MusicAttributionLine';
 import { PullToRefreshIndicator, usePullToRefresh } from './PullToRefresh';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -97,10 +107,22 @@ export function CommentThreadView({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const previewCardRef = useRef<HTMLDivElement | null>(null);
   const pullState = usePullToRefresh({
     mode: 'container',
     containerRef: scrollContainerRef,
     onRefresh,
+  });
+
+  // Compact preview has no large media frame, so it follows text-only manual tap rules
+  // (never autoplays, no mute icon, animated bars when playing, stops/resets on <30% visibility or unmount).
+  const previewMusic = usePostMusicPlayback({
+    postId: `detail-preview-${post?.id || 'none'}`,
+    containerRef: previewCardRef,
+    musicRef: post?.musicRef,
+    legacyMusicTrack: post?.musicTrack,
+    hasVisualMedia: false,
+    playbackEnabled: !showFullPostModal,
   });
 
   useEffect(() => {
@@ -474,12 +496,34 @@ export function CommentThreadView({
         <PullToRefreshIndicator state={pullState} />
         <div className="max-w-2xl mx-auto w-full">
           {/* Compact Post Preview (tap to open full post) */}
-          <button
-            type="button"
-            onClick={() => setShowFullPostModal(true)}
+          <div
+            ref={previewCardRef}
             data-testid="compact-post-preview"
+            onClick={() => {
+              stopAllActivePostAudio();
+              setShowFullPostModal(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                stopAllActivePostAudio();
+                setShowFullPostModal(true);
+              }
+            }}
+            role="button"
+            tabIndex={0}
             className="w-full text-left px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 hover:bg-slate-100/80 dark:hover:bg-slate-900 transition-colors flex items-center gap-3 cursor-pointer"
           >
+            {previewMusic.playable && !showFullPostModal && (
+              <audio
+                ref={previewMusic.audioRef}
+                playsInline
+                preload="metadata"
+                muted={previewMusic.isMuted}
+                className="hidden"
+                {...previewMusic.audioProps}
+              />
+            )}
             <Avatar
               src={post.authorAvatar}
               name={post.authorName}
@@ -487,15 +531,50 @@ export function CommentThreadView({
               shape={post.authorType === 'business' ? 'business' : 'circle'}
             />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex items-center gap-1.5 text-xs min-w-0">
                 <span className="font-semibold text-slate-900 dark:text-white truncate">
                   {post.authorName}
                 </span>
                 {post.authorVerified && <VerifiedBadge size={13} />}
+                {post.authorHandle ? (
+                  <span className="text-slate-500 dark:text-slate-400 truncate">
+                    @{post.authorHandle}
+                  </span>
+                ) : null}
                 <span className="text-slate-400 shrink-0 tabular-nums">
                   · {formatRelativeTime(post.createdAtMs)}
                 </span>
               </div>
+              {previewMusic.playable && !showFullPostModal ? (
+                <MusicAttributionLine
+                  trackId={previewMusic.playable.trackId}
+                  title={previewMusic.playable.title}
+                  artist={previewMusic.playable.artist}
+                  explicit={Boolean(previewMusic.playable.explicit)}
+                  isPlaying={previewMusic.isPlaying}
+                  onClick={() => {
+                    if (!previewMusic.playable) return;
+                    dispatchOpenAudioSheet({
+                      trackId: previewMusic.playable.trackId,
+                      title: previewMusic.playable.title,
+                      artist: previewMusic.playable.artist,
+                      artistId: previewMusic.playable.artistId,
+                      uploadedBy: previewMusic.playable.uploadedBy,
+                      album: previewMusic.playable.album,
+                      coverUrl: previewMusic.playable.coverUrl,
+                      audioUrl: previewMusic.playable.audioUrl,
+                      durationSeconds: previewMusic.playable.durationSeconds,
+                      clipStartSeconds: previewMusic.playable.clipStartSeconds,
+                      clipEndSeconds: previewMusic.playable.clipEndSeconds,
+                      explicit: previewMusic.playable.explicit,
+                      rightsConfirmed: previewMusic.playable.rightsConfirmed,
+                      allowPosts: previewMusic.playable.allowPosts,
+                      isLegacy: previewMusic.playable.isLegacy,
+                    });
+                  }}
+                  testId="detail-preview-music-attribution"
+                />
+              ) : null}
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2 leading-snug">
                 {post.caption || (post.imageUrl ? 'Photo post' : 'View full post')}
               </p>
@@ -507,7 +586,7 @@ export function CommentThreadView({
                 className="w-12 h-12 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-800"
               />
             )}
-          </button>
+          </div>
 
           {error && (
             <div
@@ -657,97 +736,17 @@ export function CommentThreadView({
 
       {/* Full Post Modal when tapping compact post preview */}
       {showFullPostModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Full post"
-          data-testid="full-post-modal"
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowFullPostModal(false)}
-        >
-          <div
-            className="w-full max-w-lg max-h-[85dvh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowFullPostModal(false);
-                  onOpenAuthor?.(post);
-                }}
-                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
-              >
-                <Avatar
-                  src={post.authorAvatar}
-                  name={post.authorName}
-                  size="sm"
-                  shape={post.authorType === 'business' ? 'business' : 'circle'}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                      {post.authorName}
-                    </span>
-                    {post.authorVerified && <VerifiedBadge size={14} />}
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    @{post.authorHandle} · {formatRelativeTime(post.createdAtMs)}
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowFullPostModal(false)}
-                aria-label="Close full post"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
-              {post.caption && (
-                <div className="text-sm text-slate-900 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">
-                  <RichText
-                    text={post.caption}
-                    onHashtagClick={(tag) => {
-                      setShowFullPostModal(false);
-                      onSelectHashtag?.(tag);
-                    }}
-                    onMentionClick={(handle) => {
-                      setShowFullPostModal(false);
-                      onMentionClick?.(handle);
-                    }}
-                  />
-                </div>
-              )}
-
-              {post.imageUrl && (
-                <img
-                  src={normalizeAssetUrl(post.imageUrl)}
-                  alt={post.caption || 'Post image'}
-                  className="w-full max-h-[55dvh] rounded-xl object-contain bg-slate-100 dark:bg-slate-950"
-                />
-              )}
-
-              {post.videoUrl && (
-                <video
-                  src={normalizeAssetUrl(post.videoUrl)}
-                  controls
-                  playsInline
-                  className="w-full max-h-[55dvh] rounded-xl bg-black"
-                />
-              )}
-
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>{post.likesCount} likes</span>
-                <span>{comments.length} comments</span>
-              </div>
-            </div>
-          </div>
-        </div>
+        <FullPostDetailModal
+          post={post}
+          commentsCount={comments.length}
+          onClose={() => {
+            stopAllActivePostAudio();
+            setShowFullPostModal(false);
+          }}
+          onOpenAuthor={onOpenAuthor}
+          onSelectHashtag={onSelectHashtag}
+          onMentionClick={onMentionClick}
+        />
       )}
 
       {/* Delete Comment Confirmation Dialog */}
@@ -797,5 +796,270 @@ export function CommentThreadView({
         </div>
       )}
     </section>
+  );
+}
+
+interface FullPostDetailModalProps {
+  post: Post;
+  commentsCount: number;
+  onClose: () => void;
+  onOpenAuthor?: (post: Post) => void;
+  onSelectHashtag?: (tag: string) => void;
+  onMentionClick?: (handle: string) => void;
+}
+
+function FullPostDetailModal({
+  post,
+  commentsCount,
+  onClose,
+  onOpenAuthor,
+  onSelectHashtag,
+  onMentionClick,
+}: FullPostDetailModalProps) {
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hasPhoto = Boolean(post.imageUrl && post.imageUrl.trim());
+  const hasVideo = Boolean(post.videoUrl && post.videoUrl.trim());
+  const hasVisualMedia = hasPhoto || hasVideo;
+
+  const music = usePostMusicPlayback({
+    postId: `detail-modal-${post.id}`,
+    containerRef: modalCardRef,
+    musicRef: post.musicRef,
+    legacyMusicTrack: post.musicTrack,
+    hasVisualMedia,
+    hasVideo,
+    videoRef,
+  });
+
+  const hasPlayableMusic = Boolean(music.playable);
+  const modalSlotId = `detail-modal-${post.id}`;
+
+  useEffect(() => {
+    return () => {
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+        } catch {}
+      }
+      releaseActivePostAudio(modalSlotId);
+    };
+  }, [modalSlotId]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Full post"
+      data-testid="full-post-modal"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 looma-safe-top looma-safe-bottom"
+      onClick={onClose}
+    >
+      <div
+        ref={modalCardRef}
+        className="w-full max-w-lg max-h-[85dvh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {music.playable && (
+          <audio
+            ref={music.audioRef}
+            playsInline
+            preload="metadata"
+            muted={music.isMuted}
+            className="hidden"
+            {...music.audioProps}
+          />
+        )}
+
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenAuthor?.(post);
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+            >
+              <Avatar
+                src={post.authorAvatar}
+                name={post.authorName}
+                size="sm"
+                shape={post.authorType === 'business' ? 'business' : 'circle'}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1">
+                  <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {post.authorName}
+                  </span>
+                  {post.authorVerified && <VerifiedBadge size={14} />}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  @{post.authorHandle} · {formatRelativeTime(post.createdAtMs)}
+                </p>
+              </div>
+            </button>
+
+            {music.playable ? (
+              <div className="pl-[42px]">
+                <MusicAttributionLine
+                  trackId={music.playable.trackId}
+                  title={music.playable.title}
+                  artist={music.playable.artist}
+                  explicit={Boolean(music.playable.explicit)}
+                  isPlaying={music.isPlaying}
+                  onClick={() => {
+                    if (!music.playable) return;
+                    dispatchOpenAudioSheet({
+                      trackId: music.playable.trackId,
+                      title: music.playable.title,
+                      artist: music.playable.artist,
+                      artistId: music.playable.artistId,
+                      uploadedBy: music.playable.uploadedBy,
+                      album: music.playable.album,
+                      coverUrl: music.playable.coverUrl,
+                      audioUrl: music.playable.audioUrl,
+                      durationSeconds: music.playable.durationSeconds,
+                      clipStartSeconds: music.playable.clipStartSeconds,
+                      clipEndSeconds: music.playable.clipEndSeconds,
+                      explicit: music.playable.explicit,
+                      rightsConfirmed: music.playable.rightsConfirmed,
+                      allowPosts: music.playable.allowPosts,
+                      isLegacy: music.playable.isLegacy,
+                    });
+                  }}
+                  testId="detail-modal-music-attribution"
+                />
+              </div>
+            ) : null}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close full post"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+          {music.playbackError && (
+            <p role="alert" className="text-[11px] text-amber-700 dark:text-amber-300">
+              {music.playbackError}
+            </p>
+          )}
+
+          {post.caption && (
+            <div className="text-sm text-slate-900 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">
+              <RichText
+                text={post.caption}
+                onHashtagClick={(tag) => {
+                  onClose();
+                  onSelectHashtag?.(tag);
+                }}
+                onMentionClick={(handle) => {
+                  onClose();
+                  onMentionClick?.(handle);
+                }}
+              />
+            </div>
+          )}
+
+          {hasPhoto && (
+            <div className="relative rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950">
+              <img
+                src={normalizeAssetUrl(post.imageUrl!)}
+                alt={post.caption || 'Post image'}
+                className="w-full max-h-[55dvh] rounded-xl object-contain bg-slate-100 dark:bg-slate-950 block"
+              />
+              {music.playable && (
+                <button
+                  type="button"
+                  data-testid="detail-photo-music-mute"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    music.toggleMute();
+                  }}
+                  aria-label={
+                    music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                      ? 'Unmute attached music'
+                      : 'Mute attached music'
+                  }
+                  className="absolute bottom-3 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                >
+                  {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                    <VolumeX className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
+          {hasVideo && (
+            <div className="relative rounded-xl overflow-hidden bg-black">
+              <video
+                ref={videoRef}
+                src={normalizeAssetUrl(post.videoUrl!)}
+                controls
+                muted={music.playable ? music.isMuted : undefined}
+                playsInline
+                onPlay={() => {
+                  if (hasPlayableMusic) return;
+                  claimActivePostAudio(modalSlotId, () => {
+                    if (videoRef.current && !videoRef.current.paused) {
+                      try {
+                        videoRef.current.pause();
+                      } catch {}
+                    }
+                  });
+                }}
+                onPause={() => {
+                  if (!hasPlayableMusic) {
+                    releaseActivePostAudio(modalSlotId);
+                  }
+                }}
+                onEnded={() => {
+                  if (!hasPlayableMusic) {
+                    releaseActivePostAudio(modalSlotId);
+                  }
+                }}
+                className="w-full max-h-[55dvh] rounded-xl bg-black block"
+              />
+              {music.playable && (
+                <button
+                  type="button"
+                  data-testid="detail-video-music-mute"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    music.toggleMute();
+                  }}
+                  aria-label={
+                    music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                      ? 'Unmute attached music'
+                      : 'Mute attached music'
+                  }
+                  className="absolute bottom-14 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                >
+                  {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                    <VolumeX className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <span>{post.likesCount} likes</span>
+            <span>{commentsCount} comments</span>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

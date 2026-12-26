@@ -14,6 +14,7 @@ export type PrefetchTarget =
   | 'settings'
   | 'search'
   | 'post-comments'
+  | 'music-detail'
   | 'legal'
   | 'create-post'
   | 'story-viewer'
@@ -41,8 +42,9 @@ const chunkLoaders: Record<PrefetchTarget, () => Promise<unknown>> = {
   settings: () => import('../components/ProfileSettingsView'),
   search: () => import('../components/SearchView'),
   'post-comments': () => import('../components/CommentThreadView'),
+  'music-detail': () => import('../components/MusicDetailView'),
   legal: () => import('../components/LegalDocumentView'),
-  'create-post': () => import('../components/CreatePostModal'),
+  'create-post': () => import('../components/CreatePostScreen'),
   'story-viewer': () => import('../components/StoryViewerModal'),
   'call-room': () => import('../components/CallRoomModal'),
 };
@@ -68,6 +70,9 @@ export function prefetchRouteTarget(target: PrefetchTarget): void {
 
 export function prefetchTab(tab: TabId): void {
   switch (tab) {
+    case 'create':
+      prefetchRouteTarget('create-post');
+      break;
     case 'marketplace':
       prefetchRouteTarget('marketplace');
       break;
@@ -102,6 +107,9 @@ export function prefetchTab(tab: TabId): void {
       break;
     case 'post-comments':
       prefetchRouteTarget('post-comments');
+      break;
+    case 'music-detail':
+      prefetchRouteTarget('music-detail');
       break;
     default:
       break;

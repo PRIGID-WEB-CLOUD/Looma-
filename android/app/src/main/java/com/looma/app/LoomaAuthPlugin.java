@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +14,8 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
@@ -19,10 +23,17 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
+import android.util.Size;
 import android.view.View;
 import android.view.Window;
 import android.webkit.WebView;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
@@ -940,6 +951,197 @@ public class LoomaAuthPlugin extends Plugin {
         } catch (Exception ex) {
             call.reject("Unable to open Android application settings.", ex);
         }
+    }
+
+    private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor();
+
+    @PluginMethod
+    public void getDeviceMedia(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Android context unavailable.");
+            return;
+        }
+        String status = evaluateAliasStatus("media", false);
+        if (!"granted".equals(status)) {
+            JSObject denied = new JSObject();
+            denied.put("granted", false);
+            denied.put("status", status);
+            denied.put("items", new JSArray());
+            denied.put("hasMore", false);
+            call.resolve(denied);
+            return;
+        }
+
+        final String filter = call.getString("filter", "all");
+        final int requestedLimit = Math.min(120, Math.max(1, call.getInt("limit", 60)));
+        final int requestedOffset = Math.max(0, call.getInt("offset", 0));
+
+        mediaExecutor.execute(() -> {
+            JSArray items = new JSArray();
+            boolean hasMore = false;
+            ContentResolver resolver = context.getContentResolver();
+            Uri filesUri = MediaStore.Files.getContentUri("external");
+            String[] projection = new String[] {
+                MediaStore.Files.FileColumns._ID,
+                MediaStore.Files.FileColumns.MEDIA_TYPE,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.WIDTH,
+                MediaStore.MediaColumns.HEIGHT,
+                "duration"
+            };
+            String selection;
+            if ("photos".equalsIgnoreCase(filter)) {
+                selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=" + MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE;
+            } else if ("videos".equalsIgnoreCase(filter)) {
+                selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=" + MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
+            } else {
+                selection = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (" +
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE + "," +
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO + ")";
+            }
+            String sortOrder = MediaStore.MediaColumns.DATE_MODIFIED + " DESC";
+            try (Cursor cursor = resolver.query(filesUri, projection, selection, null, sortOrder)) {
+                if (cursor != null && cursor.moveToPosition(requestedOffset)) {
+                    int idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID);
+                    int typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE);
+                    int mimeCol = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE);
+                    int nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+                    int sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+                    int dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+                    int widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH);
+                    int heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT);
+                    int durationCol = cursor.getColumnIndex("duration");
+
+                    int count = 0;
+                    do {
+                        if (count >= requestedLimit) {
+                            hasMore = true;
+                            break;
+                        }
+                        long id = cursor.getLong(idCol);
+                        int mediaTypeInt = cursor.getInt(typeCol);
+                        boolean isVideo = mediaTypeInt == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
+                        Uri contentUri = ContentUris.withAppendedId(
+                            isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        );
+                        String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
+                        if (mime == null || mime.trim().isEmpty()) {
+                            mime = isVideo ? "video/mp4" : "image/jpeg";
+                        }
+                        String displayName = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                        if (displayName == null || displayName.trim().isEmpty()) {
+                            displayName = (isVideo ? "video_" : "photo_") + id + (isVideo ? ".mp4" : ".jpg");
+                        }
+                        long sizeBytes = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0L;
+                        long dateModSec = dateCol >= 0 ? cursor.getLong(dateCol) : 0L;
+                        int width = widthCol >= 0 ? cursor.getInt(widthCol) : 0;
+                        int height = heightCol >= 0 ? cursor.getInt(heightCol) : 0;
+                        long durationMs = isVideo && durationCol >= 0 ? cursor.getLong(durationCol) : 0L;
+
+                        String thumbDataUrl = "";
+                        Bitmap thumb = null;
+                        try {
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                thumb = resolver.loadThumbnail(contentUri, new Size(240, 240), null);
+                            } else if (isVideo) {
+                                thumb = MediaStore.Video.Thumbnails.getThumbnail(
+                                    resolver,
+                                    id,
+                                    MediaStore.Video.Thumbnails.MINI_KIND,
+                                    null
+                                );
+                            } else {
+                                thumb = MediaStore.Images.Thumbnails.getThumbnail(
+                                    resolver,
+                                    id,
+                                    MediaStore.Images.Thumbnails.MINI_KIND,
+                                    null
+                                );
+                            }
+                            if (thumb != null) {
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                thumb.compress(Bitmap.CompressFormat.JPEG, 68, baos);
+                                thumbDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                            }
+                        } catch (Exception ignored) {
+                            thumbDataUrl = "";
+                        } finally {
+                            if (thumb != null && !thumb.isRecycled()) {
+                                thumb.recycle();
+                            }
+                        }
+
+                        JSObject obj = new JSObject();
+                        obj.put("id", String.valueOf(id));
+                        obj.put("uri", contentUri.toString());
+                        obj.put("kind", isVideo ? "video" : "image");
+                        obj.put("mimeType", mime);
+                        obj.put("name", displayName);
+                        obj.put("size", sizeBytes);
+                        obj.put("dateModifiedMs", dateModSec * 1000L);
+                        obj.put("width", width);
+                        obj.put("height", height);
+                        obj.put("durationMs", durationMs);
+                        obj.put("thumbnailDataUrl", thumbDataUrl);
+                        items.put(obj);
+                        count++;
+                    } while (cursor.moveToNext());
+                }
+
+                JSObject res = new JSObject();
+                res.put("granted", true);
+                res.put("status", "granted");
+                res.put("items", items);
+                res.put("hasMore", hasMore);
+                call.resolve(res);
+            } catch (Exception ex) {
+                call.reject("Unable to read device media gallery.", ex);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void readMediaUriBase64(PluginCall call) {
+        Context context = getContext();
+        String uriStr = call.getString("uri", "");
+        if (context == null || uriStr == null || uriStr.trim().isEmpty()) {
+            call.reject("Media URI is required.");
+            return;
+        }
+        mediaExecutor.execute(() -> {
+            try {
+                Uri uri = Uri.parse(uriStr);
+                ContentResolver resolver = context.getContentResolver();
+                try (InputStream is = resolver.openInputStream(uri)) {
+                    if (is == null) {
+                        call.reject("Unable to open selected media file.");
+                        return;
+                    }
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[16384];
+                    long total = 0L;
+                    int read;
+                    while ((read = is.read(chunk)) != -1) {
+                        total += read;
+                        if (total > 52L * 1024L * 1024L) {
+                            call.reject("Selected file exceeds 50 MB limit.");
+                            return;
+                        }
+                        buffer.write(chunk, 0, read);
+                    }
+                    JSObject res = new JSObject();
+                    res.put("base64", Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP));
+                    call.resolve(res);
+                }
+            } catch (Exception ex) {
+                call.reject("Failed to read selected media file.", ex);
+            }
+        });
     }
 
     @Override

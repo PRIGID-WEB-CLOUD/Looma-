@@ -297,10 +297,24 @@
           "type": "string",
           "maxLength": 120
         },
+        "mediaItems": {
+          "type": "array",
+          "description": "Optional multi-item media attachments (up to 8 images/videos)."
+        },
         "category": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 40
+        },
+        "musicRef": {
+          "type": "object",
+          "description": "Immutable reference to a catalog track and 15-60s clip range saved on new posts.",
+          "properties": {
+            "trackId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "clipStartSeconds": { "type": "number" },
+            "clipEndSeconds": { "type": "number" }
+          },
+          "required": ["trackId", "clipStartSeconds", "clipEndSeconds"]
         },
         "likesCount": {
           "type": "number"
@@ -328,7 +342,6 @@
         "authorAvatar",
         "caption",
         "imageUrl",
-        "category",
         "likesCount",
         "commentsCount",
         "createdAt",
@@ -482,6 +495,46 @@
         }
       },
       "required": ["postId", "createdAt"]
+    },
+    "SavedAudio": {
+      "title": "SavedAudio",
+      "description": "User-saved audio track bookmark synced per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "explicit": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "trackId", "title", "artist", "coverUrl", "explicit", "createdAt"]
     },
     "ChatThread": {
       "title": "ChatThread",
@@ -1100,7 +1153,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["post", "story", "comment", "user", "chat", "message", "podcastRoom", "businessProfile", "ad"] },
+        "targetType": { "type": "string", "enum": ["post", "story", "comment", "user", "chat", "message", "podcastRoom", "businessProfile", "ad", "audio"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "targetAuthorUid": { "type": "string", "maxLength": 128 },
         "targetSummary": { "type": "string", "maxLength": 240 },
@@ -1735,6 +1788,242 @@
         "id", "uid", "email", "displayName", "requestType", "jurisdiction",
         "details", "status", "reviewerUid", "reviewerNote", "createdAt", "updatedAt"
       ]
+    },
+    "MusicAccount": {
+      "title": "MusicAccount",
+      "description": "Artist or Record Label studio account managing tracks, artists, and releases.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["artist", "label"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "logoUrl": { "type": "string", "maxLength": 2000 },
+        "bannerUrl": { "type": "string", "maxLength": 2000 },
+        "website": { "type": "string", "maxLength": 300 },
+        "location": { "type": "string", "maxLength": 80 },
+        "primaryGenre": { "type": "string", "maxLength": 40 },
+        "socialLinks": { "type": "object" },
+        "verified": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "type", "displayName", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicArtist": {
+      "title": "MusicArtist",
+      "description": "Managed artist profile under an artist or label MusicAccount.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "avatarUrl": { "type": "string", "maxLength": 2000 },
+        "primaryGenre": { "type": "string", "maxLength": 40 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "accountId", "ownerUid", "name", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicAlbum": {
+      "title": "MusicAlbum",
+      "description": "Single, EP, or Album grouping tracks for a managed artist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "releaseType": { "type": "string", "enum": ["single", "ep", "album"] },
+        "releaseYear": { "type": "number" },
+        "coverUrl": { "type": "string", "maxLength": 2000 },
+        "genre": { "type": "string", "maxLength": 40 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "accountId", "artistId", "ownerUid", "artistName", "title", "releaseType", "releaseYear", "coverUrl", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicTrack": {
+      "title": "MusicTrack",
+      "description": "Song catalog entry with rights confirmation, admin approval lifecycle, country availability rules, and playback/usage stats.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "albumId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "album": { "type": "string", "maxLength": 100 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "mood": { "type": "string", "maxLength": 40 },
+        "credits": { "type": "object" },
+        "durationSeconds": { "type": "number" },
+        "bpm": { "type": "number" },
+        "coverUrl": { "type": "string", "maxLength": 2000 },
+        "audioUrl": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "clipStartSeconds": { "type": "number" },
+        "clipDurationSeconds": { "type": "number" },
+        "countryAvailability": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["worldwide", "allow", "block"] },
+            "countryCodes": { "type": "array" }
+          },
+          "required": ["mode", "countryCodes"]
+        },
+        "rightsConfirmed": { "type": "boolean" },
+        "rightsConfirmedAtMs": { "type": "number" },
+        "rightsConfirmedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "removed"] },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "reviewedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewedAtMs": { "type": "number" },
+        "isLegacy": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "playCount": { "type": "number" },
+        "useCount": { "type": "number" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploaderName": { "type": "string", "maxLength": 100 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "artist", "genre", "durationSeconds", "coverUrl", "audioUrl", "playCount", "uploadedBy", "status", "rightsConfirmed", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicCollaboration": {
+      "title": "MusicCollaboration",
+      "description": "Collaboration invitation and royalty share record linking a track owner with a collaborator (artist, producer, songwriter, engineer, remixer).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackTitle": { "type": "string", "maxLength": 100 },
+        "albumId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "albumTitle": { "type": "string", "maxLength": 100 },
+        "collaboratorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "collaboratorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "collaboratorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["primary_artist", "featured_artist", "producer", "songwriter", "beatmaker", "mixing_engineer", "mastering_engineer", "remixer", "vocalist", "label", "publisher", "other"] },
+        "masterSplitPct": { "type": "number" },
+        "publishingSplitPct": { "type": "number" },
+        "status": { "type": "string", "enum": ["invited", "accepted", "declined"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "ownerName", "collaboratorName", "collaboratorEmail", "role", "masterSplitPct", "publishingSplitPct", "status", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicSplitSheet": {
+      "title": "MusicSplitSheet",
+      "description": "Per-track master and publishing revenue split sheet with bounded collaborator entries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["draft", "pending_confirmations", "locked"] },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "GHS", "NGN", "KES", "ZAR", "CAD"] },
+        "entries": { "type": "array", "description": "Bounded rights holder entries (1-20)" },
+        "collaboratorEmails": { "type": "array", "description": "Lowercase collaborator emails for access checks (0-20)" },
+        "totalMasterPct": { "type": "number" },
+        "totalPublishingPct": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "trackTitle", "artist", "ownerUid", "status", "currency", "entries", "collaboratorEmails", "totalMasterPct", "totalPublishingPct", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicManager": {
+      "title": "MusicManager",
+      "description": "Authorized team member invited or active on a Music Studio account with role-based permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "managerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "managerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "managerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "catalog_manager", "finance_manager", "analytics_viewer"] },
+        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "invitedAtMs": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "ownerName", "managerName", "managerEmail", "role", "status", "invitedAtMs", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicPayoutMethod": {
+      "title": "MusicPayoutMethod",
+      "description": "Private owner-only payout destination summary (no raw full account numbers or PINs) for Music Studio wallet withdrawals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["bank", "mobile_money", "paypal", "wise"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountHolder": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "institutionName": { "type": "string", "maxLength": 80 },
+        "accountLast4": { "type": "string", "maxLength": 16 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "GHS", "NGN", "KES", "ZAR", "CAD"] },
+        "isDefault": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "type", "label", "accountHolder", "currency", "isDefault", "createdAtMs", "updatedAtMs"]
+    },
+    "MusicPayout": {
+      "title": "MusicPayout",
+      "description": "Private owner-only royalty payout withdrawal record for Music Studio wallet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "methodId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "methodLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "GHS", "NGN", "KES", "ZAR", "CAD"] },
+        "status": { "type": "string", "enum": ["requested", "processing", "paid", "failed"] },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "methodId", "methodLabel", "amount", "currency", "status", "periodLabel", "reference", "createdAtMs", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -1749,6 +2038,10 @@
     "/users/{userId}/bookmarks/{postId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
       "description": "Private user post bookmarks."
+    },
+    "/users/{userId}/savedAudio/{trackId}": {
+      "schema": { "$ref": "#/entities/SavedAudio" },
+      "description": "Private user saved audio tracks synced across devices."
     },
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
@@ -1929,6 +2222,42 @@
     "/privacyRequests/{requestId}": {
       "schema": { "$ref": "#/entities/PrivacyRequest" },
       "description": "Member Data Subject Access Requests (DSAR) scoped to requester and platform administrators."
+    },
+    "/musicAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/MusicAccount" },
+      "description": "Artist and label studio accounts keyed by account ID, owned by authenticated user."
+    },
+    "/musicArtists/{artistId}": {
+      "schema": { "$ref": "#/entities/MusicArtist" },
+      "description": "Managed artist roster records owned by an artist or label account."
+    },
+    "/musicAlbums/{albumId}": {
+      "schema": { "$ref": "#/entities/MusicAlbum" },
+      "description": "Singles, EPs, and albums organizing songs inside the music catalog."
+    },
+    "/musicTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/MusicTrack" },
+      "description": "Uploaded songs requiring rights confirmation and admin approval before public Catalog API exposure."
+    },
+    "/musicCollaborations/{collabId}": {
+      "schema": { "$ref": "#/entities/MusicCollaboration" },
+      "description": "Collaboration invitations and role/split agreements scoped strictly to track owner, invited collaborator email, and admins."
+    },
+    "/musicSplitSheets/{trackId}": {
+      "schema": { "$ref": "#/entities/MusicSplitSheet" },
+      "description": "Master and publishing revenue split sheets keyed by track ID, scoped to owner, listed collaborators, and admins."
+    },
+    "/musicManagers/{managerId}": {
+      "schema": { "$ref": "#/entities/MusicManager" },
+      "description": "Authorized team member records for Music Studio accounts, scoped strictly to owner, invited manager email/UID, and admins."
+    },
+    "/musicPayoutMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/MusicPayoutMethod" },
+      "description": "Private payout destination summaries scoped strictly to ownerUid and admins."
+    },
+    "/musicPayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/MusicPayout" },
+      "description": "Private creator payout withdrawal requests scoped strictly to ownerUid and admins."
     }
   }
 }

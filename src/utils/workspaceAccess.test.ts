@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildProtectedRedirectNotice,
   getCanonicalPathForSurface,
+  parseMusicDetailRoute,
   resolveRouteAccess,
 } from './workspaceAccess';
 
@@ -265,4 +266,68 @@ test('dedicated /search, /post/:postId/comments, and /business-workspace routes 
   assert.equal(bizRes.tab, 'business-workspace');
 });
 
+test('music detail route parsing, canonical path, and access resolution', () => {
+  assert.equal(parseMusicDetailRoute('/audio/track_123'), 'track_123');
+  assert.equal(parseMusicDetailRoute('/audio/track-abc/'), 'track-abc');
+  assert.equal(parseMusicDetailRoute('/music/track_123'), 'track_123');
+  assert.equal(parseMusicDetailRoute('/music/track-abc/'), 'track-abc');
+  assert.equal(parseMusicDetailRoute('/audio/'), null);
+  assert.equal(parseMusicDetailRoute('/music/'), null);
+  assert.equal(parseMusicDetailRoute('/music/a/b'), null);
+  assert.equal(parseMusicDetailRoute('/feed'), null);
 
+  assert.equal(
+    getCanonicalPathForSurface('workspace', {
+      tab: 'music-detail',
+      musicTrackId: 'track_123',
+    }),
+    '/audio/track_123'
+  );
+
+  const audioRes = resolveRouteAccess({
+    pathname: '/audio/track_123',
+    isAuthorized: true,
+    onboardingCompleted: true,
+    authReady: true,
+  });
+  assert.equal(audioRes.surface, 'workspace');
+  assert.equal(audioRes.tab, 'music-detail');
+  assert.equal(audioRes.musicTrackId, 'track_123');
+
+  const musicRes = resolveRouteAccess({
+    pathname: '/music/track_123',
+    isAuthorized: true,
+    onboardingCompleted: true,
+    authReady: true,
+  });
+  assert.equal(musicRes.surface, 'workspace');
+  assert.equal(musicRes.tab, 'music-detail');
+  assert.equal(musicRes.musicTrackId, 'track_123');
+});
+
+test('/create route resolution, canonical path, and unauthenticated gating', () => {
+  const unauthCreate = resolveRouteAccess({
+    pathname: '/create',
+    isAuthorized: false,
+    onboardingCompleted: false,
+    authReady: true,
+  });
+  assert.equal(unauthCreate.surface, 'auth');
+  assert.equal(unauthCreate.returnToPath, '/create');
+  assert.ok(unauthCreate.protectedNotice?.includes('Create post is restricted'));
+
+  const authCreate = resolveRouteAccess({
+    pathname: '/create',
+    search: '?mode=voice',
+    isAuthorized: true,
+    onboardingCompleted: true,
+    authReady: true,
+  });
+  assert.equal(authCreate.surface, 'workspace');
+  assert.equal(authCreate.tab, 'create');
+
+  assert.equal(
+    getCanonicalPathForSurface('workspace', { tab: 'create' }),
+    '/create'
+  );
+});

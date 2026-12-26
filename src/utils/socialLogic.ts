@@ -183,16 +183,18 @@ export function validatePostInput(
     };
   }
   const cleanCategory = normalizeCategoryName(category || '');
-  if (!cleanCategory || cleanCategory.length > 40) {
+  if (cleanCategory.length > 40) {
     return { valid: false, error: 'Choose a valid topic category.' };
   }
-  if (allowedCategories === undefined) {
-    if (!POST_CATEGORIES.some((c) => c.toLowerCase() === cleanCategory.toLowerCase())) {
-      return { valid: false, error: 'Choose a valid topic category.' };
-    }
-  } else if (allowedCategories.length > 0) {
-    if (!allowedCategories.some((c) => c.toLowerCase() === cleanCategory.toLowerCase())) {
-      return { valid: false, error: 'Choose a valid topic category.' };
+  if (cleanCategory) {
+    if (allowedCategories === undefined) {
+      if (!POST_CATEGORIES.some((c) => c.toLowerCase() === cleanCategory.toLowerCase())) {
+        return { valid: false, error: 'Choose a valid topic category.' };
+      }
+    } else if (allowedCategories.length > 0) {
+      if (!allowedCategories.some((c) => c.toLowerCase() === cleanCategory.toLowerCase())) {
+        return { valid: false, error: 'Choose a valid topic category.' };
+      }
     }
   }
   return { valid: true };

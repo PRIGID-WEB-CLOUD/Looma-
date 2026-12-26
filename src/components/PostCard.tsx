@@ -20,6 +20,8 @@ import {
   Send,
   Share2,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { ChatThread, Post, PostCategory, PostComment } from '../types/social';
@@ -51,6 +53,15 @@ import { MediaViewerModal } from './MediaViewerModal';
 import { ProgressiveImage } from './ProgressiveImage';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
+import { usePostMusicPlayback } from '../hooks/usePostMusicPlayback';
+import {
+  claimActivePostAudio,
+  dispatchOpenAudioSheet,
+  isPostOutOfActiveViewport,
+  POST_VISIBILITY_THRESHOLDS,
+  releaseActivePostAudio,
+} from '../utils/activePostAudio';
+import { MusicAttributionLine } from './MusicAttributionLine';
 import type { VideoPreloadTier } from '../utils/performanceLogic';
 import { REPORT_CATEGORY_OPTIONS, type ReportCategory } from '../../admin/adminLogic';
 
@@ -58,6 +69,7 @@ interface PostCardProps {
   post: Post;
   isPriorityImage?: boolean;
   videoPreloadTier?: VideoPreloadTier;
+  autoplayEnabled?: boolean;
   currentUserId?: string;
   canManageBusinessIds?: string[];
   canManagePost?: boolean;
@@ -93,6 +105,7 @@ export function PostCard({
   post,
   isPriorityImage = false,
   videoPreloadTier = 'metadata',
+  autoplayEnabled,
   currentUserId = '',
   canManageBusinessIds = [],
   canManagePost,
@@ -308,7 +321,11 @@ export function PostCard({
     e.preventDefault();
     if (!onUpdatePost || savingEdit) return;
     const hasAttachment = Boolean(
-      post.imageUrl || post.videoUrl || post.audioUrl || post.linkUrl
+      post.imageUrl ||
+        post.videoUrl ||
+        post.audioUrl ||
+        post.linkUrl ||
+        (Array.isArray(post.mediaItems) && post.mediaItems.length > 0)
     );
     const check = validatePostInput(
       editCaption,
@@ -368,10 +385,34 @@ export function PostCard({
     }
   };
 
+  const normalizedMediaItems = useMemo(() => {
+    if (!Array.isArray(post.mediaItems) || post.mediaItems.length === 0) return [];
+    return post.mediaItems
+      .map((item) => ({
+        ...item,
+        url: normalizeAssetUrl(item.url),
+      }))
+      .filter((item) => Boolean(item.url));
+  }, [post.mediaItems]);
+
+  const visualMediaItems = useMemo(
+    () =>
+      normalizedMediaItems.filter(
+        (item) => item.kind === 'image' || item.kind === 'video'
+      ),
+    [normalizedMediaItems]
+  );
+
+  const hasMultiVisualMedia = visualMediaItems.length > 1;
+
   const hasUploadedImage = Boolean(post.imageUrl && post.imageUrl.trim());
   const hasUploadedVideo = Boolean(post.videoUrl && post.videoUrl.trim());
   const hasUploadedAudio = Boolean(post.audioUrl && post.audioUrl.trim());
-  const hasUploadedMedia = hasUploadedImage || hasUploadedVideo || hasUploadedAudio;
+  const hasUploadedMedia =
+    hasUploadedImage ||
+    hasUploadedVideo ||
+    hasUploadedAudio ||
+    normalizedMediaItems.length > 0;
 
   const captionUrl = useMemo(() => extractFirstUrl(post.caption), [post.caption]);
 
@@ -459,6 +500,115 @@ export function PostCard({
     [post]
   );
 
+  const hasPhotoFrame =
+    Boolean(resolvedImageUrl && !imgFailed) ||
+    visualMediaItems.some((item) => item.kind === 'image');
+  const hasVisualMedia =
+    hasPhotoFrame ||
+    Boolean(parsedVideo) ||
+    visualMediaItems.some((item) => item.kind === 'video');
+
+  const music = usePostMusicPlayback({
+    postId: post.id,
+    containerRef: cardRef,
+    musicRef: post.musicRef,
+    legacyMusicTrack: post.musicTrack,
+    hasVisualMedia,
+    autoplayEnabled,
+    hasVideo: Boolean(parsedVideo),
+    videoRef,
+  });
+
+  const hasDirectVideo = Boolean(parsedVideo && parsedVideo.kind !== 'youtube' && parsedVideo.kind !== 'vimeo');
+  const hasPlayableMusic = Boolean(music.playable);
+
+  // Enforce strict single-post active playback and scroll-out pause for standalone uploaded audio & direct video posts
+  useEffect(() => {
+    if (!parsedAudio && !(hasDirectVideo && !hasPlayableMusic)) return;
+    const node = cardRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const outOfView = isPostOutOfActiveViewport({
+          isIntersecting: entry.isIntersecting,
+          intersectionRatio: entry.intersectionRatio,
+          visibleHeightPx: entry.intersectionRect?.height || 0,
+          viewportHeightPx: typeof window !== 'undefined' ? window.innerHeight || 0 : 0,
+        });
+        if (!outOfView) return;
+
+        let pausedAny = false;
+        if (audioRef.current && !audioRef.current.paused) {
+          try {
+            audioRef.current.pause();
+            pausedAny = true;
+          } catch {}
+        }
+        if (!hasPlayableMusic && videoRef.current && !videoRef.current.paused) {
+          try {
+            videoRef.current.pause();
+            pausedAny = true;
+          } catch {}
+        }
+        if (pausedAny && !hasPlayableMusic) {
+          releaseActivePostAudio(post.id);
+        }
+      },
+      { root: null, threshold: POST_VISIBILITY_THRESHOLDS }
+    );
+
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [parsedAudio, hasDirectVideo, hasPlayableMusic, post.id]);
+
+  // Pause and release standalone audio/video elements on unmount so offscreen media never keeps playing
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        try {
+          audioRef.current.pause();
+        } catch {}
+      }
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+        } catch {}
+      }
+      releaseActivePostAudio(post.id);
+    };
+  }, [post.id]);
+
+  const handleStandaloneMediaPlay = (kind: 'audio' | 'video') => {
+    if (kind === 'audio' && music.isPlaying) {
+      music.stopAndReset();
+    }
+    claimActivePostAudio(post.id, () => {
+      if (audioRef.current && !audioRef.current.paused) {
+        try {
+          audioRef.current.pause();
+        } catch {}
+      }
+      if (videoRef.current && !videoRef.current.paused) {
+        try {
+          videoRef.current.pause();
+        } catch {}
+      }
+    });
+  };
+
+  const handleStandaloneMediaStop = () => {
+    const audioPlaying = Boolean(audioRef.current && !audioRef.current.paused);
+    const videoPlaying = Boolean(videoRef.current && !videoRef.current.paused);
+    if (!audioPlaying && !videoPlaying && !music.isPlaying) {
+      releaseActivePostAudio(post.id);
+    }
+  };
+
   const openMediaViewer = () => {
     if (onOpenMedia) {
       onOpenMedia(post);
@@ -473,40 +623,94 @@ export function PostCard({
       data-testid="post-card"
       className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 px-4 py-4 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-5 transition-colors"
     >
+      {/* Hidden inline audio element for attached music (omitted when removed/restricted so post stays silent) */}
+      {music.playable && (
+        <audio
+          ref={music.audioRef}
+          playsInline
+          preload="metadata"
+          muted={music.isMuted}
+          className="hidden"
+          {...music.audioProps}
+        />
+      )}
       {/* Author Header with unboxed metadata & consolidated overflow menu */}
       <div className="flex items-start justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => onAuthorClick?.(post)}
-          aria-label={`View ${post.authorName}'s profile`}
-          className="flex items-center gap-3 text-left min-w-0 cursor-pointer group"
-        >
-          <Avatar
-            src={post.authorAvatar}
-            name={post.authorName}
-            size="md"
-            shape={post.authorType === 'business' ? 'business' : 'circle'}
-          />
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors inline-flex items-center gap-1.5 max-w-full">
-              <span className="truncate">{post.authorName}</span>
-              {post.authorVerified && <VerifiedBadge size={14} />}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              <span>@{post.authorHandle}</span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{formatRelativeTime(post.createdAtMs)}</span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{post.category}</span>
-              {post.edited === true && (
-                <>
-                  <span className="mx-1.5" aria-hidden="true">·</span>
-                  <span>Edited</span>
-                </>
-              )}
-            </p>
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => onAuthorClick?.(post)}
+            aria-label={`View ${post.authorName}'s profile`}
+            className="shrink-0 cursor-pointer rounded-full focus:outline-none focus:ring-2 focus:ring-blue-600"
+          >
+            <Avatar
+              src={post.authorAvatar}
+              name={post.authorName}
+              size="md"
+              shape={post.authorType === 'business' ? 'business' : 'circle'}
+            />
+          </button>
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onAuthorClick?.(post)}
+              aria-label={`View ${post.authorName}'s profile`}
+              className="text-left min-w-0 max-w-full cursor-pointer group block"
+            >
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors inline-flex items-center gap-1.5 max-w-full">
+                <span className="truncate">{post.authorName}</span>
+                {post.authorVerified && <VerifiedBadge size={14} />}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                <span>@{post.authorHandle}</span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span>{formatRelativeTime(post.createdAtMs)}</span>
+                {post.category && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span>{post.category}</span>
+                  </>
+                )}
+                {post.edited === true && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span>Edited</span>
+                  </>
+                )}
+              </p>
+            </button>
+
+            {music.playable ? (
+              <MusicAttributionLine
+                trackId={music.playable.trackId}
+                title={music.playable.title}
+                artist={music.playable.artist}
+                explicit={Boolean(music.playable.explicit)}
+                isPlaying={music.isPlaying}
+                onClick={() => {
+                  if (!music.playable) return;
+                  dispatchOpenAudioSheet({
+                    trackId: music.playable.trackId,
+                    title: music.playable.title,
+                    artist: music.playable.artist,
+                    artistId: music.playable.artistId,
+                    uploadedBy: music.playable.uploadedBy,
+                    album: music.playable.album,
+                    coverUrl: music.playable.coverUrl,
+                    audioUrl: music.playable.audioUrl,
+                    durationSeconds: music.playable.durationSeconds,
+                    clipStartSeconds: music.playable.clipStartSeconds,
+                    clipEndSeconds: music.playable.clipEndSeconds,
+                    explicit: music.playable.explicit,
+                    rightsConfirmed: music.playable.rightsConfirmed,
+                    allowPosts: music.playable.allowPosts,
+                    isLegacy: music.playable.isLegacy,
+                  });
+                }}
+              />
+            ) : null}
           </div>
-        </button>
+        </div>
 
         {hasOverflowActions && (
           <div ref={menuRef} className="relative shrink-0">
@@ -606,6 +810,12 @@ export function PostCard({
         )}
       </div>
 
+      {music.playbackError && (
+        <p role="alert" className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+          {music.playbackError}
+        </p>
+      )}
+
       {confirmingDeletePost && isOwnPost && onDeletePost && (
         <div
           role="alertdialog"
@@ -682,6 +892,7 @@ export function PostCard({
                 onChange={(e) => setEditCategory(e.target.value as PostCategory)}
                 className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
+                <option value="">None (Optional)</option>
                 {editCategoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
@@ -728,8 +939,107 @@ export function PostCard({
         )
       )}
 
+      {/* Multi-Media Grid for posts with 2+ photos/videos */}
+      {hasMultiVisualMedia && (
+        <div
+          data-testid="post-multi-media-grid"
+          className="relative mt-3.5 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800"
+        >
+          <div
+            className={`grid gap-0.5 ${
+              visualMediaItems.length === 2
+                ? 'grid-cols-2'
+                : visualMediaItems.length === 3
+                  ? 'grid-cols-2'
+                  : 'grid-cols-2'
+            }`}
+          >
+            {visualMediaItems.slice(0, 4).map((item, idx) => {
+              const spanClass =
+                visualMediaItems.length === 3 && idx === 0
+                  ? 'col-span-2 aspect-[16/10]'
+                  : visualMediaItems.length === 2
+                    ? 'aspect-[4/5]'
+                    : 'aspect-square';
+              const extraCount =
+                idx === 3 && visualMediaItems.length > 4
+                  ? visualMediaItems.length - 4
+                  : 0;
+              return (
+                <div
+                  key={`${item.url}-${idx}`}
+                  className={`relative overflow-hidden bg-slate-900 ${spanClass}`}
+                >
+                  {item.kind === 'video' ? (
+                    <video
+                      src={item.url}
+                      controls
+                      playsInline
+                      preload={videoPreloadTier}
+                      muted={music.playable ? music.isMuted : true}
+                      className="w-full h-full object-cover block bg-black"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={openMediaViewer}
+                      aria-label={`View photo ${idx + 1} of ${visualMediaItems.length} by ${post.authorName}`}
+                      className="w-full h-full block cursor-zoom-in focus:outline-none"
+                    >
+                      <ProgressiveImage
+                        src={item.url}
+                        alt={
+                          sanitizeMediaTitle(item.title) ||
+                          `Photo ${idx + 1} by ${post.authorName}`
+                        }
+                        priority={isPriorityImage && idx === 0}
+                        containerClassName="relative w-full h-full overflow-hidden bg-slate-100 dark:bg-slate-800"
+                        className="w-full h-full object-cover block"
+                      />
+                    </button>
+                  )}
+                  {extraCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={openMediaViewer}
+                      aria-label={`View ${extraCount} more media items`}
+                      className="absolute inset-0 bg-black/55 text-white text-xl font-bold flex items-center justify-center cursor-pointer"
+                    >
+                      +{extraCount}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {music.playable && (
+            <button
+              type="button"
+              data-testid="post-photo-music-mute"
+              onClick={(e) => {
+                e.stopPropagation();
+                music.toggleMute();
+              }}
+              aria-label={
+                music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                  ? 'Unmute attached music'
+                  : 'Mute attached music'
+              }
+              className="absolute bottom-3 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+            >
+              {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Interactive Media Frame: Click to open full-screen viewer */}
-      {resolvedImageUrl && (
+      {!hasMultiVisualMedia && resolvedImageUrl && (
         <div className="relative group mt-3.5 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
           {imgFailed ? (
             <div className="h-56 flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400 bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900">
@@ -777,13 +1087,36 @@ export function PostCard({
                 <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>View</span>
               </button>
+
+              {hasPhotoFrame && music.playable && (
+                <button
+                  type="button"
+                  data-testid="post-photo-music-mute"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    music.toggleMute();
+                  }}
+                  aria-label={
+                    music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                      ? 'Unmute attached music'
+                      : 'Mute attached music'
+                  }
+                  className="absolute bottom-3 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                >
+                  {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                    <VolumeX className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
             </>
           )}
         </div>
       )}
 
       {/* Embedded or Direct Video Player */}
-      {parsedVideo && (
+      {!hasMultiVisualMedia && parsedVideo && (
         <div
           data-testid="post-video-embed"
           className="mt-3.5 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
@@ -791,7 +1124,7 @@ export function PostCard({
           {(parsedVideo.kind === 'youtube' || parsedVideo.kind === 'vimeo') &&
           parsedVideo.embedUrl ? (
             <>
-              <div className="aspect-video bg-black">
+              <div className="relative aspect-video bg-black">
                 <DeferredMount
                   mode="viewport"
                   rootMargin="280px"
@@ -809,6 +1142,28 @@ export function PostCard({
                     className="w-full h-full border-0"
                   />
                 </DeferredMount>
+                {music.playable && (
+                  <button
+                    type="button"
+                    data-testid="post-video-music-mute"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      music.toggleMute();
+                    }}
+                    aria-label={
+                      music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                        ? 'Unmute attached music'
+                        : 'Mute attached music'
+                    }
+                    className="absolute bottom-3 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                  >
+                    {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                      <VolumeX className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
               </div>
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -847,19 +1202,58 @@ export function PostCard({
                   </button>
                 </div>
               ) : (
-                <video
-                  key={`${parsedVideo.url}-${mediaRetryNonce}`}
-                  ref={videoRef}
-                  src={parsedVideo.url}
-                  controls
-                  muted
-                  loop
-                  playsInline
-                  preload={videoPreloadTier}
-                  data-video-preload-state={videoPreloadTier}
-                  onError={() => setVideoFailed(true)}
-                  className="w-full max-h-[440px] bg-black block"
-                />
+                <div className="relative bg-black">
+                  <video
+                    key={`${parsedVideo.url}-${mediaRetryNonce}`}
+                    ref={videoRef}
+                    src={parsedVideo.url}
+                    controls
+                    muted={music.playable ? music.isMuted : true}
+                    loop
+                    playsInline
+                    preload={videoPreloadTier}
+                    data-video-preload-state={videoPreloadTier}
+                    onPlay={() => {
+                      if (!hasPlayableMusic) {
+                        handleStandaloneMediaPlay('video');
+                      }
+                    }}
+                    onPause={() => {
+                      if (!hasPlayableMusic) {
+                        handleStandaloneMediaStop();
+                      }
+                    }}
+                    onEnded={() => {
+                      if (!hasPlayableMusic) {
+                        handleStandaloneMediaStop();
+                      }
+                    }}
+                    onError={() => setVideoFailed(true)}
+                    className="w-full max-h-[440px] bg-black block"
+                  />
+                  {music.playable && (
+                    <button
+                      type="button"
+                      data-testid="post-video-music-mute"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        music.toggleMute();
+                      }}
+                      aria-label={
+                        music.isMuted || music.autoplayBlockedSound || !music.isPlaying
+                          ? 'Unmute attached music'
+                          : 'Mute attached music'
+                      }
+                      className="absolute bottom-14 right-3 z-10 h-9 w-9 rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-sm flex items-center justify-center shadow-sm transition-colors cursor-pointer"
+                    >
+                      {music.isMuted || music.autoplayBlockedSound || !music.isPlaying ? (
+                        <VolumeX className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
               )}
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -913,51 +1307,6 @@ export function PostCard({
               </div>
             </>
           )}
-        </div>
-      )}
-
-      {/* Attached Music Bar (Facebook Style) */}
-      {post.musicTrack && (
-        <div
-          data-testid="post-attached-music-bar"
-          className="mt-3.5 rounded-2xl border border-blue-200 dark:border-blue-800/80 bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-slate-50 dark:from-blue-950/40 dark:via-slate-900/60 dark:to-slate-950 p-3.5 flex items-center justify-between gap-3 shadow-sm"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-slate-900 shadow-md">
-              <img
-                src={post.musicTrack.coverUrl}
-                alt={post.musicTrack.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
-                <Music className="w-5 h-5 text-cyan-400" />
-              </div>
-            </div>
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                  {post.musicTrack.title}
-                </p>
-                <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-700 dark:text-blue-300">
-                  Original Audio
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {post.musicTrack.artist} {post.musicTrack.genre ? `· ${post.musicTrack.genre}` : ''}
-              </p>
-            </div>
-          </div>
-
-          <div className="shrink-0">
-            <audio
-              src={post.musicTrack.audioUrl}
-              controls
-              preload="none"
-              className="h-9 w-40 sm:w-48"
-            />
-          </div>
         </div>
       )}
 
@@ -1041,6 +1390,9 @@ export function PostCard({
               src={parsedAudio.url}
               controls
               preload="metadata"
+              onPlay={() => handleStandaloneMediaPlay('audio')}
+              onPause={handleStandaloneMediaStop}
+              onEnded={handleStandaloneMediaStop}
               onError={() => setAudioFailed(true)}
               className="w-full"
             />

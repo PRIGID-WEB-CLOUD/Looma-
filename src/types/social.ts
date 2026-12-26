@@ -1,4 +1,4 @@
-import type { AttachedMusicTrack } from './music';
+import type { AttachedMusicTrack, PostMusicRef } from './music';
 
 export type PostCategory = string;
 
@@ -27,6 +27,8 @@ export type TabId =
   | 'product-detail'
   | 'search'
   | 'post-comments'
+  | 'music-detail'
+  | 'create'
   | 'business-workspace'
   | 'auth';
 
@@ -94,6 +96,12 @@ export interface PostComment {
   updatedAtMs?: number;
 }
 
+export interface PostMediaItem {
+  url: string;
+  kind: 'image' | 'video' | 'audio';
+  title?: string;
+}
+
 export interface Post {
   id: string;
   authorId: string;
@@ -111,6 +119,8 @@ export interface Post {
   audioUrl?: string;
   linkUrl?: string;
   mediaTitle?: string;
+  mediaItems?: PostMediaItem[];
+  musicRef?: PostMusicRef;
   musicTrack?: AttachedMusicTrack;
   category: PostCategory;
   likesCount: number;

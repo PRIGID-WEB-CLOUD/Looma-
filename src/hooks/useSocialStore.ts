@@ -149,6 +149,7 @@ import type {
   Post,
   PostCategory,
   PostComment,
+  PostMediaItem,
   StoryItem,
   TabId,
   ThemeMode,
@@ -157,7 +158,8 @@ import type {
   UserProfile,
   VerificationRequest,
 } from '../types/social';
-import type { AttachedMusicTrack } from '../types/music';
+import type { AttachedMusicTrack, PostMusicRef } from '../types/music';
+import { reportMusicEvent } from '../services/music';
 import {
   normalizeThemePreference,
   resolveEffectiveTheme,
@@ -2124,15 +2126,34 @@ export function useSocialStore() {
       }
     );
 
-    const postsQuery = query(
-      collection(db, 'posts'),
-      where('category', '!=', '')
-    );
+    const postsQuery = collection(db, 'posts');
     const unsubPosts = onSnapshot(
       postsQuery,
       (snapshot) => {
         const mapped: Post[] = snapshot.docs.map((docSnap) => {
           const d = docSnap.data();
+          const parsedMediaItems: PostMediaItem[] | undefined = Array.isArray(d.mediaItems)
+            ? d.mediaItems
+                .filter(
+                  (item: unknown): item is { url: string; kind: 'image' | 'video' | 'audio'; title?: string } =>
+                    Boolean(
+                      item &&
+                        typeof item === 'object' &&
+                        typeof (item as { url?: unknown }).url === 'string' &&
+                        ((item as { kind?: unknown }).kind === 'image' ||
+                          (item as { kind?: unknown }).kind === 'video' ||
+                          (item as { kind?: unknown }).kind === 'audio')
+                    )
+                )
+                .slice(0, 8)
+                .map((item) => ({
+                  url: normalizeAssetUrl(item.url),
+                  kind: item.kind,
+                  ...(typeof item.title === 'string' && item.title
+                    ? { title: sanitizeMediaTitle(item.title) }
+                    : {}),
+                }))
+            : undefined;
           return {
             id: d.id || docSnap.id,
             authorId: d.authorId,
@@ -2164,7 +2185,22 @@ export function useSocialStore() {
             mediaTitle: sanitizeMediaTitle(
               typeof d.mediaTitle === 'string' ? d.mediaTitle : ''
             ),
-            category: d.category,
+            ...(parsedMediaItems && parsedMediaItems.length > 0
+              ? { mediaItems: parsedMediaItems }
+              : {}),
+            ...(d.musicRef &&
+            typeof d.musicRef === 'object' &&
+            typeof (d.musicRef as PostMusicRef).trackId === 'string' &&
+            (d.musicRef as PostMusicRef).trackId
+              ? { musicRef: d.musicRef as PostMusicRef }
+              : {}),
+            ...(d.musicTrack &&
+            typeof d.musicTrack === 'object' &&
+            typeof (d.musicTrack as AttachedMusicTrack).audioUrl === 'string' &&
+            (d.musicTrack as AttachedMusicTrack).audioUrl
+              ? { musicTrack: d.musicTrack as AttachedMusicTrack }
+              : {}),
+            category: typeof d.category === 'string' ? d.category : '',
             likesCount: Number(d.likesCount || 0),
             commentsCount: Number(d.commentsCount || 0),
             edited: Boolean(d.edited),
@@ -2405,6 +2441,12 @@ export function useSocialStore() {
             authorVerified: Boolean(d.authorVerified),
             imageUrl: d.imageUrl || '',
             caption: d.caption || '',
+            ...(d.musicTrack &&
+            typeof d.musicTrack === 'object' &&
+            typeof (d.musicTrack as AttachedMusicTrack).audioUrl === 'string' &&
+            (d.musicTrack as AttachedMusicTrack).audioUrl
+              ? { musicTrack: d.musicTrack as AttachedMusicTrack }
+              : {}),
             createdAtMs: timestampToMs(d.createdAt),
             expiresAtMs: Number(d.expiresAtMs || 0),
           };
@@ -4358,6 +4400,8 @@ export function useSocialStore() {
         audioUrl?: string;
         linkUrl?: string;
         mediaTitle?: string;
+        mediaItems?: PostMediaItem[];
+        musicRef?: PostMusicRef;
         musicTrack?: AttachedMusicTrack;
         attachedProductIds?: string[];
         businessAuthor?: {
@@ -4377,7 +4421,27 @@ export function useSocialStore() {
       const audioUrl = extra?.audioUrl || '';
       const linkUrl = extra?.linkUrl || '';
       const mediaTitle = sanitizeMediaTitle(extra?.mediaTitle);
-      const musicTrack = extra?.musicTrack;
+      const cleanCategory = (category || '').trim();
+      const mediaItems: PostMediaItem[] | undefined = Array.isArray(extra?.mediaItems)
+        ? extra.mediaItems
+            .filter((item) => item && typeof item.url === 'string' && item.url.trim())
+            .slice(0, 8)
+            .map((item) => ({
+              url: item.url.trim(),
+              kind: item.kind,
+              ...(item.title ? { title: sanitizeMediaTitle(item.title) } : {}),
+            }))
+        : undefined;
+      const musicRef: PostMusicRef | undefined =
+        extra?.musicRef && extra.musicRef.trackId
+          ? {
+              trackId: extra.musicRef.trackId,
+              clipStartSeconds: Math.max(0, Math.round(extra.musicRef.clipStartSeconds)),
+              clipEndSeconds: Math.round(extra.musicRef.clipEndSeconds),
+            }
+          : undefined;
+      // Keep legacy musicTrack ONLY when no musicRef is provided (e.g., legacy callers).
+      const musicTrack = !musicRef ? extra?.musicTrack : undefined;
       const attachedProductIds = Array.isArray(extra?.attachedProductIds)
         ? extra.attachedProductIds.filter(Boolean).slice(0, 8)
         : undefined;
@@ -4402,8 +4466,10 @@ export function useSocialStore() {
         audioUrl,
         linkUrl,
         mediaTitle,
+        ...(mediaItems && mediaItems.length > 0 ? { mediaItems } : {}),
+        ...(musicRef ? { musicRef } : {}),
         ...(musicTrack ? { musicTrack } : {}),
-        category,
+        category: cleanCategory,
         likesCount: 0,
         commentsCount: 0,
         createdAtMs: now,
@@ -4429,13 +4495,18 @@ export function useSocialStore() {
             audioUrl: newPost.audioUrl,
             linkUrl: newPost.linkUrl,
             mediaTitle: newPost.mediaTitle,
+            ...(mediaItems && mediaItems.length > 0 ? { mediaItems } : {}),
+            ...(musicRef ? { musicRef } : {}),
             ...(musicTrack ? { musicTrack } : {}),
-            category: newPost.category,
+            ...(cleanCategory ? { category: cleanCategory } : {}),
             likesCount: 0,
             commentsCount: 0,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          if (musicRef) {
+            void reportMusicEvent(musicRef.trackId, 'use');
+          }
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, path);
         }
@@ -4576,7 +4647,11 @@ export function useSocialStore() {
       }
       const cleanCaption = updates.caption.trim();
       const hasAttachment = Boolean(
-        post.imageUrl || post.videoUrl || post.audioUrl || post.linkUrl
+        post.imageUrl ||
+          post.videoUrl ||
+          post.audioUrl ||
+          post.linkUrl ||
+          (Array.isArray(post.mediaItems) && post.mediaItems.length > 0)
       );
       const check = validatePostInput(
         cleanCaption,
@@ -7569,11 +7644,31 @@ export function useSocialStore() {
       };
 
       const refreshPosts = async () => {
-        const snapshot = await getDocsFromServer(
-          query(collection(db, 'posts'), where('category', '!=', ''))
-        );
+        const snapshot = await getDocsFromServer(collection(db, 'posts'));
         const mapped: Post[] = snapshot.docs.map((docSnap) => {
           const d = docSnap.data();
+          const parsedMediaItems: PostMediaItem[] | undefined = Array.isArray(d.mediaItems)
+            ? d.mediaItems
+                .filter(
+                  (item: unknown): item is { url: string; kind: 'image' | 'video' | 'audio'; title?: string } =>
+                    Boolean(
+                      item &&
+                        typeof item === 'object' &&
+                        typeof (item as { url?: unknown }).url === 'string' &&
+                        ((item as { kind?: unknown }).kind === 'image' ||
+                          (item as { kind?: unknown }).kind === 'video' ||
+                          (item as { kind?: unknown }).kind === 'audio')
+                    )
+                )
+                .slice(0, 8)
+                .map((item) => ({
+                  url: normalizeAssetUrl(item.url),
+                  kind: item.kind,
+                  ...(typeof item.title === 'string' && item.title
+                    ? { title: sanitizeMediaTitle(item.title) }
+                    : {}),
+                }))
+            : undefined;
           return {
             id: d.id || docSnap.id,
             authorId: d.authorId,
@@ -7605,7 +7700,22 @@ export function useSocialStore() {
             mediaTitle: sanitizeMediaTitle(
               typeof d.mediaTitle === 'string' ? d.mediaTitle : ''
             ),
-            category: d.category,
+            ...(parsedMediaItems && parsedMediaItems.length > 0
+              ? { mediaItems: parsedMediaItems }
+              : {}),
+            ...(d.musicRef &&
+            typeof d.musicRef === 'object' &&
+            typeof (d.musicRef as PostMusicRef).trackId === 'string' &&
+            (d.musicRef as PostMusicRef).trackId
+              ? { musicRef: d.musicRef as PostMusicRef }
+              : {}),
+            ...(d.musicTrack &&
+            typeof d.musicTrack === 'object' &&
+            typeof (d.musicTrack as AttachedMusicTrack).audioUrl === 'string' &&
+            (d.musicTrack as AttachedMusicTrack).audioUrl
+              ? { musicTrack: d.musicTrack as AttachedMusicTrack }
+              : {}),
+            category: typeof d.category === 'string' ? d.category : '',
             likesCount: Number(d.likesCount || 0),
             commentsCount: Number(d.commentsCount || 0),
             edited: Boolean(d.edited),
@@ -7641,6 +7751,12 @@ export function useSocialStore() {
             authorVerified: Boolean(d.authorVerified),
             imageUrl: d.imageUrl || '',
             caption: d.caption || '',
+            ...(d.musicTrack &&
+            typeof d.musicTrack === 'object' &&
+            typeof (d.musicTrack as AttachedMusicTrack).audioUrl === 'string' &&
+            (d.musicTrack as AttachedMusicTrack).audioUrl
+              ? { musicTrack: d.musicTrack as AttachedMusicTrack }
+              : {}),
             createdAtMs: timestampToMs(d.createdAt),
             expiresAtMs: Number(d.expiresAtMs || 0),
           };

@@ -14,12 +14,37 @@ export type PermissionType =
 
 export type PermissionResult = 'granted' | 'denied' | 'blocked';
 
+export interface NativeDeviceMediaItem {
+  id: string;
+  uri: string;
+  kind: 'image' | 'video';
+  mimeType: string;
+  name: string;
+  size: number;
+  dateModifiedMs: number;
+  width: number;
+  height: number;
+  durationMs: number;
+  thumbnailDataUrl: string;
+}
+
 interface LoomaAuthNativePlugin {
   checkPermissionsState?: () => Promise<Record<string, string>>;
   ensurePermissions?: (options: {
     permissions: PermissionType[];
   }) => Promise<Record<string, string>>;
   openAppSettings?: () => Promise<void>;
+  getDeviceMedia?: (options: {
+    filter: 'all' | 'photos' | 'videos';
+    limit?: number;
+    offset?: number;
+  }) => Promise<{
+    granted: boolean;
+    status: string;
+    items: NativeDeviceMediaItem[];
+    hasMore: boolean;
+  }>;
+  readMediaUriBase64?: (options: { uri: string }) => Promise<{ base64: string }>;
   showIncomingCallNotification?: (options: {
     callId: string;
     callerName: string;

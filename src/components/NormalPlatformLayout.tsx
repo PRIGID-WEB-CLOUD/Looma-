@@ -96,7 +96,10 @@ export function NormalPlatformLayout({
   children,
 }: NormalPlatformLayoutProps) {
   const isMessagesFullScreen = activeTab === 'messages';
-  const isCommentsFullScreen = activeTab === 'post-comments';
+  const isCommentsFullScreen =
+    activeTab === 'post-comments' ||
+    activeTab === 'music-detail' ||
+    activeTab === 'create';
   const isConnectionsFullScreen = activeTab === 'connections';
   const isProductDetailFullScreen = activeTab === 'product-detail';
   const isSettingsFullScreen = activeTab === 'settings';
@@ -187,7 +190,8 @@ export function NormalPlatformLayout({
         onOpenNotifications={() => onSelectTab('notifications')}
       />
 
-      {(maintenanceMode || memberModeration?.status === 'restricted') && (
+      {activeTab !== 'create' &&
+        (maintenanceMode || memberModeration?.status === 'restricted') && (
         <div className="max-w-7xl w-full mx-auto px-4 md:px-6 pt-3.5 space-y-2 shrink-0">
           {maintenanceMode && (
             <div

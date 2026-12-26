@@ -17,6 +17,8 @@ export const BUSINESS_ALLOWED_TABS: ReadonlySet<TabId> = new Set<TabId>([
   'business-profile',
   'search',
   'post-comments',
+  'music-detail',
+  'create',
 ]);
 
 export const PERSONAL_ONLY_TABS: ReadonlySet<TabId> = new Set<TabId>([

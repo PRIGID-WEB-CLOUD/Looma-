@@ -12,6 +12,7 @@ import { filterMediaPosts } from '../utils/socialLogic';
 import { MediaGalleryGrid } from './MediaGalleryGrid';
 import { MediaViewerModal } from './MediaViewerModal';
 import { PostCard } from './PostCard';
+import { SavedAudioList } from './SavedAudioList';
 import {
   ProfileHeaderSection,
   type ProfileSubTab,
@@ -151,16 +152,20 @@ export function ProfileView({
           />
         </div>
       ) : displayedPosts.length === 0 ? (
-        <div
-          data-testid="profile-empty-state"
-          className="px-6 py-14 text-center text-sm text-slate-500 dark:text-slate-400"
-        >
-          {subTab === 'posts'
-            ? 'You have not published any personal posts yet. Share a note or photo from your Feed.'
-            : 'No saved posts yet. Bookmark posts in your feed to find them here.'}
+        <div className="px-3 sm:px-4 py-4 space-y-4">
+          {subTab === 'saved' && <SavedAudioList compact />}
+          <div
+            data-testid="profile-empty-state"
+            className="px-6 py-12 text-center text-sm text-slate-500 dark:text-slate-400"
+          >
+            {subTab === 'posts'
+              ? 'You have not published any personal posts yet. Share a note or photo from your Feed.'
+              : 'No saved posts yet. Bookmark posts in your feed to find them here.'}
+          </div>
         </div>
       ) : (
         <div className="px-3 sm:px-4 py-4 space-y-4 bg-slate-50/70 dark:bg-slate-950">
+          {subTab === 'saved' && <SavedAudioList compact />}
           {displayedPosts.map((post) => (
             <PostCard
               key={post.id}
