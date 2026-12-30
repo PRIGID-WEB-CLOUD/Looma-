@@ -1140,19 +1140,24 @@ export function useSocialStore() {
   }, [communityUsers, fetchedChatUsers, profile.uid]);
 
   const identityMaps = useMemo(
-    () => buildIdentityMaps(communityUsers, profile, allActiveBusinesses),
-    [allActiveBusinesses, communityUsers, profile]
+    () => buildIdentityMaps(allKnownChatUsers, profile, allActiveBusinesses),
+    [allActiveBusinesses, allKnownChatUsers, profile]
   );
 
   const notifications = useMemo(
     () =>
       rawNotifications.map((notif) =>
         resolveNotificationIdentity(
-          enrichNotificationWithAuthor(notif, allKnownChatUsers, profile),
+          enrichNotificationWithAuthor(
+            notif,
+            allKnownChatUsers,
+            profile,
+            allActiveBusinesses
+          ),
           identityMaps
         )
       ),
-    [allKnownChatUsers, identityMaps, profile, rawNotifications]
+    [allActiveBusinesses, allKnownChatUsers, identityMaps, profile, rawNotifications]
   );
 
   const threads = useMemo(
@@ -3065,24 +3070,39 @@ export function useSocialStore() {
     return () => window.removeEventListener('storage', onStorage);
   }, [firebaseUser]);
 
-  // Hydrate individual chat participant profiles that may not be in communityUsers yet
+  // Hydrate missing user profiles for chat participants, connections, and notifications
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const knownIds = new Set(allKnownChatUsers.map((u) => u.uid));
+    const businessIds = new Set(allActiveBusinesses.map((b) => b.id));
     const missingIds = new Set<string>();
+    const enqueueIfMissing = (uid: string | undefined) => {
+      if (
+        uid &&
+        uid !== firebaseUser.uid &&
+        uid !== profile.uid &&
+        !knownIds.has(uid) &&
+        !businessIds.has(uid) &&
+        !/^bp_\d+_/i.test(uid) &&
+        !attemptedChatUserFetchRef.current.has(uid) &&
+        !isDemoUserId(uid)
+      ) {
+        missingIds.add(uid);
+      }
+    };
     for (const thread of rawThreads) {
       for (const uid of thread.memberIds) {
-        if (
-          uid &&
-          uid !== firebaseUser.uid &&
-          uid !== profile.uid &&
-          !knownIds.has(uid) &&
-          !attemptedChatUserFetchRef.current.has(uid) &&
-          !isDemoUserId(uid)
-        ) {
-          missingIds.add(uid);
-        }
+        enqueueIfMissing(uid);
       }
+    }
+    for (const uid of followerUserIds) {
+      enqueueIfMissing(uid);
+    }
+    for (const uid of followedUserIds) {
+      enqueueIfMissing(uid);
+    }
+    for (const notif of rawNotifications) {
+      enqueueIfMissing(notif.actorId);
     }
     if (missingIds.size === 0) return;
 
@@ -3100,7 +3120,7 @@ export function useSocialStore() {
           const hydrated: UserProfile = {
             uid: d.uid || snap.id,
             displayName: d.displayName || 'Looma Member',
-            handle: d.handle || sanitizeHandle(uid),
+            handle: d.handle || '',
             bio: d.bio || '',
             avatarUrl: normalizeAssetUrl(d.avatarUrl || ''),
             location: d.location || '',
@@ -3136,7 +3156,17 @@ export function useSocialStore() {
     return () => {
       cancelled = true;
     };
-  }, [allKnownChatUsers, authReady, firebaseUser, profile.uid, rawThreads]);
+  }, [
+    allActiveBusinesses,
+    allKnownChatUsers,
+    authReady,
+    firebaseUser,
+    followedUserIds,
+    followerUserIds,
+    profile.uid,
+    rawNotifications,
+    rawThreads,
+  ]);
 
   // Hydrate likes & comments for Firestore remote posts on load/reload
   useEffect(() => {
@@ -4393,8 +4423,8 @@ export function useSocialStore() {
   const createPost = useCallback(
     async (
       caption: string,
-      category: PostCategory,
-      imageUrl: string,
+      category: PostCategory = '',
+      imageUrl: string = '',
       extra?: {
         videoUrl?: string;
         audioUrl?: string;
@@ -4639,13 +4669,17 @@ export function useSocialStore() {
   const updatePost = useCallback(
     async (
       post: Post,
-      updates: { caption: string; category: PostCategory }
+      updates: { caption: string; category?: PostCategory }
     ) => {
       requireAuthorized();
       if (post.authorId !== profile.uid && post.authorType !== 'business') {
         throw new Error('You can only edit your own posts.');
       }
       const cleanCaption = updates.caption.trim();
+      const cleanCategory =
+        typeof updates.category === 'string'
+          ? updates.category.trim()
+          : post.category || '';
       const hasAttachment = Boolean(
         post.imageUrl ||
           post.videoUrl ||
@@ -4655,8 +4689,9 @@ export function useSocialStore() {
       );
       const check = validatePostInput(
         cleanCaption,
-        updates.category,
-        hasAttachment
+        '',
+        hasAttachment,
+        []
       );
       if (!check.valid) {
         throw new Error(check.error || 'Enter a valid post update.');
@@ -4667,7 +4702,7 @@ export function useSocialStore() {
         try {
           await updateDoc(doc(db, 'posts', post.id), {
             caption: cleanCaption,
-            category: updates.category,
+            ...(cleanCategory ? { category: cleanCategory } : {}),
             edited: true,
             updatedAt: serverTimestamp(),
           });
@@ -4681,7 +4716,7 @@ export function useSocialStore() {
               ? {
                   ...p,
                   caption: cleanCaption,
-                  category: updates.category,
+                  category: cleanCategory,
                   edited: true,
                   updatedAtMs: Date.now(),
                 }
@@ -6271,6 +6306,7 @@ export function useSocialStore() {
     async (targetUid: string) => {
       let remoteFollowersIds: string[] = [];
       let remoteFollowingIds: string[] = [];
+      const newlyHydrated: UserProfile[] = [];
       if (firebaseUser) {
         try {
           const [followersSnap, followingSnap] = await Promise.all([
@@ -6289,22 +6325,100 @@ export function useSocialStore() {
           ]);
           remoteFollowersIds = followersSnap.docs.map((d) => d.id);
           remoteFollowingIds = followingSnap.docs.map((d) => d.id);
+          const knownIds = new Set(allKnownChatUsers.map((u) => u.uid));
+          const businessIds = new Set(allActiveBusinesses.map((b) => b.id));
+          const missingIds = new Set<string>();
+          for (const uid of [...remoteFollowersIds, ...remoteFollowingIds]) {
+            if (
+              uid &&
+              uid !== firebaseUser.uid &&
+              uid !== profile.uid &&
+              !knownIds.has(uid) &&
+              !businessIds.has(uid) &&
+              !/^bp_\d+_/i.test(uid) &&
+              !attemptedChatUserFetchRef.current.has(uid) &&
+              !isDemoUserId(uid)
+            ) {
+              missingIds.add(uid);
+            }
+          }
+          if (missingIds.size > 0) {
+            for (const uid of missingIds) {
+              attemptedChatUserFetchRef.current.add(uid);
+            }
+            const fetchedEntries = await Promise.all(
+              Array.from(missingIds).map(async (uid): Promise<UserProfile | null> => {
+                try {
+                  const snap = await readDocResilient(doc(db, 'users', uid));
+                  if (!snap || !snap.exists()) return null;
+                  const d = snap.data();
+                  return {
+                    uid: d.uid || snap.id,
+                    displayName: d.displayName || 'Looma Member',
+                    handle: d.handle || '',
+                    bio: d.bio || '',
+                    avatarUrl: normalizeAssetUrl(d.avatarUrl || ''),
+                    location: d.location || '',
+                    interests: Array.isArray(d.interests) ? d.interests : [],
+                    followersCount: Number(d.followersCount || 0),
+                    followingCount: Number(d.followingCount || 0),
+                    isVerified: Boolean(d.isVerified),
+                    onboardingCompleted: Boolean(d.onboardingCompleted),
+                    accountType: d.accountType === 'business' ? 'business' : 'personal',
+                    businessCategory:
+                      typeof d.businessCategory === 'string'
+                        ? d.businessCategory.trim().slice(0, 60)
+                        : '',
+                    businessWebsiteUrl: sanitizeSafeHttpUrl(
+                      typeof d.businessWebsiteUrl === 'string' ? d.businessWebsiteUrl : '',
+                      200
+                    ),
+                    profileVisibility:
+                      d.profileVisibility === 'followers' ? 'followers' : 'public',
+                    messagePrivacy:
+                      d.messagePrivacy === 'following' ? 'following' : 'everyone',
+                    createdAtMs: timestampToMs(d.createdAt),
+                    updatedAtMs: timestampToMs(d.updatedAt),
+                  };
+                } catch {
+                  attemptedChatUserFetchRef.current.delete(uid);
+                  return null;
+                }
+              })
+            );
+            const valid = fetchedEntries.filter((u): u is UserProfile => u !== null);
+            if (valid.length > 0) {
+              newlyHydrated.push(...valid);
+              setFetchedChatUsers((prev) => {
+                const next = { ...prev };
+                for (const u of valid) {
+                  next[u.uid] = u;
+                }
+                return next;
+              });
+            }
+          }
         } catch {
           // Seed-only creators do not have Firestore subcollections; fallback cleanly
         }
       }
+      const usersPool =
+        newlyHydrated.length > 0
+          ? [...allKnownChatUsers, ...newlyHydrated]
+          : allKnownChatUsers;
       return computeOtherUserConnections(
         targetUid,
         profile,
-        communityUsers,
+        usersPool,
         followedUserIds,
         followerUserIds,
         {},
         remoteFollowersIds,
-        remoteFollowingIds
+        remoteFollowingIds,
+        allActiveBusinesses
       );
     },
-    [communityUsers, firebaseUser, followedUserIds, followerUserIds, profile]
+    [allActiveBusinesses, allKnownChatUsers, firebaseUser, followedUserIds, followerUserIds, profile]
   );
 
   const fetchPublicUserProfile = useCallback(
@@ -6327,8 +6441,8 @@ export function useSocialStore() {
             const d = snap.data();
             const fetchedProfile: UserProfile = {
               uid: d.uid || snap.id,
-              displayName: d.displayName,
-              handle: d.handle,
+              displayName: d.displayName || 'Looma Member',
+              handle: d.handle || '',
               bio: d.bio || '',
               avatarUrl: normalizeAssetUrl(d.avatarUrl || ''),
               location: d.location || '',
@@ -7572,9 +7686,10 @@ export function useSocialStore() {
   );
 
   const connections = computeConnections(
-    communityUsers,
+    [profile, ...allKnownChatUsers],
     visibleFollowerIds,
-    visibleFollowedIds
+    visibleFollowedIds,
+    allActiveBusinesses
   );
   const storyGroups = resolveStoryGroupsIdentity(
     enrichStoryGroupsWithVerifiedAuthors(

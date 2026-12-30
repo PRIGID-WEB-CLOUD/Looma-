@@ -85,7 +85,7 @@ export function parseBusinessSlugFromPath(pathname: string): string | null {
 
 export function parsePostCommentsRoute(pathname: string): string | null {
   const rawClean = (pathname || '/').split('?')[0].trim().replace(/\/+$/, '') || '/';
-  const match = rawClean.match(/^\/post\/([a-zA-Z0-9_-]+)\/comments$/i);
+  const match = rawClean.match(/^\/post\/([a-zA-Z0-9_-]+)(?:\/comments)?$/i);
   return match?.[1] || null;
 }
 
@@ -133,8 +133,8 @@ export function parseProtectedWorkspacePath(
   if (postCommentId) {
     return {
       tab: 'post-comments',
-      label: 'Post comments',
-      canonicalPath: `/post/${postCommentId}/comments`,
+      label: 'Post',
+      canonicalPath: `/post/${postCommentId}`,
     };
   }
   const musicTrackId = parseMusicDetailRoute(pathname);
@@ -185,7 +185,8 @@ export function buildProtectedRedirectNotice(resourceLabel: string): string {
     resourceLabel === 'Member profile' ||
     resourceLabel === 'Search' ||
     resourceLabel === 'Business workspace' ||
-    resourceLabel === 'Create post';
+    resourceLabel === 'Create post' ||
+    resourceLabel === 'Post';
   const verb = isSingular ? 'is' : 'are';
   return `Protected Workspace Access: ${resourceLabel} ${verb} restricted to authenticated members from the auth page.`;
 }
@@ -442,7 +443,7 @@ export function getCanonicalPathForSurface(
   }
   if (surface === 'workspace') {
     if (options?.tab === 'post-comments' && options?.postId) {
-      return `/post/${options.postId}/comments`;
+      return `/post/${options.postId}`;
     }
     if (options?.tab === 'music-detail' && options?.musicTrackId) {
       return `/audio/${options.musicTrackId}`;

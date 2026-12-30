@@ -1708,10 +1708,8 @@ export async function fetchMusicPostsForTracks(
   }
 
   try {
-    // Query obeys firestore.rules allow list constraint: category != ''
     const q = query(
       collection(db, POSTS_COLLECTION),
-      where('category', '!=', ''),
       limit(300)
     );
     const snap = await getDocs(q);
@@ -1772,7 +1770,7 @@ export async function fetchMusicPostsForTracks(
         mediaType,
         imageUrl,
         videoUrl,
-        category: String(d.category || 'General'),
+        category: typeof d.category === 'string' ? d.category : '',
         likesCount: Math.max(0, Number(d.likesCount) || 0),
         commentsCount: Math.max(0, Number(d.commentsCount) || 0),
         clipStartSeconds,
@@ -1874,7 +1872,6 @@ export async function fetchPostsByTrackId(
     try {
       const indexedQuery = query(
         collection(db, POSTS_COLLECTION),
-        where('category', '!=', ''),
         where('musicRef.trackId', '==', cleanId),
         limit(maxDocs)
       );
@@ -1882,7 +1879,6 @@ export async function fetchPostsByTrackId(
     } catch {
       const fallbackQuery = query(
         collection(db, POSTS_COLLECTION),
-        where('category', '!=', ''),
         limit(maxDocs)
       );
       snap = await getDocs(fallbackQuery);
@@ -1960,7 +1956,7 @@ export async function fetchPostsByTrackId(
           clipStartSeconds,
           clipEndSeconds,
         },
-        category: String(d.category || 'General'),
+        category: typeof d.category === 'string' ? d.category : '',
         likesCount: Math.max(0, Number(d.likesCount) || 0),
         commentsCount: Math.max(0, Number(d.commentsCount) || 0),
         ...(viewsRaw !== undefined ? { viewsCount: viewsRaw } : {}),

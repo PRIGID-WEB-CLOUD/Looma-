@@ -563,10 +563,15 @@ export function BusinessProfilePage({
     }
     setFollowBusy(true);
     try {
+      const safeDisplayName =
+        currentProfile.displayName?.trim() &&
+        currentProfile.displayName.trim() !== currentProfile.uid
+          ? currentProfile.displayName.trim()
+          : currentProfile.handle?.trim() || 'Looma Member';
       const next = await toggleFollowBusinessProfile({
         bpId: businessProfile.id,
         followerUid: currentProfile.uid,
-        actorName: currentProfile.displayName,
+        actorName: safeDisplayName,
         actorAvatar: currentProfile.avatarUrl,
         currentlyFollowing: isFollowing,
       });

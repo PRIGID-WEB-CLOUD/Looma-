@@ -344,10 +344,18 @@ export function ConnectionsView({
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          @{person.handle}
-                          {meaningfulLocation ? ` · ${meaningfulLocation}` : ''}
-                        </p>
+                        {(person.handle || person.accountType === 'business' || meaningfulLocation) && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {person.handle
+                              ? `@${person.handle}`
+                              : person.accountType === 'business'
+                                ? 'Business'
+                                : ''}
+                            {meaningfulLocation
+                              ? `${person.handle || person.accountType === 'business' ? ' · ' : ''}${meaningfulLocation}`
+                              : ''}
+                          </p>
+                        )}
                         {bioText && (
                           <p
                             data-testid="connection-row-bio"
@@ -495,10 +503,10 @@ export function ConnectionsView({
                 className="text-base font-bold text-slate-900 dark:text-white"
               >
                 {confirmAction.kind === 'unfollow'
-                  ? `Unfollow @${confirmAction.person.handle}?`
+                  ? `Unfollow ${confirmAction.person.handle ? `@${confirmAction.person.handle}` : confirmAction.person.displayName}?`
                   : confirmAction.kind === 'remove_follower'
                     ? `Remove ${confirmAction.person.displayName}?`
-                    : `Block @${confirmAction.person.handle}?`}
+                    : `Block ${confirmAction.person.handle ? `@${confirmAction.person.handle}` : confirmAction.person.displayName}?`}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 {confirmAction.kind === 'unfollow'

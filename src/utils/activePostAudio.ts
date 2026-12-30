@@ -9,7 +9,9 @@
 
 type PreemptCallback = () => void;
 
-export const POST_VISIBILITY_THRESHOLDS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1];
+export const POST_VISIBILITY_THRESHOLDS = [
+  0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1,
+];
 export const POST_AUTOPLAY_MIN_RATIO = 0.6;
 export const POST_AUTOSTOP_MIN_RATIO = 0.3;
 
@@ -39,11 +41,156 @@ export function isPostEligibleForAutoplay(input: {
   return input.intersectionRatio >= POST_AUTOPLAY_MIN_RATIO || tallPostReady;
 }
 
+export interface VisiblePostCandidate {
+  instanceId: string;
+  postId: string;
+  isIntersecting: boolean;
+  intersectionRatio: number;
+  visibleHeightPx: number;
+  viewportHeightPx: number;
+  distanceToCenterPx?: number;
+}
+
+/**
+ * Selects the single most-visible active post among mounted candidates.
+ * A post is eligible only when at least 60% of it (or >= 60% of viewport height for tall posts) is visible.
+ */
+export function selectMostVisibleActivePost(
+  candidates: Iterable<VisiblePostCandidate>
+): string | null {
+  let best: VisiblePostCandidate | null = null;
+  for (const candidate of candidates) {
+    if (!isPostEligibleForAutoplay(candidate)) continue;
+    if (!best) {
+      best = candidate;
+      continue;
+    }
+    const ratioDiff = candidate.intersectionRatio - best.intersectionRatio;
+    if (ratioDiff > 0.01) {
+      best = candidate;
+      continue;
+    }
+    if (Math.abs(ratioDiff) <= 0.01) {
+      const candDist = candidate.distanceToCenterPx ?? Number.POSITIVE_INFINITY;
+      const bestDist = best.distanceToCenterPx ?? Number.POSITIVE_INFINITY;
+      if (candDist + 1 < bestDist) {
+        best = candidate;
+        continue;
+      }
+      if (
+        Math.abs(candDist - bestDist) <= 1 &&
+        candidate.visibleHeightPx > best.visibleHeightPx
+      ) {
+        best = candidate;
+      }
+    }
+  }
+  return best ? best.instanceId : null;
+}
+
 const activeListeners = new Map<string, PreemptCallback>();
 let currentActivePostId: string | null = null;
 let gestureUnlocked = false;
 let userSoundUnmuted = false;
+let userSoundExplicitlyMuted = false;
 let autoplayAllowed = true;
+
+const visibleCandidates = new Map<string, VisiblePostCandidate>();
+const overlayBlockers = new Set<string>();
+const soundPreferenceSubscribers = new Set<(unmuted: boolean) => void>();
+const activeVisibleSubscribers = new Set<(activeInstanceId: string | null) => void>();
+const resetCycleSubscribers = new Set<() => void>();
+let currentActiveVisibleInstanceId: string | null = null;
+let appBackgrounded = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+
+function notifySoundPreferenceSubscribers(): void {
+  for (const cb of soundPreferenceSubscribers) {
+    try {
+      cb(userSoundUnmuted);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+function notifyActiveVisibleSubscribers(): void {
+  for (const cb of activeVisibleSubscribers) {
+    try {
+      cb(currentActiveVisibleInstanceId);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+function recomputeActiveVisiblePost(): void {
+  const next =
+    appBackgrounded || overlayBlockers.size > 0
+      ? null
+      : selectMostVisibleActivePost(visibleCandidates.values());
+  if (next !== currentActiveVisibleInstanceId) {
+    currentActiveVisibleInstanceId = next;
+    notifyActiveVisibleSubscribers();
+  }
+}
+
+export function triggerActivePostDisplayReset(): void {
+  for (const cb of resetCycleSubscribers) {
+    try {
+      cb();
+    } catch {
+      // Ignore reset subscriber errors
+    }
+  }
+}
+
+export function reportPostVisibility(candidate: VisiblePostCandidate): void {
+  if (!candidate.instanceId) return;
+  if (!candidate.isIntersecting || candidate.intersectionRatio <= 0) {
+    visibleCandidates.delete(candidate.instanceId);
+  } else {
+    visibleCandidates.set(candidate.instanceId, candidate);
+  }
+  recomputeActiveVisiblePost();
+}
+
+export function clearPostVisibility(instanceId: string): void {
+  if (!instanceId) return;
+  if (visibleCandidates.delete(instanceId)) {
+    recomputeActiveVisiblePost();
+  }
+}
+
+export function setActivePostDisplayBlocked(blockerId: string, blocked: boolean): void {
+  if (!blockerId) return;
+  const changed = blocked
+    ? !overlayBlockers.has(blockerId) && (overlayBlockers.add(blockerId), true)
+    : overlayBlockers.delete(blockerId);
+  if (changed) {
+    recomputeActiveVisiblePost();
+  }
+}
+
+export function getActiveVisiblePostInstanceId(): string | null {
+  return currentActiveVisibleInstanceId;
+}
+
+export function subscribeActiveVisiblePost(
+  cb: (activeInstanceId: string | null) => void
+): () => void {
+  activeVisibleSubscribers.add(cb);
+  cb(currentActiveVisibleInstanceId);
+  return () => {
+    activeVisibleSubscribers.delete(cb);
+  };
+}
+
+export function subscribeActivePostReset(cb: () => void): () => void {
+  resetCycleSubscribers.add(cb);
+  return () => {
+    resetCycleSubscribers.delete(cb);
+  };
+}
 
 export function claimActivePostAudio(postId: string, onPreempt: PreemptCallback): void {
   if (!postId) return;
@@ -82,6 +229,7 @@ export function stopAllActivePostAudio(): void {
       // Never let one failing listener block stopping remaining audio
     }
   }
+  triggerActivePostDisplayReset();
 }
 
 export function getActivePostAudioId(): string | null {
@@ -104,8 +252,50 @@ export function getPostMusicSoundPreference(): boolean {
   return userSoundUnmuted;
 }
 
+export function isPostMusicExplicitlyMuted(): boolean {
+  return userSoundExplicitlyMuted;
+}
+
 export function setPostMusicSoundPreference(unmuted: boolean): void {
-  userSoundUnmuted = Boolean(unmuted);
+  const next = Boolean(unmuted);
+  const explicitChanged = userSoundExplicitlyMuted !== !next;
+  userSoundExplicitlyMuted = !next;
+  if (userSoundUnmuted !== next) {
+    userSoundUnmuted = next;
+    notifySoundPreferenceSubscribers();
+  } else if (!next && explicitChanged) {
+    notifySoundPreferenceSubscribers();
+  }
+}
+
+export function subscribePostMusicSoundPreference(
+  cb: (unmuted: boolean) => void
+): () => void {
+  soundPreferenceSubscribers.add(cb);
+  return () => {
+    soundPreferenceSubscribers.delete(cb);
+  };
+}
+
+export const HARDWARE_VOLUME_EVENT = 'looma:hardware-volume';
+
+export interface HardwareVolumeEventDetail {
+  action: 'up' | 'down';
+  volume?: number;
+  maxVolume?: number;
+  muted?: boolean;
+}
+
+export function handleHardwareVolumeEvent(detail?: HardwareVolumeEventDetail | null): void {
+  if (!detail) return;
+  if (detail.action === 'up') {
+    markAudioGestureUnlocked();
+    setPostMusicSoundPreference(true);
+    return;
+  }
+  if (detail.action === 'down' && detail.muted === true) {
+    setPostMusicSoundPreference(false);
+  }
 }
 
 export function isPostMusicAutoplayAllowed(): boolean {
@@ -206,26 +396,45 @@ export function subscribePostAudioLifecycleStops(): () => void {
   let disposed = false;
   const cleanups: Array<() => void> = [];
 
-  const handleStop = () => {
+  const handleBackgroundStop = () => {
+    appBackgrounded = true;
+    recomputeActiveVisiblePost();
     stopAllActivePostAudio();
+  };
+
+  const handleForegroundResume = () => {
+    appBackgrounded = false;
+    recomputeActiveVisiblePost();
   };
 
   const handleVisibility = () => {
     if (document.hidden) {
-      stopAllActivePostAudio();
+      handleBackgroundStop();
+    } else {
+      handleForegroundResume();
     }
   };
 
   document.addEventListener('visibilitychange', handleVisibility);
   cleanups.push(() => document.removeEventListener('visibilitychange', handleVisibility));
 
-  window.addEventListener('pagehide', handleStop);
-  cleanups.push(() => window.removeEventListener('pagehide', handleStop));
+  window.addEventListener('pagehide', handleBackgroundStop);
+  cleanups.push(() => window.removeEventListener('pagehide', handleBackgroundStop));
 
-  window.addEventListener('popstate', handleStop);
-  cleanups.push(() => window.removeEventListener('popstate', handleStop));
+  window.addEventListener('pageshow', handleForegroundResume);
+  cleanups.push(() => window.removeEventListener('pageshow', handleForegroundResume));
 
-  // Subscribe to Capacitor App pause / appStateChange when running on native Android/iOS
+  window.addEventListener('popstate', stopAllActivePostAudio);
+  cleanups.push(() => window.removeEventListener('popstate', stopAllActivePostAudio));
+
+  const handleHardwareVolume = (event: Event) => {
+    const customEvent = event as CustomEvent<HardwareVolumeEventDetail>;
+    handleHardwareVolumeEvent(customEvent?.detail);
+  };
+  window.addEventListener(HARDWARE_VOLUME_EVENT, handleHardwareVolume);
+  cleanups.push(() => window.removeEventListener(HARDWARE_VOLUME_EVENT, handleHardwareVolume));
+
+  // Subscribe to Capacitor App pause / resume / appStateChange when running on native Android/iOS
   const win = window as unknown as {
     Capacitor?: {
       isNativePlatform?: () => boolean;
@@ -278,10 +487,13 @@ export function subscribePostAudioLifecycleStops(): () => void {
       }
     };
 
-    attach('pause', handleStop);
+    attach('pause', handleBackgroundStop);
+    attach('resume', handleForegroundResume);
     attach('appStateChange', (state) => {
       if (state && state.isActive === false) {
-        stopAllActivePostAudio();
+        handleBackgroundStop();
+      } else if (state && state.isActive === true) {
+        handleForegroundResume();
       }
     });
   };
@@ -297,6 +509,9 @@ export function subscribePostAudioLifecycleStops(): () => void {
           registerListener((event, cb) => {
             if (event === 'pause') {
               return App.addListener('pause', () => cb());
+            }
+            if (event === 'resume') {
+              return App.addListener('resume', () => cb());
             }
             return App.addListener('appStateChange', (state) => cb(state));
           });
@@ -320,5 +535,13 @@ export function resetActivePostAudioForTests(): void {
   currentActivePostId = null;
   gestureUnlocked = false;
   userSoundUnmuted = false;
+  userSoundExplicitlyMuted = false;
   autoplayAllowed = true;
+  visibleCandidates.clear();
+  overlayBlockers.clear();
+  activeVisibleSubscribers.clear();
+  soundPreferenceSubscribers.clear();
+  resetCycleSubscribers.clear();
+  currentActiveVisibleInstanceId = null;
+  appBackgrounded = false;
 }

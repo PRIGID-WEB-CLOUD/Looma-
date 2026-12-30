@@ -53,6 +53,10 @@ import {
   type ActivityNotificationItem,
 } from './utils/socialLogic';
 import {
+  buildIdentityMaps,
+  resolveBusinessNotificationIdentity,
+} from './utils/identityResolver';
+import {
   buildHiddenPrivateAuthorIds,
   canMessageUser,
   canViewUserContent,
@@ -78,6 +82,7 @@ import { getSettingsRoutePath, normalizeVideoAutoplay, shouldAutoplayVideo } fro
 import {
   OPEN_AUDIO_SHEET_EVENT,
   OPEN_MUSIC_DETAIL_EVENT,
+  setActivePostDisplayBlocked,
   setPostMusicAutoplayAllowed,
   stopAllActivePostAudio,
   subscribePostAudioLifecycleStops,
@@ -208,9 +213,9 @@ const SearchView = lazy(() =>
     default: m.SearchView,
   }))
 );
-const CommentThreadView = lazy(() =>
-  import('./components/CommentThreadView').then((m) => ({
-    default: m.CommentThreadView,
+const PostDetailView = lazy(() =>
+  import('./components/PostDetailView').then((m) => ({
+    default: m.PostDetailView,
   }))
 );
 const MusicDetailView = lazy(() =>
@@ -313,6 +318,21 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const isBusinessMode =
     platformMode === 'business' &&
     Boolean(activeBusinessProfile && activeBusinessMembership);
+  const resolvedBusinessNotifications = useMemo(() => {
+    const maps = buildIdentityMaps(
+      store.allKnownChatUsers,
+      store.profile,
+      store.allActiveBusinesses
+    );
+    return businessNotifications.map((notif) =>
+      resolveBusinessNotificationIdentity(notif, maps)
+    );
+  }, [
+    businessNotifications,
+    store.allActiveBusinesses,
+    store.allKnownChatUsers,
+    store.profile,
+  ]);
   const accountCapabilities = useMemo(
     () =>
       resolveAccountCapabilities({
@@ -527,6 +547,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [selectedCommentPostId, setSelectedCommentPostId] = useState<string | null>(null);
   const [selectedCommentHighlight, setSelectedCommentHighlight] = useState<string | null>(null);
+  const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
+  const feedScrollYRef = useRef<number | null>(null);
+  const shouldRestoreFeedScrollRef = useRef(false);
   const [selectedMusicTrackId, setSelectedMusicTrackId] = useState<string | null>(null);
   const [selectedMusicFallback, setSelectedMusicFallback] =
     useState<OpenMusicDetailPayload | null>(null);
@@ -721,9 +744,19 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
   }, [selectedCommentPostId, selectedMusicTrackId]);
 
   useEffect(() => {
-    if (store.callSession || store.incomingCallInvite || podcast.activeRoom || activeStoryAuthorId) {
+    const hasFullscreenOverlay = Boolean(
+      store.callSession ||
+        store.incomingCallInvite ||
+        podcast.activeRoom ||
+        activeStoryAuthorId
+    );
+    setActivePostDisplayBlocked('app-overlay', hasFullscreenOverlay);
+    if (hasFullscreenOverlay) {
       stopAllActivePostAudio();
     }
+    return () => {
+      setActivePostDisplayBlocked('app-overlay', false);
+    };
   }, [store.callSession, store.incomingCallInvite, podcast.activeRoom, activeStoryAuthorId]);
 
   const verifiedUidSet = useMemo(() => {
@@ -930,6 +963,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     !activeLegalDoc &&
     (appStage === 'auth' || !store.isAuthorized || routeAccess.surface === 'auth');
   const isAudioRoomExpanded = Boolean(podcast.activeRoom && !podcast.isMinimized);
+  const isOnPostDetailScreen = activeTab === 'post-comments';
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (isAudioRoomExpanded) {
@@ -939,7 +973,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     const barTheme = isOnAuthSurface ? 'light' : store.theme;
     const pageBgColor = isOnAuthSurface
       ? '#FFFFFF'
-      : activeLegalDoc
+      : activeLegalDoc || isOnPostDetailScreen
         ? store.theme === 'dark'
           ? '#020617'
           : '#FFFFFF'
@@ -947,7 +981,21 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
           ? '#080C14'
           : '#F8F9FC';
     void syncSystemBarsAndSafeArea(barTheme, pageBgColor);
-  }, [isOnAuthSurface, activeLegalDoc, store.theme, isAudioRoomExpanded]);
+  }, [isOnAuthSurface, activeLegalDoc, isOnPostDetailScreen, store.theme, isAudioRoomExpanded]);
+
+  // Restore feed scroll position when returning from /post/:id
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (activeTab !== 'feed') return;
+    if (!shouldRestoreFeedScrollRef.current) return;
+    const savedY = feedScrollYRef.current;
+    shouldRestoreFeedScrollRef.current = false;
+    if (savedY === null) return;
+    const rafId = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeTab]);
 
   // Keep workspace activeTab & URL sub-params aligned and block personal-only routes/deep links in Business mode
   useEffect(() => {
@@ -1127,13 +1175,22 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     navigateToPath(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
   };
 
-  const openPostCommentsRoute = (postId: string, highlightText?: string | null) => {
+  const openPostCommentsRoute = (
+    postId: string,
+    highlightText?: string | null,
+    options?: { focusComments?: boolean }
+  ) => {
     const clean = postId.trim();
     if (!clean) return;
+    if (typeof window !== 'undefined' && activeTab === 'feed') {
+      feedScrollYRef.current = window.scrollY;
+      shouldRestoreFeedScrollRef.current = true;
+    }
     setSelectedCommentPostId(clean);
     setSelectedCommentHighlight(highlightText?.trim() || null);
+    setFocusCommentsOnOpen(Boolean(options?.focusComments));
     setActiveTab('post-comments');
-    navigateToPath(`/post/${clean}/comments`);
+    navigateToPath(`/post/${clean}`);
   };
 
   const openMusicDetailRoute = (
@@ -1647,12 +1704,13 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
     const raw = computeOtherUserConnections(
       target.uid,
       store.profile,
-      store.communityUsers,
+      store.allKnownChatUsers,
       store.followedUserIds,
       store.followerUserIds,
       {},
       (remoteMatch?.followerIds || []).filter((id) => !blockedSet.has(id)),
-      (remoteMatch?.followingIds || []).filter((id) => !blockedSet.has(id))
+      (remoteMatch?.followingIds || []).filter((id) => !blockedSet.has(id)),
+      store.allActiveBusinesses
     );
     return {
       ...raw,
@@ -2394,7 +2452,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               onToggleLike={store.toggleLike}
               onToggleBookmark={store.toggleBookmark}
               onAddComment={store.addComment}
-              onOpenComments={(post) => openPostCommentsRoute(post.id)}
+              onOpenComments={(post, options) =>
+                openPostCommentsRoute(post.id, null, options)
+              }
               onUpdatePost={store.updatePost}
               onDeletePost={store.deletePost}
               onDeleteComment={store.deleteComment}
@@ -2488,7 +2548,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
 
           {effectiveBusinessTab === 'post-comments' && (
             <Suspense fallback={<RouteSkeleton variant="feed" />}>
-              <CommentThreadView
+              <PostDetailView
                 post={activeCommentPost}
                 comments={
                   selectedCommentPostId
@@ -2498,18 +2558,54 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 currentProfile={store.profile}
                 platformMode="business"
                 activeBusinessProfile={activeBusinessProfile}
+                canManageBusinessIds={canManageBusinessIds}
                 canCommentAsBusiness={accountCapabilities.business.commentAsBusiness}
                 hasMultipleProfiles={businesses.length > 0}
+                isLiked={Boolean(
+                  activeCommentPost && store.likedPostIds.includes(activeCommentPost.id)
+                )}
+                isBookmarked={Boolean(
+                  activeCommentPost &&
+                    store.bookmarkedPostIds.includes(activeCommentPost.id)
+                )}
+                shareThreads={[]}
                 highlightCommentText={selectedCommentHighlight}
+                focusCommentsOnOpen={focusCommentsOnOpen}
+                onFocusCommentsHandled={() => setFocusCommentsOnOpen(false)}
                 onBack={() => {
                   setSelectedCommentHighlight(null);
-                  selectWorkspaceTab('feed');
+                  setFocusCommentsOnOpen(false);
+                  if (typeof window !== 'undefined' && window.history.length > 1) {
+                    shouldRestoreFeedScrollRef.current = true;
+                    window.history.back();
+                  } else {
+                    shouldRestoreFeedScrollRef.current = true;
+                    selectWorkspaceTab('feed');
+                  }
                 }}
                 onSubscribeComments={store.subscribePostComments}
                 onAddComment={store.addComment}
                 onUpdateComment={store.updateComment}
                 onDeleteComment={store.deleteComment}
                 onToggleCommentLike={store.toggleCommentLike}
+                onToggleLike={store.toggleLike}
+                onToggleBookmark={store.toggleBookmark}
+                onUpdatePost={store.updatePost}
+                onDeletePost={store.deletePost}
+                onShareToStory={store.sharePostToStory}
+                onReportPost={async (post, category, reason) => {
+                  await store.submitContentReport({
+                    targetType: 'post',
+                    targetId: post.id,
+                    targetAuthorUid: post.authorId,
+                    targetSummary:
+                      post.caption ||
+                      post.mediaTitle ||
+                      `Post by @${post.authorHandle}`,
+                    category,
+                    reason,
+                  });
+                }}
                 onOpenAuthor={(post) => {
                   if (post.authorType === 'business' && post.authorHandle) {
                     openBusinessProfileRoute(post.authorHandle);
@@ -2563,7 +2659,6 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   canPublishAsBusiness={accountCapabilities.business.publishBusinessPost}
                   communityUsers={store.communityUsers}
                   savedHashtags={store.savedHashtags}
-                  categories={store.categories}
                   voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}
                   initialMode={initialMode}
                   initialPanel={initialPanel}
@@ -2741,7 +2836,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 profile={store.profile}
                 notifications={[]}
                 activeBusinessProfile={activeBusinessProfile}
-                businessNotifications={businessNotifications}
+                businessNotifications={resolvedBusinessNotifications}
                 onMarkBusinessNotificationRead={markBusinessNotificationRead}
                 onMarkAllBusinessNotificationsRead={markAllBusinessNotificationsRead}
                 onDeleteBusinessNotification={deleteBusinessNotification}
@@ -2927,7 +3022,9 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               onToggleLike={store.toggleLike}
               onToggleBookmark={store.toggleBookmark}
               onAddComment={store.addComment}
-              onOpenComments={(post) => openPostCommentsRoute(post.id)}
+              onOpenComments={(post, options) =>
+                openPostCommentsRoute(post.id, null, options)
+              }
               onUpdatePost={store.updatePost}
               onDeletePost={store.deletePost}
               onDeleteComment={store.deleteComment}
@@ -3026,7 +3123,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
 
           {activeTab === 'post-comments' && (
             <Suspense fallback={<RouteSkeleton variant="feed" />}>
-              <CommentThreadView
+              <PostDetailView
                 post={activeCommentPost}
                 comments={
                   selectedCommentPostId
@@ -3036,14 +3133,28 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 currentProfile={store.profile}
                 platformMode={platformMode}
                 activeBusinessProfile={activeBusinessProfile}
+                canManageBusinessIds={canManageBusinessIds}
                 canCommentAsBusiness={accountCapabilities.business.commentAsBusiness}
                 hasMultipleProfiles={businesses.length > 0}
+                isLiked={Boolean(
+                  activeCommentPost && store.likedPostIds.includes(activeCommentPost.id)
+                )}
+                isBookmarked={Boolean(
+                  activeCommentPost &&
+                    store.bookmarkedPostIds.includes(activeCommentPost.id)
+                )}
+                shareThreads={store.threads}
                 highlightCommentText={selectedCommentHighlight}
+                focusCommentsOnOpen={focusCommentsOnOpen}
+                onFocusCommentsHandled={() => setFocusCommentsOnOpen(false)}
                 onBack={() => {
                   setSelectedCommentHighlight(null);
+                  setFocusCommentsOnOpen(false);
                   if (typeof window !== 'undefined' && window.history.length > 1) {
+                    shouldRestoreFeedScrollRef.current = true;
                     window.history.back();
                   } else {
+                    shouldRestoreFeedScrollRef.current = true;
                     selectWorkspaceTab(
                       platformMode === 'business' && activeBusinessProfile
                         ? 'profile'
@@ -3056,6 +3167,25 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onUpdateComment={store.updateComment}
                 onDeleteComment={store.deleteComment}
                 onToggleCommentLike={store.toggleCommentLike}
+                onToggleLike={store.toggleLike}
+                onToggleBookmark={store.toggleBookmark}
+                onUpdatePost={store.updatePost}
+                onDeletePost={store.deletePost}
+                onShareToStory={store.sharePostToStory}
+                onShareToChat={handleSharePostToChat}
+                onReportPost={async (post, category, reason) => {
+                  await store.submitContentReport({
+                    targetType: 'post',
+                    targetId: post.id,
+                    targetAuthorUid: post.authorId,
+                    targetSummary:
+                      post.caption ||
+                      post.mediaTitle ||
+                      `Post by @${post.authorHandle}`,
+                    category,
+                    reason,
+                  });
+                }}
                 onOpenAuthor={(post) => {
                   if (post.authorType === 'business' && post.authorHandle) {
                     openBusinessProfileRoute(post.authorHandle);
@@ -3119,7 +3249,6 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                   }
                   communityUsers={store.communityUsers}
                   savedHashtags={store.savedHashtags}
-                  categories={store.categories}
                   voiceNotesEnabled={store.featureFlags.voiceNotesEnabled}
                   initialMode={initialMode}
                   initialPanel={initialPanel}
@@ -3513,7 +3642,7 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 profile={store.profile}
                 notifications={activityNotifications}
                 activeBusinessProfile={activeBusinessProfile}
-                businessNotifications={businessNotifications}
+                businessNotifications={resolvedBusinessNotifications}
                 onMarkBusinessNotificationRead={markBusinessNotificationRead}
                 onMarkAllBusinessNotificationsRead={markAllBusinessNotificationsRead}
                 onOpenNotification={handleOpenActivityNotification}

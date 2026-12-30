@@ -21,6 +21,7 @@ import type {
   PostComment,
   UserProfile,
 } from '../types/social';
+import { setActivePostDisplayBlocked } from '../utils/activePostAudio';
 import {
   filterMediaPosts,
   isSafeExternalHttpUrl,
@@ -191,6 +192,16 @@ export function PublicProfileView({
     setSubTab('posts');
     setMoreMenuOpen(false);
   }, [creator.uid]);
+
+  useEffect(() => {
+    setActivePostDisplayBlocked(
+      'public-profile-media-viewer',
+      Boolean(activeMediaPostId || reportUserOpen)
+    );
+    return () => {
+      setActivePostDisplayBlocked('public-profile-media-viewer', false);
+    };
+  }, [activeMediaPostId, reportUserOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;

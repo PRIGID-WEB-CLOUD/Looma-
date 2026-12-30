@@ -21,7 +21,10 @@ import {
 import { planVideoPreloadTargets } from '../utils/performanceLogic';
 import { syncVideoPreloadHints } from '../utils/routePrefetch';
 import { shouldAutoplayVideo } from '../utils/settingsLogic';
-import { stopAllActivePostAudio } from '../utils/activePostAudio';
+import {
+  setActivePostDisplayBlocked,
+  stopAllActivePostAudio,
+} from '../utils/activePostAudio';
 import {
   computeRequiredFeedAdSlots,
   DEFAULT_FEED_AD_CADENCE,
@@ -69,7 +72,7 @@ interface FeedViewProps {
   onToggleLike: (post: Post) => void;
   onToggleBookmark: (postId: string) => void;
   onAddComment: (post: Post, text: string) => Promise<void>;
-  onOpenComments?: (post: Post) => void;
+  onOpenComments?: (post: Post, options?: { focusComments?: boolean }) => void;
   onUpdatePost?: (
     post: Post,
     updates: { caption: string; category: PostCategory }
@@ -218,7 +221,15 @@ export function FeedView({
     };
   }, [requiredFeedAdSlots]);
 
-  // Fetch session Reel/Media ads once when MediaViewerModal opens
+  // Fetch session Reel/Media ads once when MediaViewerModal opens & block background feed music swap
+  useEffect(() => {
+    const blocked = Boolean(activeMediaPostId);
+    setActivePostDisplayBlocked('feed-media-viewer', blocked);
+    return () => {
+      setActivePostDisplayBlocked('feed-media-viewer', false);
+    };
+  }, [activeMediaPostId]);
+
   useEffect(() => {
     if (!activeMediaPostId || reelAds.length > 0) return;
     let cancelled = false;
@@ -519,16 +530,22 @@ export function FeedView({
           >
             <ImagePlus className="w-5 h-5" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={() => onOpenComposer({ mode: 'voice' })}
-            data-testid="feed-voice-note-btn"
-            aria-label="Record voice note post"
-            title="Voice note"
-            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <Mic className="w-5 h-5" aria-hidden="true" />
-          </button>
+          {onOpenPodcastLauncher && (
+            <button
+              type="button"
+              onClick={() => onOpenPodcastLauncher('create')}
+              data-testid="feed-start-podcast-btn"
+              aria-label="Start or join live audio room"
+              title="Live audio room"
+              className={`min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-full transition-colors cursor-pointer ${
+                activePodcastRoomId
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Mic className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

@@ -4,6 +4,7 @@ import { RichText } from './RichText';
 interface ExpandablePostTextProps {
   text: string;
   className?: string;
+  maxLines?: number;
   onHashtagClick?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
 }
@@ -11,6 +12,7 @@ interface ExpandablePostTextProps {
 export function ExpandablePostText({
   text,
   className = '',
+  maxLines = 4,
   onHashtagClick,
   onMentionClick,
 }: ExpandablePostTextProps) {
@@ -20,6 +22,7 @@ export function ExpandablePostText({
   const textContainerRef = useRef<HTMLDivElement | null>(null);
   const lastMeasuredWidthRef = useRef<number>(-1);
   const lastMeasuredTextRef = useRef<string>('');
+  const clampStr = String(maxLines);
 
   const measureOverflow = (force = false) => {
     const el = textContainerRef.current;
@@ -38,7 +41,7 @@ export function ExpandablePostText({
     const prevClamp = el.style.webkitLineClamp;
     el.style.webkitLineClamp = 'unset';
     const fullHeight = el.scrollHeight;
-    el.style.webkitLineClamp = '4';
+    el.style.webkitLineClamp = clampStr;
     const clampedHeight = el.clientHeight;
     el.style.webkitLineClamp = prevClamp;
 
@@ -47,7 +50,7 @@ export function ExpandablePostText({
 
   useLayoutEffect(() => {
     measureOverflow(true);
-  }, [text]);
+  }, [text, clampStr]);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -79,7 +82,7 @@ export function ExpandablePostText({
       observer?.disconnect();
       window.removeEventListener('resize', onResize);
     };
-  }, [text]);
+  }, [text, clampStr]);
 
   if (!text) return null;
 
@@ -91,10 +94,11 @@ export function ExpandablePostText({
         style={{
           display: '-webkit-box',
           WebkitBoxOrient: 'vertical',
-          WebkitLineClamp: isExpanded ? 'unset' : '4',
+          WebkitLineClamp: isExpanded ? 'unset' : clampStr,
           overflow: 'hidden',
           whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
+          overflowWrap: 'break-word',
+          wordBreak: 'normal',
         }}
         className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed"
       >
@@ -116,7 +120,7 @@ export function ExpandablePostText({
           className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-blue-600 rounded"
           aria-expanded={isExpanded}
         >
-          {isExpanded ? 'See Less' : 'See More'}
+          {isExpanded ? 'See less' : 'See more'}
         </button>
       )}
     </div>

@@ -32,10 +32,8 @@ import {
   deriveMediaDownloadName,
   extractFirstUrl,
   formatRelativeTime,
-  mergeCategoryNames,
   normalizeAssetUrl,
   parseRichUrl,
-  POST_CATEGORIES,
   resolvePostLinkPreview,
   resolvePostMediaDescriptor,
   sanitizeMediaTitle,
@@ -54,6 +52,7 @@ import { ProgressiveImage } from './ProgressiveImage';
 import { RichText } from './RichText';
 import { VerifiedBadge } from './VerifiedBadge';
 import { usePostMusicPlayback } from '../hooks/usePostMusicPlayback';
+import { useActiveVisiblePost } from '../hooks/useActiveVisiblePost';
 import {
   claimActivePostAudio,
   dispatchOpenAudioSheet,
@@ -61,7 +60,7 @@ import {
   POST_VISIBILITY_THRESHOLDS,
   releaseActivePostAudio,
 } from '../utils/activePostAudio';
-import { MusicAttributionLine } from './MusicAttributionLine';
+import { PostAuthorSubtitle } from './PostAuthorSubtitle';
 import type { VideoPreloadTier } from '../utils/performanceLogic';
 import { REPORT_CATEGORY_OPTIONS, type ReportCategory } from '../../admin/adminLogic';
 
@@ -93,7 +92,7 @@ interface PostCardProps {
   onSelectHashtag?: (tag: string) => void;
   onMentionClick?: (handle: string) => void;
   onOpenMedia?: (post: Post) => void;
-  onOpenComments?: (post: Post) => void;
+  onOpenComments?: (post: Post, options?: { focusComments?: boolean }) => void;
   onReportPost?: (
     post: Post,
     category: ReportCategory,
@@ -113,7 +112,6 @@ export function PostCard({
   isBookmarked,
   comments,
   shareThreads = [],
-  categories = [],
   onToggleLike,
   onToggleBookmark,
   onAddComment,
@@ -129,10 +127,6 @@ export function PostCard({
   onOpenComments,
   onReportPost,
 }: PostCardProps) {
-  const editCategoryOptions = useMemo(
-    () => mergeCategoryNames([...categories, post.category].filter(Boolean), []),
-    [categories, post.category]
-  );
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentError, setCommentError] = useState<string | null>(null);
@@ -156,7 +150,6 @@ export function PostCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editingPost, setEditingPost] = useState(false);
   const [editCaption, setEditCaption] = useState(post.caption);
-  const [editCategory, setEditCategory] = useState<PostCategory>(post.category);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -311,7 +304,6 @@ export function PostCard({
 
   const handleOpenEdit = () => {
     setEditCaption(post.caption);
-    setEditCategory(post.category);
     setEditError(null);
     setConfirmingDeletePost(false);
     setEditingPost(true);
@@ -329,9 +321,9 @@ export function PostCard({
     );
     const check = validatePostInput(
       editCaption,
-      editCategory,
+      '',
       hasAttachment,
-      editCategoryOptions
+      []
     );
     if (!check.valid) {
       setEditError(check.error || 'Enter valid post content.');
@@ -342,7 +334,7 @@ export function PostCard({
     try {
       await onUpdatePost(post, {
         caption: editCaption.trim(),
-        category: editCategory,
+        category: post.category || '',
       });
       setEditingPost(false);
     } catch (err) {
@@ -519,6 +511,12 @@ export function PostCard({
     videoRef,
   });
 
+  const isActiveVisiblePost = useActiveVisiblePost({
+    postId: post.id,
+    containerRef: cardRef,
+    enabled: !localViewerOpen,
+  });
+
   const hasDirectVideo = Boolean(parsedVideo && parsedVideo.kind !== 'youtube' && parsedVideo.kind !== 'vimeo');
   const hasPlayableMusic = Boolean(music.playable);
 
@@ -621,7 +619,7 @@ export function PostCard({
     <article
       ref={cardRef}
       data-testid="post-card"
-      className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 px-4 py-4 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-5 transition-colors"
+      className="bg-white dark:bg-slate-950 md:dark:bg-slate-900 pl-[max(1rem,var(--looma-safe-left,0px))] pr-[max(1rem,var(--looma-safe-right,0px))] py-4 md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:p-5 transition-colors"
     >
       {/* Hidden inline audio element for attached music (omitted when removed/restricted so post stays silent) */}
       {music.playable && (
@@ -634,14 +632,14 @@ export function PostCard({
           {...music.audioProps}
         />
       )}
-      {/* Author Header with unboxed metadata & consolidated overflow menu */}
+      {/* Author Header with fixed display name + inline swapping subtitle & consolidated overflow menu */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => onAuthorClick?.(post)}
             aria-label={`View ${post.authorName}'s profile`}
-            className="shrink-0 cursor-pointer rounded-full focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="min-h-[44px] min-w-[44px] -m-0.5 flex items-center justify-center shrink-0 cursor-pointer rounded-full focus:outline-none focus:ring-2 focus:ring-blue-600"
           >
             <Avatar
               src={post.authorAvatar}
@@ -650,65 +648,63 @@ export function PostCard({
               shape={post.authorType === 'business' ? 'business' : 'circle'}
             />
           </button>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 flex flex-col">
             <button
               type="button"
               onClick={() => onAuthorClick?.(post)}
               aria-label={`View ${post.authorName}'s profile`}
-              className="text-left min-w-0 max-w-full cursor-pointer group block"
+              data-testid="post-author-name-btn"
+              className="relative self-start max-w-full min-h-[44px] pt-6 -mt-6 pb-0 text-left cursor-pointer group inline-flex items-end focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
             >
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors inline-flex items-center gap-1.5 max-w-full">
+              <span className="h-5 inline-flex items-center gap-1.5 max-w-full text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                 <span className="truncate">{post.authorName}</span>
-                {post.authorVerified && <VerifiedBadge size={14} />}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                <span>@{post.authorHandle}</span>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                <span>{formatRelativeTime(post.createdAtMs)}</span>
-                {post.category && (
-                  <>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span>{post.category}</span>
-                  </>
+                {post.authorVerified && (
+                  <span className="shrink-0 inline-flex items-center">
+                    <VerifiedBadge size={14} />
+                  </span>
                 )}
-                {post.edited === true && (
-                  <>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span>Edited</span>
-                  </>
-                )}
-              </p>
+              </span>
             </button>
 
-            {music.playable ? (
-              <MusicAttributionLine
-                trackId={music.playable.trackId}
-                title={music.playable.title}
-                artist={music.playable.artist}
-                explicit={Boolean(music.playable.explicit)}
-                isPlaying={music.isPlaying}
-                onClick={() => {
-                  if (!music.playable) return;
-                  dispatchOpenAudioSheet({
-                    trackId: music.playable.trackId,
-                    title: music.playable.title,
-                    artist: music.playable.artist,
-                    artistId: music.playable.artistId,
-                    uploadedBy: music.playable.uploadedBy,
-                    album: music.playable.album,
-                    coverUrl: music.playable.coverUrl,
-                    audioUrl: music.playable.audioUrl,
-                    durationSeconds: music.playable.durationSeconds,
-                    clipStartSeconds: music.playable.clipStartSeconds,
-                    clipEndSeconds: music.playable.clipEndSeconds,
-                    explicit: music.playable.explicit,
-                    rightsConfirmed: music.playable.rightsConfirmed,
-                    allowPosts: music.playable.allowPosts,
-                    isLegacy: music.playable.isLegacy,
-                  });
-                }}
-              />
-            ) : null}
+            <PostAuthorSubtitle
+              authorName={post.authorName}
+              authorHandle={post.authorHandle}
+              createdAtLabel={formatRelativeTime(post.createdAtMs)}
+              edited={post.edited === true}
+              music={
+                music.playable
+                  ? {
+                      trackId: music.playable.trackId,
+                      title: music.playable.title,
+                      artist: music.playable.artist,
+                      explicit: Boolean(music.playable.explicit),
+                    }
+                  : null
+              }
+              isActive={isActiveVisiblePost}
+              isPlaying={music.isPlaying}
+              onOpenAuthor={() => onAuthorClick?.(post)}
+              onOpenAudioSheet={() => {
+                if (!music.playable) return;
+                dispatchOpenAudioSheet({
+                  trackId: music.playable.trackId,
+                  title: music.playable.title,
+                  artist: music.playable.artist,
+                  artistId: music.playable.artistId,
+                  uploadedBy: music.playable.uploadedBy,
+                  album: music.playable.album,
+                  coverUrl: music.playable.coverUrl,
+                  audioUrl: music.playable.audioUrl,
+                  durationSeconds: music.playable.durationSeconds,
+                  clipStartSeconds: music.playable.clipStartSeconds,
+                  clipEndSeconds: music.playable.clipEndSeconds,
+                  explicit: music.playable.explicit,
+                  rightsConfirmed: music.playable.rightsConfirmed,
+                  allowPosts: music.playable.allowPosts,
+                  isLegacy: music.playable.isLegacy,
+                });
+              }}
+            />
           </div>
         </div>
 
@@ -878,48 +874,25 @@ export function PostCard({
               className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
             />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor={`edit-category-${post.id}`}
-                className="text-xs font-semibold text-slate-600 dark:text-slate-400"
-              >
-                Category
-              </label>
-              <select
-                id={`edit-category-${post.id}`}
-                value={editCategory}
-                onChange={(e) => setEditCategory(e.target.value as PostCategory)}
-                className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                <option value="">None (Optional)</option>
-                {editCategoryOptions.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={savingEdit}
-                onClick={() => {
-                  setEditingPost(false);
-                  setEditError(null);
-                }}
-                className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingEdit}
-                className="min-h-[36px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-              >
-                {savingEdit ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={savingEdit}
+              onClick={() => {
+                setEditingPost(false);
+                setEditError(null);
+              }}
+              className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingEdit}
+              className="min-h-[36px] px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {savingEdit ? 'Saving...' : 'Save Changes'}
+            </button>
           </div>
           {editError && (
             <p role="alert" className="text-xs text-red-600 dark:text-red-400">
@@ -929,7 +902,18 @@ export function PostCard({
         </form>
       ) : (
         post.caption && (
-          <div className="mt-3">
+          <div
+            className={`mt-3 relative z-[1] ${onOpenComments ? 'cursor-pointer' : ''}`}
+            onClick={
+              onOpenComments
+                ? (e) => {
+                    const target = e.target as HTMLElement | null;
+                    if (target?.closest('button, a')) return;
+                    onOpenComments(post);
+                  }
+                : undefined
+            }
+          >
             <ExpandablePostText
               text={post.caption}
               onHashtagClick={onSelectHashtag}
@@ -943,7 +927,7 @@ export function PostCard({
       {hasMultiVisualMedia && (
         <div
           data-testid="post-multi-media-grid"
-          className="relative mt-3.5 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800"
+          className="relative z-[1] mt-3.5 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800"
         >
           <div
             className={`grid gap-0.5 ${
@@ -1040,7 +1024,7 @@ export function PostCard({
 
       {/* Interactive Media Frame: Click to open full-screen viewer */}
       {!hasMultiVisualMedia && resolvedImageUrl && (
-        <div className="relative group mt-3.5 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
+        <div className="relative z-[1] group mt-3.5 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
           {imgFailed ? (
             <div className="h-56 flex flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400 bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900">
               <ImageOff className="w-6 h-6" aria-hidden="true" />
@@ -1082,10 +1066,9 @@ export function PostCard({
                 type="button"
                 onClick={openMediaViewer}
                 aria-label={`Expand photo by ${post.authorName}`}
-                className="absolute top-2.5 right-2.5 min-h-[36px] px-2.5 rounded-lg bg-black/60 hover:bg-black/80 text-white text-xs font-semibold inline-flex items-center gap-1.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/55 hover:bg-black/75 text-white inline-flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
               >
                 <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>View</span>
               </button>
 
               {hasPhotoFrame && music.playable && (
@@ -1119,7 +1102,7 @@ export function PostCard({
       {!hasMultiVisualMedia && parsedVideo && (
         <div
           data-testid="post-video-embed"
-          className="mt-3.5 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+          className="relative z-[1] mt-3.5 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
         >
           {(parsedVideo.kind === 'youtube' || parsedVideo.kind === 'vimeo') &&
           parsedVideo.embedUrl ? (
@@ -1314,7 +1297,7 @@ export function PostCard({
       {parsedAudio && (
         <div
           data-testid="post-audio-player"
-          className="mt-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5"
+          className="relative z-[1] mt-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1404,7 +1387,7 @@ export function PostCard({
       {!hasUploadedMedia && parsedLink && parsedLink.kind === 'link' && (
         <div
           data-testid="post-link-preview"
-          className="mt-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden"
+          className="relative z-[1] mt-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden"
         >
           {derivedLinkMeta?.embedUrl ? (
             <div className="aspect-video bg-black">
@@ -1499,7 +1482,7 @@ export function PostCard({
             type="button"
             onClick={() => {
               if (onOpenComments) {
-                onOpenComments(post);
+                onOpenComments(post, { focusComments: true });
               } else {
                 setCommentsOpen((prev) => !prev);
               }

@@ -22,22 +22,32 @@ import {
 } from './musicPlayback.ts';
 import {
   claimActivePostAudio,
+  clearPostVisibility,
   formatArtistSongLine,
   formatMusicAttribution,
   formatMusicAttributionText,
   getActivePostAudioId,
+  getActiveVisiblePostInstanceId,
   getPostMusicSoundPreference,
+  handleHardwareVolumeEvent,
   hasValidMusicAttribution,
   isAudioGestureUnlocked,
   isPostEligibleForAutoplay,
   isPostMusicAutoplayAllowed,
+  isPostMusicExplicitlyMuted,
   isPostOutOfActiveViewport,
   markAudioGestureUnlocked,
   releaseActivePostAudio,
+  reportPostVisibility,
   resetActivePostAudioForTests,
+  selectMostVisibleActivePost,
+  setActivePostDisplayBlocked,
   setPostMusicAutoplayAllowed,
   setPostMusicSoundPreference,
   stopAllActivePostAudio,
+  subscribeActivePostReset,
+  subscribeActiveVisiblePost,
+  subscribePostMusicSoundPreference,
 } from './activePostAudio.ts';
 import type { MusicTrack } from '../types/music.ts';
 
@@ -412,5 +422,185 @@ test('musicCatalogApiLogic: preserves clip window, explicit flag, and licensing 
     assert.equal(resolved.allowPosts, false);
   }
 });
+
+test('activePostAudio: selectMostVisibleActivePost picks strictly one >=60% post with highest visibility', () => {
+  assert.equal(
+    selectMostVisibleActivePost([
+      {
+        instanceId: 'inst-1',
+        postId: 'post-1',
+        isIntersecting: true,
+        intersectionRatio: 0.59,
+        visibleHeightPx: 260,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 20,
+      },
+      {
+        instanceId: 'inst-2',
+        postId: 'post-2',
+        isIntersecting: false,
+        intersectionRatio: 0.9,
+        visibleHeightPx: 400,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 10,
+      },
+    ]),
+    null
+  );
+
+  assert.equal(
+    selectMostVisibleActivePost([
+      {
+        instanceId: 'inst-1',
+        postId: 'post-1',
+        isIntersecting: true,
+        intersectionRatio: 0.65,
+        visibleHeightPx: 300,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 100,
+      },
+      {
+        instanceId: 'inst-2',
+        postId: 'post-2',
+        isIntersecting: true,
+        intersectionRatio: 0.92,
+        visibleHeightPx: 420,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 25,
+      },
+    ]),
+    'inst-2'
+  );
+
+  // Tie-break within 1% picks closest to viewport center
+  assert.equal(
+    selectMostVisibleActivePost([
+      {
+        instanceId: 'inst-far',
+        postId: 'post-far',
+        isIntersecting: true,
+        intersectionRatio: 0.85,
+        visibleHeightPx: 350,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 140,
+      },
+      {
+        instanceId: 'inst-center',
+        postId: 'post-center',
+        isIntersecting: true,
+        intersectionRatio: 0.85,
+        visibleHeightPx: 350,
+        viewportHeightPx: 800,
+        distanceToCenterPx: 15,
+      },
+    ]),
+    'inst-center'
+  );
+});
+
+test('activePostAudio: coordinates single active visible post, overlay blocking, and immediate reset events', () => {
+  resetActivePostAudioForTests();
+  const observedActive: Array<string | null> = [];
+  let resetBroadcasts = 0;
+
+  const unsubActive = subscribeActiveVisiblePost((id) => {
+    observedActive.push(id);
+  });
+  const unsubReset = subscribeActivePostReset(() => {
+    resetBroadcasts += 1;
+  });
+
+  reportPostVisibility({
+    instanceId: 'music-card',
+    postId: 'post-music',
+    isIntersecting: true,
+    intersectionRatio: 0.65,
+    visibleHeightPx: 300,
+    viewportHeightPx: 800,
+  });
+  assert.equal(getActiveVisiblePostInstanceId(), 'music-card');
+
+  // Higher-visibility plain text post takes single active ownership right away
+  reportPostVisibility({
+    instanceId: 'plain-card',
+    postId: 'post-plain',
+    isIntersecting: true,
+    intersectionRatio: 0.95,
+    visibleHeightPx: 340,
+    viewportHeightPx: 800,
+  });
+  assert.equal(getActiveVisiblePostInstanceId(), 'plain-card');
+
+  // Blocking overlay clears active visible post immediately; unblocking restores it
+  setActivePostDisplayBlocked('modal-viewer', true);
+  assert.equal(getActiveVisiblePostInstanceId(), null);
+
+  setActivePostDisplayBlocked('modal-viewer', false);
+  assert.equal(getActiveVisiblePostInstanceId(), 'plain-card');
+
+  clearPostVisibility('plain-card');
+  assert.equal(getActiveVisiblePostInstanceId(), 'music-card');
+
+  // Screen/focus transition immediately broadcasts display reset
+  stopAllActivePostAudio();
+  assert.equal(resetBroadcasts, 1);
+
+  assert.deepEqual(observedActive, [
+    null,
+    'music-card',
+    'plain-card',
+    null,
+    'plain-card',
+    'music-card',
+  ]);
+
+  unsubActive();
+  unsubReset();
+});
+
+test('activePostAudio: hardware volume buttons sync sound preference and unlock audio gesture', () => {
+  resetActivePostAudioForTests();
+  const observed: boolean[] = [];
+  const unsubscribe = subscribePostMusicSoundPreference((unmuted) => {
+    observed.push(unmuted);
+  });
+
+  // First volume down to zero explicitly mutes (stops default-unmuted text-only posts too)
+  assert.equal(isPostMusicExplicitlyMuted(), false);
+  handleHardwareVolumeEvent({ action: 'down', volume: 0, maxVolume: 15, muted: true });
+  assert.equal(getPostMusicSoundPreference(), false);
+  assert.equal(isPostMusicExplicitlyMuted(), true);
+  assert.equal(isAudioGestureUnlocked(), false);
+  assert.deepEqual(observed, [false]);
+
+  // Duplicate volume down at zero does not double-notify
+  handleHardwareVolumeEvent({ action: 'down', volume: 0, maxVolume: 15, muted: true });
+  assert.deepEqual(observed, [false]);
+
+  // Volume up unmutes, clears explicit mute, and marks gesture unlocked
+  handleHardwareVolumeEvent({ action: 'up', volume: 4, maxVolume: 15, muted: false });
+  assert.equal(getPostMusicSoundPreference(), true);
+  assert.equal(isPostMusicExplicitlyMuted(), false);
+  assert.equal(isAudioGestureUnlocked(), true);
+  assert.deepEqual(observed, [false, true]);
+
+  // Duplicate volume up does not double-notify
+  handleHardwareVolumeEvent({ action: 'up', volume: 5, maxVolume: 15, muted: false });
+  assert.deepEqual(observed, [false, true]);
+
+  // Volume down above zero keeps sound unmuted
+  handleHardwareVolumeEvent({ action: 'down', volume: 2, maxVolume: 15, muted: false });
+  assert.equal(getPostMusicSoundPreference(), true);
+  assert.deepEqual(observed, [false, true]);
+
+  // Volume down to zero mutes audio across subscribers
+  handleHardwareVolumeEvent({ action: 'down', volume: 0, maxVolume: 15, muted: true });
+  assert.equal(getPostMusicSoundPreference(), false);
+  assert.equal(isPostMusicExplicitlyMuted(), true);
+  assert.deepEqual(observed, [false, true, false]);
+
+  unsubscribe();
+});
+
 
 

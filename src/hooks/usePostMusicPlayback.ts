@@ -13,11 +13,13 @@ import {
   isAudioGestureUnlocked,
   isPostEligibleForAutoplay,
   isPostMusicAutoplayAllowed,
+  isPostMusicExplicitlyMuted,
   isPostOutOfActiveViewport,
   markAudioGestureUnlocked,
   POST_VISIBILITY_THRESHOLDS,
   releaseActivePostAudio,
   setPostMusicSoundPreference,
+  subscribePostMusicSoundPreference,
 } from '../utils/activePostAudio';
 import {
   applySafeAudioVolume,
@@ -76,7 +78,7 @@ export function usePostMusicPlayback({
   const [loading, setLoading] = useState(Boolean(musicRef?.trackId));
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(() =>
-    hasVisualMedia ? !getPostMusicSoundPreference() : false
+    hasVisualMedia ? !getPostMusicSoundPreference() : isPostMusicExplicitlyMuted()
   );
   const [autoplayBlockedSound, setAutoplayBlockedSound] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -345,6 +347,25 @@ export function usePostMusicPlayback({
     applySafeAudioVolume(videoRef.current, videoVolume, isMuted);
   }, [hasVideo, videoRef, videoVolume, isMuted]);
 
+  // Keep mute/unmute synchronized across all mounted posts and Android hardware volume events
+  useEffect(() => {
+    return subscribePostMusicSoundPreference((unmuted) => {
+      setIsMuted(!unmuted);
+      if (!unmuted) return;
+      setAutoplayBlockedSound(false);
+      if (!playable || !playbackEnabled) return;
+      const activeId = getActivePostAudioId();
+      const shouldStartOrRetry =
+        inAutoplayZoneRef.current &&
+        !manuallyPausedRef.current &&
+        (!isPlayingRef.current || activeId === postId) &&
+        (activeId === postId || activeId === null);
+      if (shouldStartOrRetry && !isPlayingRef.current) {
+        attemptClipPlay({ fromUserGesture: true, startMuted: false });
+      }
+    });
+  }, [playable, playbackEnabled, postId, attemptClipPlay]);
+
   // Sync music play/stop with direct video element playback when present
   useEffect(() => {
     if (!hasVideo || !playable) return;
@@ -354,7 +375,7 @@ export function usePostMusicPlayback({
     const handleVideoPlay = () => {
       if (!inAutoplayZoneRef.current && !isAudioGestureUnlocked()) return;
       manuallyPausedRef.current = false;
-      const shouldStartMuted = hasVisualMedia ? !getPostMusicSoundPreference() : false;
+      const shouldStartMuted = !getPostMusicSoundPreference();
       attemptClipPlay({
         fromUserGesture: false,
         startMuted: shouldStartMuted,
@@ -393,9 +414,7 @@ export function usePostMusicPlayback({
         // (unless a very tall post still occupies at least 50% of the viewport height)
         if (isPostOutOfActiveViewport(visibilityInput)) {
           inAutoplayZoneRef.current = false;
-          if (hasVisualMedia) {
-            manuallyPausedRef.current = false;
-          }
+          manuallyPausedRef.current = false;
           if (
             isPlayingRef.current ||
             audioRef.current?.paused === false ||
@@ -406,8 +425,8 @@ export function usePostMusicPlayback({
           return;
         }
 
-        // Photo & video posts: autoplay ONLY when >= 60% visible (or >= 60% viewport height for tall posts)
-        // and allowed by user's autoplay setting
+        // All posts with music (photo, video, and text-only): autoplay when >= 60% visible
+        // (or >= 60% viewport height for tall posts) and allowed by user's autoplay setting
         if (isPostEligibleForAutoplay(visibilityInput)) {
           if (!inAutoplayZoneRef.current) {
             inAutoplayZoneRef.current = true;
@@ -415,9 +434,11 @@ export function usePostMusicPlayback({
               typeof autoplayEnabled === 'boolean'
                 ? autoplayEnabled
                 : isPostMusicAutoplayAllowed();
-            if (hasVisualMedia && allowAutoplay && !manuallyPausedRef.current) {
-              // Muted by default unless the user explicitly turned sound ON
-              const startMuted = !getPostMusicSoundPreference();
+            if (allowAutoplay && !manuallyPausedRef.current) {
+              // Photo/video posts start muted until unmuted; text-only posts autoplay with sound unless explicitly muted.
+              const startMuted = hasVisualMedia
+                ? !getPostMusicSoundPreference()
+                : isPostMusicExplicitlyMuted();
               attemptClipPlay({
                 fromUserGesture: false,
                 startMuted,
@@ -490,13 +511,11 @@ export function usePostMusicPlayback({
       return;
     }
     manuallyPausedRef.current = false;
-    if (hasVisualMedia) {
-      setPostMusicSoundPreference(true);
-    }
+    setPostMusicSoundPreference(true);
     setIsMuted(false);
     setAutoplayBlockedSound(false);
     attemptClipPlay({ fromUserGesture: true, startMuted: false });
-  }, [playable, hasVisualMedia, stopAndResetInternal, attemptClipPlay]);
+  }, [playable, stopAndResetInternal, attemptClipPlay]);
 
   const audioProps = {
     onLoadedMetadata: (e: SyntheticEvent<HTMLAudioElement>) => {

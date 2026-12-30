@@ -41,7 +41,7 @@ const chunkLoaders: Record<PrefetchTarget, () => Promise<unknown>> = {
   connections: () => import('../components/ConnectionsView'),
   settings: () => import('../components/ProfileSettingsView'),
   search: () => import('../components/SearchView'),
-  'post-comments': () => import('../components/CommentThreadView'),
+  'post-comments': () => import('../components/PostDetailView'),
   'music-detail': () => import('../components/MusicDetailView'),
   legal: () => import('../components/LegalDocumentView'),
   'create-post': () => import('../components/CreatePostScreen'),

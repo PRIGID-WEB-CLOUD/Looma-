@@ -5012,7 +5012,7 @@ export function createWorkerApp() {
             clipStartSeconds,
             clipEndSeconds,
           },
-          category: strVal(fields, 'category') || 'General',
+          category: strVal(fields, 'category') || '',
           likesCount: Math.max(0, numVal(fields, 'likesCount')),
           commentsCount: Math.max(0, numVal(fields, 'commentsCount')),
           ...(hasViews ? { viewsCount: Math.max(0, Math.round(numVal(fields, 'viewsCount'))) } : {}),
@@ -5036,24 +5036,10 @@ export function createWorkerApp() {
           structuredQuery: {
             from: [{ collectionId: 'posts' }],
             where: {
-              compositeFilter: {
-                op: 'AND',
-                filters: [
-                  {
-                    fieldFilter: {
-                      field: { fieldPath: 'category' },
-                      op: 'NOT_EQUAL',
-                      value: { stringValue: '' },
-                    },
-                  },
-                  {
-                    fieldFilter: {
-                      field: { fieldPath: 'musicRef.trackId' },
-                      op: 'EQUAL',
-                      value: { stringValue: trackId },
-                    },
-                  },
-                ],
+              fieldFilter: {
+                field: { fieldPath: 'musicRef.trackId' },
+                op: 'EQUAL',
+                value: { stringValue: trackId },
               },
             },
             limit: maxLimit,
@@ -5069,7 +5055,7 @@ export function createWorkerApp() {
         return c.json({ posts, total: posts.length, indexed: true });
       }
 
-      // Fallback when composite index on (category, musicRef.trackId) isn't provisioned yet
+      // Fallback when field index on musicRef.trackId isn't available yet
       const fallbackRes = await fetch(runQueryUrl, {
         method: 'POST',
         headers: {
@@ -5079,13 +5065,6 @@ export function createWorkerApp() {
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId: 'posts' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'category' },
-                op: 'NOT_EQUAL',
-                value: { stringValue: '' },
-              },
-            },
             limit: 250,
           },
         }),

@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   AtSign,
-  ChevronDown,
   ChevronRight,
   ExternalLink,
   Hash,
@@ -18,7 +17,6 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
-  Tag,
   X,
 } from 'lucide-react';
 import type { BusinessProfile } from '../types/business';
@@ -35,7 +33,6 @@ import {
   filterHashtags,
   getHashtagQueryAtCursor,
   getMentionQueryAtCursor,
-  mergeCategoryNames,
   mergeSavedHashtags,
   parseRichUrl,
   POPULAR_HASHTAGS,
@@ -92,7 +89,6 @@ export interface CreatePostScreenProps {
   canPublishAsBusiness?: boolean;
   communityUsers?: UserProfile[];
   savedHashtags?: string[];
-  categories?: PostCategory[];
   voiceNotesEnabled?: boolean;
   initialMode?: 'text' | 'voice';
   initialPanel?: 'gallery' | null;
@@ -121,7 +117,6 @@ export function CreatePostScreen({
   canPublishAsBusiness = Boolean(activeBusinessProfile),
   communityUsers = [],
   savedHashtags = [],
-  categories = [],
   voiceNotesEnabled = false,
   initialMode = 'text',
   initialPanel = null,
@@ -130,16 +125,8 @@ export function CreatePostScreen({
   onBack,
   onCreatePost,
 }: CreatePostScreenProps) {
-  const categoryOptions = useMemo(
-    () => mergeCategoryNames(categories),
-    [categories]
-  );
-
   const [caption, setCaption] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
-  // Category must NOT be preselected; only saved if user explicitly picks one
-  const [selectedCategory, setSelectedCategory] = useState<PostCategory>('');
-  const [categoryExpanded, setCategoryExpanded] = useState(false);
 
   const [stagedMedia, setStagedMedia] = useState<StagedMediaEntry[]>([]);
   const [attachedMusicRef, setAttachedMusicRef] = useState<PostMusicRef | null>(
@@ -287,8 +274,7 @@ export function CreatePostScreen({
   const isDirty = Boolean(
     caption.trim() ||
       stagedMedia.length > 0 ||
-      attachedMusicRef ||
-      selectedCategory
+      attachedMusicRef
   );
 
   const cleanupUnpublishedUploads = useCallback(() => {
@@ -643,9 +629,9 @@ export function CreatePostScreen({
     );
     const check = validatePostInput(
       caption,
-      selectedCategory,
+      '',
       hasAttachment,
-      categoryOptions
+      []
     );
     if (!check.valid) {
       setError(check.error || 'Write text or attach media before posting.');
@@ -655,7 +641,7 @@ export function CreatePostScreen({
     setError(null);
     setSubmitting(true);
     try {
-      await onCreatePost(caption, selectedCategory, finalImageUrl, {
+      await onCreatePost(caption, '', finalImageUrl, {
         videoUrl: finalVideoUrl,
         audioUrl: finalAudioUrl,
         linkUrl: finalLinkUrl,
@@ -1119,82 +1105,6 @@ export function CreatePostScreen({
               </button>
             )}
           </>
-        )}
-
-        {/* Collapsed Optional Category Row (no preselected category) */}
-        {categoryOptions.length > 0 && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setCategoryExpanded((open) => !open)}
-              aria-expanded={categoryExpanded}
-              data-testid="create-post-category-row"
-              className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-900/60 cursor-pointer transition-colors"
-            >
-              <span className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200">
-                <Tag className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
-                <span>Category</span>
-              </span>
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                <span className={selectedCategory ? 'text-blue-600 dark:text-blue-400' : ''}>
-                  {selectedCategory || 'Optional'}
-                </span>
-                <ChevronDown
-                  className={`w-4 h-4 transition-transform ${
-                    categoryExpanded ? 'rotate-180' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-
-            {categoryExpanded && (
-              <div
-                role="radiogroup"
-                aria-label="Choose optional category"
-                className="px-3.5 pb-3 pt-1 flex flex-wrap gap-1.5 border-t border-slate-100 dark:border-slate-800"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedCategory === ''}
-                  onClick={() => {
-                    setSelectedCategory('');
-                    setCategoryExpanded(false);
-                  }}
-                  className={`min-h-[32px] px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                    selectedCategory === ''
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  None
-                </button>
-                {categoryOptions.map((cat) => {
-                  const active = selectedCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setSelectedCategory(active ? '' : cat);
-                        setCategoryExpanded(false);
-                      }}
-                      className={`min-h-[32px] px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         )}
       </form>
 

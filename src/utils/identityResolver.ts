@@ -1,4 +1,4 @@
-import type { BusinessProfile } from '../types/business';
+import type { BusinessNotification, BusinessProfile } from '../types/business';
 import type {
   AppNotification,
   Post,
@@ -6,7 +6,7 @@ import type {
   StoryGroup,
   UserProfile,
 } from '../types/social';
-import { normalizeAssetUrl, sanitizeHandle } from './socialLogic';
+import { isRawActorIdLabel, normalizeAssetUrl, sanitizeHandle } from './socialLogic';
 
 export interface IdentityLookupMaps {
   usersById: Map<string, UserProfile>;
@@ -233,19 +233,87 @@ export function resolveNotificationIdentity(
   notif: AppNotification,
   maps: IdentityLookupMaps
 ): AppNotification {
+  const preserveBrandActor =
+    notif.type === 'system' && notif.actorName.trim().toLowerCase() === 'looma';
   const user =
     maps.currentProfile && maps.currentProfile.uid === notif.actorId
       ? maps.currentProfile
       : maps.usersById.get(notif.actorId);
-  if (!user) return notif;
+  const biz = !user ? maps.businessesById.get(notif.actorId) : undefined;
 
+  if (!user && !biz) {
+    if (!preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)) {
+      return {
+        ...notif,
+        actorName: notif.actorId.startsWith('bp_')
+          ? 'Business Profile'
+          : 'Looma Member',
+      };
+    }
+    return notif;
+  }
+
+  const candidateName = user ? user.displayName : biz?.displayName || '';
+  const candidateAvatar = user ? user.avatarUrl : biz?.logoUrl || '';
+  const nextName =
+    !preserveBrandActor &&
+    candidateName.trim() &&
+    !isRawActorIdLabel(candidateName, notif.actorId)
+      ? candidateName.trim()
+      : !preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)
+        ? biz
+          ? 'Business Profile'
+          : 'Looma Member'
+        : notif.actorName;
+  const nextAvatar = normalizeAssetUrl(candidateAvatar);
+
+  if (notif.actorName === nextName && notif.actorAvatar === nextAvatar) {
+    return notif;
+  }
+  return {
+    ...notif,
+    actorName: nextName,
+    actorAvatar: nextAvatar,
+  };
+}
+
+export function resolveBusinessNotificationIdentity(
+  notif: BusinessNotification,
+  maps: IdentityLookupMaps
+): BusinessNotification {
   const preserveBrandActor =
     notif.type === 'system' && notif.actorName.trim().toLowerCase() === 'looma';
+  const user =
+    maps.currentProfile && maps.currentProfile.uid === notif.actorId
+      ? maps.currentProfile
+      : maps.usersById.get(notif.actorId);
+  const biz = !user ? maps.businessesById.get(notif.actorId) : undefined;
+
+  if (!user && !biz) {
+    if (!preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)) {
+      return {
+        ...notif,
+        actorName: notif.actorId.startsWith('bp_')
+          ? 'Business Profile'
+          : 'Looma Member',
+      };
+    }
+    return notif;
+  }
+
+  const candidateName = user ? user.displayName : biz?.displayName || '';
+  const candidateAvatar = user ? user.avatarUrl : biz?.logoUrl || '';
   const nextName =
-    !preserveBrandActor && user.displayName.trim()
-      ? user.displayName.trim()
-      : notif.actorName;
-  const nextAvatar = normalizeAssetUrl(user.avatarUrl || '');
+    !preserveBrandActor &&
+    candidateName.trim() &&
+    !isRawActorIdLabel(candidateName, notif.actorId)
+      ? candidateName.trim()
+      : !preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)
+        ? biz
+          ? 'Business Profile'
+          : 'Looma Member'
+        : notif.actorName;
+  const nextAvatar = normalizeAssetUrl(candidateAvatar);
 
   if (notif.actorName === nextName && notif.actorAvatar === nextAvatar) {
     return notif;

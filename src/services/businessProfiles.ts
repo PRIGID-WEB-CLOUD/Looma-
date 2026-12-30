@@ -588,13 +588,18 @@ export async function toggleFollowBusinessProfile(params: {
     });
 
     if (!currentlyFollowing) {
+      const cleanActorName = (actorName || '').trim();
+      const safeActorName =
+        cleanActorName && cleanActorName !== followerUid
+          ? cleanActorName
+          : 'Looma Member';
       await emitBusinessNotification({
         bpId,
         actorId: followerUid,
-        actorName: actorName || 'Looma Member',
+        actorName: safeActorName,
         actorAvatar: actorAvatar || '',
         type: 'follow',
-        title: `${actorName || 'Someone'} started following your business`,
+        title: `${safeActorName === 'Looma Member' ? 'Someone' : safeActorName} started following your business`,
         body: 'New follower on your public Business Profile.',
         targetId: bpId,
       }).catch(() => {});

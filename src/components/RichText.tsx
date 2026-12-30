@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { openExternalUrl } from '../utils/openExternalUrl';
 import { parseTextWithTagsAndMentions } from '../utils/socialLogic';
 
 interface RichTextProps {
@@ -62,8 +63,12 @@ export function RichText({
               href={token.value}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="text-blue-600 dark:text-blue-400 underline underline-offset-2 hover:text-blue-700 dark:hover:text-blue-300 break-words"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openExternalUrl(token.value);
+              }}
+              className="text-blue-600 dark:text-blue-400 underline underline-offset-2 hover:text-blue-700 dark:hover:text-blue-300 [overflow-wrap:anywhere]"
             >
               {token.raw}
             </a>

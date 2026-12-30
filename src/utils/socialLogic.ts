@@ -18,6 +18,7 @@ import type {
   UserProfile,
   VerificationRequest,
 } from '../types/social';
+import type { BusinessProfile } from '../types/business';
 
 export const POST_CATEGORIES: PostCategory[] = [
   'Architecture',
@@ -490,10 +491,76 @@ export function validateAuthForm(
   return { valid: true };
 }
 
+export function isRawActorIdLabel(
+  name: string | undefined | null,
+  id: string | undefined | null
+): boolean {
+  const cleanName = (name || '').trim();
+  if (!cleanName) return true;
+  const cleanId = (id || '').trim();
+  if (cleanId && cleanName === cleanId) return true;
+  if (cleanId && cleanName.replace(/\s+/g, '_') === cleanId) return true;
+  if (/^bp_\d{10,}_[a-z0-9]+$/i.test(cleanName)) return true;
+  if (/^bp\s+\d{10,}\s+[a-z0-9]+$/i.test(cleanName)) return true;
+  return false;
+}
+
+export function businessProfileToUserProfile(biz: BusinessProfile): UserProfile {
+  return {
+    uid: biz.id,
+    displayName: (biz.displayName || '').trim() || 'Business Profile',
+    handle: (biz.slug || '').trim(),
+    bio: biz.bio || '',
+    avatarUrl: normalizeAssetUrl(biz.logoUrl || ''),
+    location: biz.location || '',
+    interests: biz.category ? [biz.category] : [],
+    followersCount: Number(biz.followersCount || 0),
+    followingCount: 0,
+    isVerified: Boolean(biz.verified),
+    onboardingCompleted: true,
+    accountType: 'business',
+    businessCategory: biz.category || '',
+    businessWebsiteUrl: biz.websiteUrl || '',
+    createdAtMs: biz.createdAtMs || 0,
+    updatedAtMs: biz.updatedAtMs || 0,
+  };
+}
+
+function buildUnresolvedConnectionFallback(
+  id: string,
+  bio: string,
+  avatarUrl: string
+): UserProfile {
+  const isBusinessId = id.startsWith('bp_');
+  const isReadableSeedCreator = /^creator_[a-z]+$/i.test(id);
+  const displayName = isBusinessId
+    ? 'Business Profile'
+    : isReadableSeedCreator
+      ? id.replace(/_/g, ' ').replace(/^creator\s*/i, 'Creator ')
+      : 'Looma Member';
+  const handle = isReadableSeedCreator ? id.replace(/^creator_/, '') : '';
+  return {
+    uid: id,
+    displayName,
+    handle,
+    bio,
+    avatarUrl,
+    location: 'Looma Network',
+    interests: [],
+    followersCount: 0,
+    followingCount: 0,
+    onboardingCompleted: true,
+    ...(isBusinessId ? { accountType: 'business' as const } : {}),
+    createdAtMs: Date.now() - 86400_000,
+    updatedAtMs: Date.now(),
+  };
+}
+
 export function computeConnections(
   users: UserProfile[],
   followerIds: string[],
-  followedIds: string[]
+  followedIds: string[],
+  businesses: BusinessProfile[] = []
 ): {
   followers: UserProfile[];
   following: UserProfile[];
@@ -503,72 +570,35 @@ export function computeConnections(
   for (const user of users) {
     byId.set(user.uid, user);
   }
-  const followerSet = new Set(followerIds);
+  const businessById = new Map<string, BusinessProfile>();
+  for (const biz of businesses) {
+    if (biz?.id) businessById.set(biz.id, biz);
+  }
+  const resolveId = (
+    id: string,
+    bio: string,
+    avatarUrl: string
+  ): UserProfile => {
+    const matchedUser = byId.get(id);
+    if (matchedUser) return matchedUser;
+    const matchedBiz = businessById.get(id);
+    if (matchedBiz) return businessProfileToUserProfile(matchedBiz);
+    return buildUnresolvedConnectionFallback(id, bio, avatarUrl);
+  };
   const followedSet = new Set(followedIds);
 
-  const followers = followerIds.map((id) => {
-    let u = byId.get(id);
-    if (!u) {
-      u = {
-        uid: id,
-        displayName: id.replace(/_/g, ' ').replace(/^creator\s*/i, 'Creator '),
-        handle: id.replace(/^creator_/, ''),
-        bio: 'Community member on Looma.',
-        avatarUrl: '/images/avatar_maya_1794518947315.jpg',
-        location: 'Looma Network',
-        interests: ['Architecture', 'Design'],
-        followersCount: 1,
-        followingCount: 1,
-        onboardingCompleted: true,
-        createdAtMs: Date.now() - 86400_000,
-        updatedAtMs: Date.now(),
-      };
-    }
-    return u;
-  });
+  const followers = followerIds.map((id) =>
+    resolveId(id, 'Community member on Looma.', '/images/avatar_maya_1794518947315.jpg')
+  );
 
-  const following = followedIds.map((id) => {
-    let u = byId.get(id);
-    if (!u) {
-      u = {
-        uid: id,
-        displayName: id.replace(/_/g, ' ').replace(/^creator\s*/i, 'Creator '),
-        handle: id.replace(/^creator_/, ''),
-        bio: 'Community member on Looma.',
-        avatarUrl: '/images/avatar_kenji_1794518947553.jpg',
-        location: 'Looma Network',
-        interests: ['Photography', 'Travel'],
-        followersCount: 1,
-        followingCount: 1,
-        onboardingCompleted: true,
-        createdAtMs: Date.now() - 86400_000,
-        updatedAtMs: Date.now(),
-      };
-    }
-    return u;
-  });
+  const following = followedIds.map((id) =>
+    resolveId(id, 'Community member on Looma.', '/images/avatar_kenji_1794518947553.jpg')
+  );
 
   const mutualIds = new Set([...followerIds].filter((id) => followedSet.has(id)));
-  const friends = Array.from(mutualIds).map((id) => {
-    let u = byId.get(id);
-    if (!u) {
-      u = {
-        uid: id,
-        displayName: id.replace(/_/g, ' ').replace(/^creator\s*/i, 'Creator '),
-        handle: id.replace(/^creator_/, ''),
-        bio: 'Mutual friend on Looma.',
-        avatarUrl: '/images/avatar_elena_1794518948136.jpg',
-        location: 'Looma Network',
-        interests: ['Architecture', 'Journal'],
-        followersCount: 2,
-        followingCount: 2,
-        onboardingCompleted: true,
-        createdAtMs: Date.now() - 86400_000,
-        updatedAtMs: Date.now(),
-      };
-    }
-    return u;
-  });
+  const friends = Array.from(mutualIds).map((id) =>
+    resolveId(id, 'Mutual friend on Looma.', '/images/avatar_elena_1794518948136.jpg')
+  );
 
   return { followers, following, friends };
 }
@@ -581,7 +611,8 @@ export function computeOtherUserConnections(
   myFollowerIds: string[],
   seedGraph: Record<string, { followers: string[]; following: string[] }>,
   remoteFollowersIds: string[] = [],
-  remoteFollowingIds: string[] = []
+  remoteFollowingIds: string[] = [],
+  businesses: BusinessProfile[] = []
 ): {
   followerIds: string[];
   followingIds: string[];
@@ -617,7 +648,7 @@ export function computeOtherUserConnections(
   const followerIds = Array.from(baseFollowers);
   const followingIds = Array.from(baseFollowing);
   const pool = [currentUser, ...allUsers.filter((u) => u.uid !== currentUser.uid)];
-  const grouped = computeConnections(pool, followerIds, followingIds);
+  const grouped = computeConnections(pool, followerIds, followingIds, businesses);
 
   return {
     followerIds,
@@ -3298,30 +3329,51 @@ export function enrichStoryGroupsWithVerifiedAuthors(
 export function enrichNotificationWithAuthor(
   notif: AppNotification,
   communityUsers: AuthorProfileSnapshot[],
-  currentProfile?: AuthorProfileSnapshot | null
+  currentProfile?: AuthorProfileSnapshot | null,
+  businesses: BusinessProfile[] = []
 ): AppNotification {
   const actor =
     currentProfile && currentProfile.uid === notif.actorId
       ? currentProfile
       : communityUsers.find((u) => u.uid === notif.actorId);
-  if (!actor) {
-    const normalizedExisting = normalizeAssetUrl(notif.actorAvatar || '');
-    return normalizedExisting === notif.actorAvatar
-      ? notif
-      : { ...notif, actorAvatar: normalizedExisting };
-  }
-
+  const biz = !actor ? businesses.find((b) => b.id === notif.actorId) : undefined;
   const preserveBrandActor =
     notif.type === 'system' && notif.actorName.trim().toLowerCase() === 'looma';
+
+  if (!actor && !biz) {
+    const normalizedExisting = normalizeAssetUrl(notif.actorAvatar || '');
+    const safeName =
+      !preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)
+        ? notif.actorId.startsWith('bp_')
+          ? 'Business Profile'
+          : 'Looma Member'
+        : notif.actorName;
+    if (normalizedExisting === notif.actorAvatar && safeName === notif.actorName) {
+      return notif;
+    }
+    return {
+      ...notif,
+      actorName: safeName,
+      actorAvatar: normalizedExisting,
+    };
+  }
+
+  const candidateName = actor ? actor.displayName : biz?.displayName || '';
+  const candidateAvatar = actor ? actor.avatarUrl : biz?.logoUrl;
   const nextName =
     !preserveBrandActor &&
-    typeof actor.displayName === 'string' &&
-    actor.displayName.trim()
-      ? actor.displayName.trim()
-      : notif.actorName;
+    typeof candidateName === 'string' &&
+    candidateName.trim() &&
+    !isRawActorIdLabel(candidateName, notif.actorId)
+      ? candidateName.trim()
+      : !preserveBrandActor && isRawActorIdLabel(notif.actorName, notif.actorId)
+        ? biz
+          ? 'Business Profile'
+          : 'Looma Member'
+        : notif.actorName;
   const nextAvatar =
-    typeof actor.avatarUrl === 'string'
-      ? normalizeAssetUrl(actor.avatarUrl)
+    typeof candidateAvatar === 'string'
+      ? normalizeAssetUrl(candidateAvatar)
       : normalizeAssetUrl(notif.actorAvatar || '');
 
   if (notif.actorName === nextName && notif.actorAvatar === nextAvatar) {

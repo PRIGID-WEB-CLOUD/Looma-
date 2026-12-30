@@ -219,10 +219,11 @@ test('public marketplace, product detail, and business profile routes stay acces
   assert.equal(authBp.businessSlug, 'luxe-atelier');
 });
 
-test('dedicated /search, /post/:postId/comments, and /business-workspace routes resolve cleanly', () => {
+test('dedicated /search, /post/:postId, legacy /post/:postId/comments, and /business-workspace routes resolve cleanly', () => {
   for (const [path, expectedLabel] of [
     ['/search', 'Search is restricted'],
-    ['/post/post_777/comments', 'Post comments are restricted'],
+    ['/post/post_777', 'Post is restricted'],
+    ['/post/post_777/comments', 'Post is restricted'],
     ['/business-workspace', 'Business workspace is restricted'],
   ] as const) {
     const blocked = resolveRouteAccess({
@@ -232,7 +233,7 @@ test('dedicated /search, /post/:postId/comments, and /business-workspace routes 
       authReady: true,
     });
     assert.equal(blocked.surface, 'auth');
-    assert.equal(blocked.returnToPath, path);
+    assert.equal(blocked.returnToPath, '/post/post_777'.startsWith(path) ? path : path.replace(/\/comments$/, ''));
     assert.ok(blocked.protectedNotice?.includes(expectedLabel));
   }
 
@@ -245,6 +246,16 @@ test('dedicated /search, /post/:postId/comments, and /business-workspace routes 
   });
   assert.equal(searchRes.surface, 'workspace');
   assert.equal(searchRes.tab, 'search');
+
+  const postDetailRes = resolveRouteAccess({
+    pathname: '/post/post_abc_123',
+    isAuthorized: true,
+    onboardingCompleted: true,
+    authReady: true,
+  });
+  assert.equal(postDetailRes.surface, 'workspace');
+  assert.equal(postDetailRes.tab, 'post-comments');
+  assert.equal(postDetailRes.postId, 'post_abc_123');
 
   const commentsRes = resolveRouteAccess({
     pathname: '/post/post_abc_123/comments',

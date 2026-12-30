@@ -8,6 +8,7 @@ import type {
   PostComment,
   UserProfile,
 } from '../types/social';
+import { setActivePostDisplayBlocked } from '../utils/activePostAudio';
 import { filterMediaPosts } from '../utils/socialLogic';
 import { MediaGalleryGrid } from './MediaGalleryGrid';
 import { MediaViewerModal } from './MediaViewerModal';
@@ -96,6 +97,13 @@ export function ProfileView({
       setSubTab(initialTab);
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    setActivePostDisplayBlocked('profile-media-viewer', Boolean(activeMediaPostId));
+    return () => {
+      setActivePostDisplayBlocked('profile-media-viewer', false);
+    };
+  }, [activeMediaPostId]);
 
   // Strictly Personal Profile posts only (Business posts live inside Business Platform / Public Business Profile)
   const myPosts = useMemo(

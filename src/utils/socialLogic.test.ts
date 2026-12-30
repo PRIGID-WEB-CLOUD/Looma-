@@ -90,12 +90,15 @@ import {
   resolveThreadReadStatus,
   validatePasswordResetEmail,
   TYPING_STALE_MS,
+  isRawActorIdLabel,
 } from './socialLogic';
 import {
   buildIdentityMaps,
+  resolveBusinessNotificationIdentity,
+  resolveNotificationIdentity,
   resolveStoryGroupsIdentity,
 } from './identityResolver';
-import type { BusinessProfile } from '../types/business';
+import type { BusinessNotification, BusinessProfile } from '../types/business';
 import type {
   AppNotification,
   ChatMessage,
@@ -2240,3 +2243,178 @@ test('Business Profile stories group by businessProfileId, support manageableBus
   assert.equal(resolvedBizGroup.authorVerified, true);
   assert.equal(resolvedBizGroup.items[0].authorHandle, 'atelier-loom');
 });
+
+test('business profile follows and notifications resolve real names instead of raw IDs', () => {
+  const biz: BusinessProfile = {
+    id: 'bp_1760000000000_abcd',
+    ownerUid: 'u_owner',
+    displayName: 'Northwind Studio',
+    slug: 'northwind-studio',
+    category: 'Design',
+    bio: 'Creative studio',
+    logoUrl: '/images/northwind.png',
+    bannerUrl: '',
+    location: 'Seattle',
+    websiteUrl: '',
+    currency: 'USD',
+    status: 'ACTIVE',
+    verified: true,
+    followersCount: 1,
+    createdAtMs: 100,
+    updatedAtMs: 200,
+  };
+
+  const member: UserProfile = {
+    uid: 'u_member_987654',
+    displayName: 'Elena Brooks',
+    handle: 'elenabrooks',
+    bio: '',
+    avatarUrl: '/images/elena.png',
+    location: 'Austin',
+    interests: [],
+    followersCount: 0,
+    followingCount: 1,
+    isVerified: false,
+    onboardingCompleted: true,
+    createdAtMs: 100,
+    updatedAtMs: 200,
+  };
+
+  // isRawActorIdLabel catches blank labels, exact/normalized IDs, and bp_* IDs
+  assert.equal(isRawActorIdLabel('', 'u_member_987654'), true);
+  assert.equal(isRawActorIdLabel('u_member_987654', 'u_member_987654'), true);
+  assert.equal(isRawActorIdLabel('u member 987654', 'u_member_987654'), true);
+  assert.equal(
+    isRawActorIdLabel('bp_1760000000000_abcd', 'bp_1760000000000_abcd'),
+    true
+  );
+  assert.equal(
+    isRawActorIdLabel('bp 1760000000000 abcd', 'bp_1760000000000_abcd'),
+    true
+  );
+  assert.equal(isRawActorIdLabel('Northwind Studio', biz.id), false);
+
+  // computeConnections resolves BusinessProfile IDs and never leaks raw UIDs or bp_* IDs
+  const conns = computeConnections(
+    [member],
+    [biz.id, 'rawFirebaseUid999xyz', 'bp_1777777777777_zzzz'],
+    [member.uid, biz.id],
+    [biz]
+  );
+  const resolvedBizFollower = conns.followers.find((u) => u.uid === biz.id)!;
+  assert.equal(resolvedBizFollower.displayName, 'Northwind Studio');
+  assert.equal(resolvedBizFollower.handle, 'northwind-studio');
+  assert.equal(resolvedBizFollower.accountType, 'business');
+  assert.equal(resolvedBizFollower.isVerified, true);
+
+  const unresolvedUserFollower = conns.followers.find(
+    (u) => u.uid === 'rawFirebaseUid999xyz'
+  )!;
+  assert.equal(unresolvedUserFollower.displayName, 'Looma Member');
+  assert.equal(unresolvedUserFollower.handle, '');
+
+  const unresolvedBizFollower = conns.followers.find(
+    (u) => u.uid === 'bp_1777777777777_zzzz'
+  )!;
+  assert.equal(unresolvedBizFollower.displayName, 'Business Profile');
+  assert.equal(unresolvedBizFollower.handle, '');
+
+  // enrichNotificationWithAuthor & resolveNotificationIdentity handle business actors & raw-ID fallbacks
+  const rawBizNotif: AppNotification = {
+    id: 'n_biz_1',
+    recipientId: member.uid,
+    type: 'follow',
+    actorId: biz.id,
+    actorName: biz.id,
+    actorAvatar: '',
+    title: 'New follower',
+    body: 'started following you',
+    targetPostId: '',
+    read: false,
+    createdAtMs: 500,
+  };
+  const enrichedBiz = enrichNotificationWithAuthor(rawBizNotif, [member], member, [biz]);
+  assert.equal(enrichedBiz.actorName, 'Northwind Studio');
+  assert.equal(enrichedBiz.actorAvatar, biz.logoUrl);
+
+  const maps = buildIdentityMaps([member], null, [biz]);
+  const resolvedBiz = resolveNotificationIdentity(rawBizNotif, maps);
+  assert.equal(resolvedBiz.actorName, 'Northwind Studio');
+  assert.equal(resolvedBiz.actorAvatar, biz.logoUrl);
+
+  const unresolvedRawNotif: AppNotification = {
+    id: 'n_raw_1',
+    recipientId: member.uid,
+    type: 'follow',
+    actorId: 'rawUidXYZ123',
+    actorName: 'rawUidXYZ123',
+    actorAvatar: '',
+    title: 'New follower',
+    body: 'started following you',
+    targetPostId: '',
+    read: false,
+    createdAtMs: 600,
+  };
+  assert.equal(
+    enrichNotificationWithAuthor(unresolvedRawNotif, [], null, []).actorName,
+    'Looma Member'
+  );
+  assert.equal(
+    resolveNotificationIdentity(unresolvedRawNotif, maps).actorName,
+    'Looma Member'
+  );
+
+  // resolveBusinessNotificationIdentity resolves user and business actors and suppresses raw IDs
+  const bizNotifFromUser: BusinessNotification = {
+    id: 'bn_1',
+    businessProfileId: biz.id,
+    type: 'follow',
+    actorId: member.uid,
+    actorName: member.uid,
+    actorAvatar: '',
+    title: 'New follower',
+    body: 'started following your business',
+    targetId: biz.id,
+    read: false,
+    createdAtMs: 700,
+  };
+  const resolvedBnUser = resolveBusinessNotificationIdentity(bizNotifFromUser, maps);
+  assert.equal(resolvedBnUser.actorName, 'Elena Brooks');
+  assert.equal(resolvedBnUser.actorAvatar, member.avatarUrl);
+
+  const bizNotifFromBiz: BusinessNotification = {
+    id: 'bn_2',
+    businessProfileId: 'bp_other',
+    type: 'follow',
+    actorId: biz.id,
+    actorName: biz.id,
+    actorAvatar: '',
+    title: 'New follower',
+    body: 'started following your business',
+    targetId: 'bp_other',
+    read: false,
+    createdAtMs: 800,
+  };
+  const resolvedBnBiz = resolveBusinessNotificationIdentity(bizNotifFromBiz, maps);
+  assert.equal(resolvedBnBiz.actorName, 'Northwind Studio');
+  assert.equal(resolvedBnBiz.actorAvatar, biz.logoUrl);
+
+  const bizNotifUnresolved: BusinessNotification = {
+    id: 'bn_3',
+    businessProfileId: biz.id,
+    type: 'follow',
+    actorId: 'bp_1799999999999_miss',
+    actorName: 'bp_1799999999999_miss',
+    actorAvatar: '',
+    title: 'New follower',
+    body: 'started following your business',
+    targetId: biz.id,
+    read: false,
+    createdAtMs: 900,
+  };
+  assert.equal(
+    resolveBusinessNotificationIdentity(bizNotifUnresolved, maps).actorName,
+    'Business Profile'
+  );
+});
+
