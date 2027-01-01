@@ -42,8 +42,11 @@ export function classifyAudioPlaybackError(err: unknown): AudioErrorClassificati
   };
 }
 
-export function configureInlineAudioElement(audio: HTMLAudioElement): HTMLAudioElement {
-  audio.preload = 'metadata';
+export function configureInlineAudioElement(
+  audio: HTMLAudioElement,
+  preloadMode: 'none' | 'metadata' | 'auto' = 'metadata'
+): HTMLAudioElement {
+  audio.preload = preloadMode;
   audio.setAttribute('playsinline', '');
   audio.setAttribute('webkit-playsinline', '');
   return audio;

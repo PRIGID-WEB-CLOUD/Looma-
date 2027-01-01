@@ -773,7 +773,7 @@ export function FullScreenTrackForm({
                   id="track-title"
                   type="text"
                   autoCapitalize="words"
-                  maxLength={120}
+                  maxLength={100}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Golden Hour"

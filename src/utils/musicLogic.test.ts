@@ -36,7 +36,9 @@ import {
   isPostMusicAutoplayAllowed,
   isPostMusicExplicitlyMuted,
   isPostOutOfActiveViewport,
+  isTextMusicAutoplayAllowed,
   markAudioGestureUnlocked,
+  notifyAudioGestureAttempt,
   releaseActivePostAudio,
   reportPostVisibility,
   resetActivePostAudioForTests,
@@ -44,9 +46,12 @@ import {
   setActivePostDisplayBlocked,
   setPostMusicAutoplayAllowed,
   setPostMusicSoundPreference,
+  setTextMusicAutoplayAllowed,
   stopAllActivePostAudio,
   subscribeActivePostReset,
   subscribeActiveVisiblePost,
+  subscribeAudioGestureAttempt,
+  subscribeAudioGestureUnlocked,
   subscribePostMusicSoundPreference,
 } from './activePostAudio.ts';
 import type { MusicTrack } from '../types/music.ts';
@@ -201,14 +206,15 @@ test('musicCatalogApiLogic: omits audioUrl when removed, pending, or country-res
   }
 });
 
-test('musicCatalogApiLogic: Firestore removal overrides starter legacy tracks', () => {
-  const starterId = STARTER_MUSIC_TRACKS[0].id;
+test('musicCatalogApiLogic: starter demo songs are removed and Firestore removal overrides legacy tracks', () => {
+  assert.equal(STARTER_MUSIC_TRACKS.length, 0);
+  const legacyFixture = makeTrack({ id: 'legacy-track-1', status: 'approved', isLegacy: true });
   const merged = mergeCatalogTracks(
-    [makeTrack({ id: starterId, status: 'removed' })],
-    STARTER_MUSIC_TRACKS
+    [makeTrack({ id: 'legacy-track-1', status: 'removed' })],
+    [legacyFixture]
   );
-  const batch = resolveBatchTracksForCountry([starterId, 'missing-id'], merged, 'US');
-  assert.deepEqual(batch[starterId], { trackId: starterId, available: false, reason: 'removed' });
+  const batch = resolveBatchTracksForCountry(['legacy-track-1', 'missing-id'], merged, 'US');
+  assert.deepEqual(batch['legacy-track-1'], { trackId: 'legacy-track-1', available: false, reason: 'removed' });
   assert.deepEqual(batch['missing-id'], { trackId: 'missing-id', available: false, reason: 'not_found' });
 });
 
@@ -221,16 +227,6 @@ test('musicCatalogApiLogic: queries and ranks trending approved tracks with geo-
   ];
   const results = queryCatalogTracks(list, { trending: true, countryCode: 'GH' });
   assert.deepEqual(results.map((t) => t.id), ['high', 'low']);
-});
-
-test('musicPlayback: starter tracks avoid dead freesound URLs and use unique https mp3 streams', () => {
-  const urls = STARTER_MUSIC_TRACKS.map((t) => t.audioUrl);
-  for (const url of urls) {
-    assert.ok(url.startsWith('https://'), `Expected https URL: ${url}`);
-    assert.ok(url.endsWith('.mp3'), `Expected mp3 URL: ${url}`);
-    assert.equal(url.includes('freesound.org'), false, `Unexpected dead freesound URL: ${url}`);
-  }
-  assert.equal(new Set(urls).size, STARTER_MUSIC_TRACKS.length);
 });
 
 test('musicPlayback: classifies AbortError, NotAllowedError, and NotSupportedError accurately', () => {
@@ -600,6 +596,63 @@ test('activePostAudio: hardware volume buttons sync sound preference and unlock 
   assert.deepEqual(observed, [false, true, false]);
 
   unsubscribe();
+});
+
+test('activePostAudio: subscribeAudioGestureUnlocked notifies subscribers on gesture unlock', () => {
+  resetActivePostAudioForTests();
+  let calls = 0;
+  const unsubscribe = subscribeAudioGestureUnlocked(() => {
+    calls += 1;
+  });
+
+  assert.equal(isAudioGestureUnlocked(), false);
+  assert.equal(calls, 0);
+
+  markAudioGestureUnlocked();
+  assert.equal(isAudioGestureUnlocked(), true);
+  assert.equal(calls, 1);
+
+  // Duplicate unlock calls do not re-notify
+  markAudioGestureUnlocked();
+  assert.equal(calls, 1);
+
+  unsubscribe();
+});
+
+test('activePostAudio: gesture attempts repeat cleanly without poisoning unlock and text autoplay is independent of video autoplay', () => {
+  resetActivePostAudioForTests();
+  let attempts = 0;
+  let unlocks = 0;
+  const unsubAttempt = subscribeAudioGestureAttempt(() => {
+    attempts += 1;
+  });
+  const unsubUnlock = subscribeAudioGestureUnlocked(() => {
+    unlocks += 1;
+  });
+
+  // Multiple gesture attempts fire every time until audio actually unlocks
+  notifyAudioGestureAttempt();
+  notifyAudioGestureAttempt();
+  assert.equal(attempts, 2);
+  assert.equal(isAudioGestureUnlocked(), false);
+  assert.equal(unlocks, 0);
+
+  // Confirming unlock fires unlock subscriber once
+  markAudioGestureUnlocked();
+  assert.equal(isAudioGestureUnlocked(), true);
+  assert.equal(unlocks, 1);
+
+  // Text-only music autoplay defaults to true and stays independent of video autoplay (e.g. cellular wifi-only)
+  assert.equal(isTextMusicAutoplayAllowed(), true);
+  setPostMusicAutoplayAllowed(false);
+  assert.equal(isPostMusicAutoplayAllowed(), false);
+  assert.equal(isTextMusicAutoplayAllowed(), true);
+
+  setTextMusicAutoplayAllowed(false);
+  assert.equal(isTextMusicAutoplayAllowed(), false);
+
+  unsubAttempt();
+  unsubUnlock();
 });
 
 

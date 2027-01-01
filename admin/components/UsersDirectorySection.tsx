@@ -215,22 +215,17 @@ export function UsersDirectorySection({
 
   return (
     <div className="space-y-6">
-      {/* Header & Search / Filter Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Community Users Directory
-            </h1>
-            <p className="text-base text-slate-500 dark:text-slate-400 mt-1">
-              Inspect user accounts, manage verified blue ticks, review network presence, and enforce safety controls.
-            </p>
-          </div>
+      {/* Search / Filter Bar */}
+      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-4 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Inspect user accounts, manage verified badges, and enforce safety controls.
+          </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 sm:flex-initial">
               <Search
-                className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -239,14 +234,14 @@ export function UsersDirectorySection({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search name, handle, location..."
-                className="w-full sm:w-64 min-h-[42px] pl-10 pr-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full sm:w-64 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
             <div
               role="tablist"
               aria-label="User status filters"
-              className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+              className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800"
             >
               {FILTER_OPTIONS.map((mode) => {
                 const active = filterMode === mode;
@@ -259,7 +254,7 @@ export function UsersDirectorySection({
                     onClick={() => setFilterMode(mode)}
                     className={`min-h-[36px] px-3 rounded-lg text-base font-semibold capitalize transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white '
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -321,7 +316,7 @@ export function UsersDirectorySection({
               value={suspendReason}
               onChange={(e) => setSuspendReason(e.target.value)}
               placeholder="e.g. Repeated policy violation or spam solicitation"
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-base focus:outline-none focus:ring-2 focus:ring-red-600 text-slate-900 dark:text-white"
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 text-base focus:outline-none focus:ring-2 focus:ring-red-600 text-slate-900 dark:text-white"
             />
           </label>
           <div className="flex justify-end gap-2">
@@ -351,11 +346,11 @@ export function UsersDirectorySection({
         >
           <div
             data-testid="admin-user-details"
-            className="w-full max-w-lg h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-lg h-full bg-white dark:bg-[#111827] border-l border-slate-200/80 dark:border-slate-800/80 shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Sheet Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-slate-50/70 dark:bg-slate-950/70">
+            <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3 shrink-0 bg-slate-50/70 dark:bg-slate-950/70">
               <div className="flex items-center gap-3 min-w-0">
                 <Avatar
                   src={inspectedUser.avatarUrl}
@@ -395,7 +390,7 @@ export function UsersDirectorySection({
             </div>
 
             {/* Segmented Tab Bar */}
-            <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+            <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] shrink-0">
               <div
                 role="tablist"
                 aria-label="User inspector sections"
@@ -461,7 +456,7 @@ export function UsersDirectorySection({
               {inspectorTab === 'overview' && (
                 <div className="space-y-3.5">
                   {/* UID Pill with Copy */}
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono">
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base font-mono">
                     <span className="truncate text-slate-600 dark:text-slate-400">
                       UID: {inspectedUser.uid}
                     </span>
@@ -485,7 +480,7 @@ export function UsersDirectorySection({
 
                   {/* 3 Metric Stats */}
                   <div className="grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-0.5">
                       <p className="text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Location
                       </p>
@@ -493,7 +488,7 @@ export function UsersDirectorySection({
                         {inspectedUser.location || 'Not set'}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-0.5">
                       <p className="text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Network
                       </p>
@@ -501,7 +496,7 @@ export function UsersDirectorySection({
                         {inspectedUser.followersCount}F · {inspectedUser.followingCount}F
                       </p>
                     </div>
-                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-3 space-y-0.5">
                       <p className="text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Onboarding
                       </p>
@@ -513,7 +508,7 @@ export function UsersDirectorySection({
 
                   {/* Toggle Verified Badge Action */}
                   {onToggleVerify && (
-                    <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80">
                       <div className="flex items-center gap-2 min-w-0">
                         <BadgeCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
                         <span className="text-base font-semibold text-slate-800 dark:text-slate-200 truncate">
@@ -553,7 +548,7 @@ export function UsersDirectorySection({
                   )}
 
                   {/* Biography */}
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-1">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-3.5 space-y-1">
                     <p className="text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Biography
                     </p>
@@ -615,7 +610,7 @@ export function UsersDirectorySection({
                     );
                     setFeedback({ type: 'ok', text: `Updated profile fields for @${editHandle}.` });
                   }}
-                  className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                  className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-4 space-y-3"
                 >
                   <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                     <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
@@ -631,7 +626,7 @@ export function UsersDirectorySection({
                         value={editDisplayName}
                         onChange={(e) => setEditDisplayName(e.target.value)}
                         placeholder="Display name"
-                        className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                        className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -643,7 +638,7 @@ export function UsersDirectorySection({
                         value={editHandle}
                         onChange={(e) => setEditHandle(e.target.value)}
                         placeholder="handle"
-                        className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base font-mono text-slate-900 dark:text-white"
+                        className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base font-mono text-slate-900 dark:text-white"
                       />
                     </label>
                   </div>
@@ -655,7 +650,7 @@ export function UsersDirectorySection({
                       value={editLocation}
                       onChange={(e) => setEditLocation(e.target.value)}
                       placeholder="e.g. San Francisco, CA"
-                      className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                      className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -666,7 +661,7 @@ export function UsersDirectorySection({
                       value={editBio}
                       onChange={(e) => setEditBio(e.target.value)}
                       placeholder="Profile biography..."
-                      className="w-full p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white resize-none"
+                      className="w-full p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white resize-none"
                     />
                   </label>
                   <div className="flex items-center justify-between gap-2 pt-1">
@@ -707,7 +702,7 @@ export function UsersDirectorySection({
                       text: `Sent official warning notification to @${inspectedUser.handle}.`,
                     });
                   }}
-                  className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3"
+                  className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-4 space-y-3"
                 >
                   <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                     <Bell className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
@@ -722,7 +717,7 @@ export function UsersDirectorySection({
                       value={warnTitle}
                       onChange={(e) => setWarnTitle(e.target.value)}
                       placeholder="Notice heading"
-                      className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                      className="w-full min-h-[38px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -734,7 +729,7 @@ export function UsersDirectorySection({
                       value={warnBody}
                       onChange={(e) => setWarnBody(e.target.value)}
                       placeholder="Official policy warning delivered to user notifications..."
-                      className="w-full p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white resize-none"
+                      className="w-full p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white resize-none"
                     />
                   </label>
                   <div className="flex justify-end pt-1">
@@ -752,7 +747,7 @@ export function UsersDirectorySection({
               {inspectorTab === 'standing' && (
                 <div className="space-y-4">
                   {/* Account Standing Controls */}
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 p-4 space-y-3">
                     <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                       <ShieldAlert className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                       <span>Moderation Standing &amp; Access Status</span>
@@ -846,7 +841,7 @@ export function UsersDirectorySection({
             </div>
 
             {/* Sheet Footer */}
-            <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 flex items-center justify-between gap-3 shrink-0">
+            <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/70 flex items-center justify-between gap-3 shrink-0">
               <span className="text-base text-slate-500 dark:text-slate-400">
                 Press <kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono text-base">Esc</kbd> to exit
               </span>
@@ -866,7 +861,7 @@ export function UsersDirectorySection({
       )}
 
       {/* Users List (Responsive Card Grid for Mobile & Clean Table for Desktop) */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden ">
         {filteredUsers.length === 0 ? (
           <div className="p-12 text-center space-y-2">
             <p className="text-base font-semibold text-slate-700 dark:text-slate-300">
@@ -1011,7 +1006,7 @@ export function UsersDirectorySection({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-base">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-950/50">
+                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 text-base font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-950/50">
                     <th className="py-3.5 px-6">User Account</th>
                     <th className="py-3.5 px-4">Lifecycle Status</th>
                     <th className="py-3.5 px-4 text-right">Followers</th>

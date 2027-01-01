@@ -94,6 +94,7 @@ let gestureUnlocked = false;
 let userSoundUnmuted = false;
 let userSoundExplicitlyMuted = false;
 let autoplayAllowed = true;
+let textMusicAutoplayAllowed = true;
 
 const visibleCandidates = new Map<string, VisiblePostCandidate>();
 const overlayBlockers = new Set<string>();
@@ -236,12 +237,60 @@ export function getActivePostAudioId(): string | null {
   return currentActivePostId;
 }
 
+const gestureUnlockSubscribers = new Set<() => void>();
+const gestureAttemptSubscribers = new Set<() => void>();
+
 export function markAudioGestureUnlocked(): void {
+  const previouslyUnlocked = gestureUnlocked;
   gestureUnlocked = true;
+  if (!previouslyUnlocked) {
+    for (const cb of gestureUnlockSubscribers) {
+      try {
+        cb();
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
 }
 
 export function isAudioGestureUnlocked(): boolean {
   return gestureUnlocked;
+}
+
+export function subscribeAudioGestureUnlocked(cb: () => void): () => void {
+  gestureUnlockSubscribers.add(cb);
+  if (gestureUnlocked) {
+    try {
+      cb();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+  return () => {
+    gestureUnlockSubscribers.delete(cb);
+  };
+}
+
+/**
+ * Fires synchronously on every valid user activation gesture (click, touchend, pointerup, keydown)
+ * so blocked unmuted audio can retry immediately inside the browser's user activation stack frame.
+ */
+export function notifyAudioGestureAttempt(): void {
+  for (const cb of gestureAttemptSubscribers) {
+    try {
+      cb();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function subscribeAudioGestureAttempt(cb: () => void): () => void {
+  gestureAttemptSubscribers.add(cb);
+  return () => {
+    gestureAttemptSubscribers.delete(cb);
+  };
 }
 
 /**
@@ -304,6 +353,18 @@ export function isPostMusicAutoplayAllowed(): boolean {
 
 export function setPostMusicAutoplayAllowed(allowed: boolean): void {
   autoplayAllowed = Boolean(allowed);
+}
+
+/**
+ * Lightweight audio clips on text-only posts can autoplay on mobile data too,
+ * unless the user turned Data Saver ON or set Autoplay to "Never".
+ */
+export function isTextMusicAutoplayAllowed(): boolean {
+  return textMusicAutoplayAllowed;
+}
+
+export function setTextMusicAutoplayAllowed(allowed: boolean): void {
+  textMusicAutoplayAllowed = Boolean(allowed);
 }
 
 export function formatMusicAttributionText(title: string, artist: string): string {
@@ -434,6 +495,18 @@ export function subscribePostAudioLifecycleStops(): () => void {
   window.addEventListener(HARDWARE_VOLUME_EVENT, handleHardwareVolume);
   cleanups.push(() => window.removeEventListener(HARDWARE_VOLUME_EVENT, handleHardwareVolume));
 
+  // Use genuine browser user-activation events (NOT pointerdown, which fires on scroll start and fails autoplay checks)
+  const handleUserActivation = () => {
+    notifyAudioGestureAttempt();
+  };
+  const activationEvents: Array<keyof WindowEventMap> = ['click', 'touchend', 'pointerup', 'keydown'];
+  for (const eventName of activationEvents) {
+    window.addEventListener(eventName, handleUserActivation, { capture: true, passive: true });
+    cleanups.push(() =>
+      window.removeEventListener(eventName, handleUserActivation, { capture: true })
+    );
+  }
+
   // Subscribe to Capacitor App pause / resume / appStateChange when running on native Android/iOS
   const win = window as unknown as {
     Capacitor?: {
@@ -537,10 +610,13 @@ export function resetActivePostAudioForTests(): void {
   userSoundUnmuted = false;
   userSoundExplicitlyMuted = false;
   autoplayAllowed = true;
+  textMusicAutoplayAllowed = true;
   visibleCandidates.clear();
   overlayBlockers.clear();
   activeVisibleSubscribers.clear();
   soundPreferenceSubscribers.clear();
+  gestureUnlockSubscribers.clear();
+  gestureAttemptSubscribers.clear();
   resetCycleSubscribers.clear();
   currentActiveVisibleInstanceId = null;
   appBackgrounded = false;

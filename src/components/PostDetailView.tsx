@@ -1016,8 +1016,7 @@ export function PostDetailView({
               <audio
                 ref={music.audioRef}
                 playsInline
-                preload="metadata"
-                muted={music.isMuted}
+                preload="auto"
                 className="hidden"
                 {...music.audioProps}
               />
@@ -1084,11 +1083,16 @@ export function PostDetailView({
                   }
                   isActive={isPageVisible && !mediaViewerOpen}
                   isPlaying={music.isPlaying}
+                  showImmediateMusic={!hasVisualMedia && music.autoplayBlockedSound}
                   handleTestId="post-detail-handle-line"
                   musicTestId="post-detail-music-attribution"
                   onOpenAuthor={canNavigateToAuthor ? handleOpenAuthorProfile : undefined}
                   onOpenAudioSheet={() => {
                     if (!music.playable) return;
+                    if (!hasVisualMedia && (!music.isPlaying || music.isMuted || music.autoplayBlockedSound)) {
+                      music.togglePlay();
+                      return;
+                    }
                     stopAllLocalMedia();
                     dispatchOpenAudioSheet({
                       trackId: music.playable.trackId,

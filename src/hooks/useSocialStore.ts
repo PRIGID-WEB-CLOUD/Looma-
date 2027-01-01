@@ -7446,12 +7446,21 @@ export function useSocialStore() {
       targetSummary: string;
       category: ReportCategory;
       reason: string;
+      chatId?: string;
+      reportedMessageIds?: string[];
     }) => {
       requireAuthorized();
       const cleanReason = input.reason.trim().slice(0, 500);
       if (!cleanReason) {
         throw new Error('Please describe why you are reporting this content.');
       }
+      const cleanChatId = input.chatId?.trim().slice(0, 128) || '';
+      const cleanMessageIds = Array.isArray(input.reportedMessageIds)
+        ? input.reportedMessageIds
+            .map((id) => id.trim().slice(0, 128))
+            .filter(Boolean)
+            .slice(0, 10)
+        : [];
       const now = Date.now();
       const reportId = makeSafeId('rep');
       const safeReporterName =
@@ -7472,6 +7481,8 @@ export function useSocialStore() {
         resolutionAction: '',
         reviewedBy: '',
         reviewedAtMs: 0,
+        ...(cleanChatId ? { chatId: cleanChatId } : {}),
+        ...(cleanMessageIds.length > 0 ? { reportedMessageIds: cleanMessageIds } : {}),
         createdAtMs: now,
         updatedAtMs: now,
       };
@@ -7498,6 +7509,8 @@ export function useSocialStore() {
           resolutionAction: '',
           reviewedBy: '',
           reviewedAtMs: 0,
+          ...(cleanChatId ? { chatId: cleanChatId } : {}),
+          ...(cleanMessageIds.length > 0 ? { reportedMessageIds: cleanMessageIds } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

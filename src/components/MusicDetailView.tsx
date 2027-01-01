@@ -28,6 +28,7 @@ import {
   resolvePostMusicTrack,
 } from '../services/music';
 import { formatClipRange, formatTrackDuration } from '../utils/musicLogic';
+import { createQualifiedPlayTracker } from '../utils/musicPlayTracker';
 import {
   applySafeAudioVolume,
   classifyAudioPlaybackError,
@@ -405,6 +406,37 @@ export function MusicDetailView({
   );
   const hasMorePosts = visibleCount < postsUsingTrack.length;
 
+  useEffect(() => {
+    if (!isPlaying || !track?.trackId || playReportedRef.current) return;
+    const tracker = createQualifiedPlayTracker({
+      durationSeconds: track.durationSeconds || clipDuration,
+      clipDurationSeconds: clipDuration,
+    });
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const audible = Boolean(audio && !audio.paused && !audio.ended && !audio.muted && audio.volume > 0);
+      const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+      const step = tracker.tick({
+        nowMs: Date.now(),
+        isPlaying: audible,
+        isMuted: !audible,
+        isVisible: visible,
+      });
+      if (step.reached && !playReportedRef.current) {
+        playReportedRef.current = true;
+        void reportMusicEvent(track.trackId, 'play', {
+          listenedSeconds: step.listenedSeconds,
+          clipDurationSeconds: clipDuration,
+        });
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => {
+      tracker.pause();
+      window.clearInterval(timer);
+    };
+  }, [isPlaying, track?.trackId, track?.durationSeconds, clipDuration]);
+
   // Load more tiles on scroll via IntersectionObserver sentinel
   useEffect(() => {
     if (!hasMorePosts) return;
@@ -483,10 +515,6 @@ export function MusicDetailView({
         }
         setIsPlaying(true);
         setPlaybackError(null);
-        if (!playReportedRef.current && track.trackId) {
-          playReportedRef.current = true;
-          void reportMusicEvent(track.trackId, 'play');
-        }
       })
       .catch((err: unknown) => {
         if (playRequestIdRef.current !== reqId) return;

@@ -84,6 +84,7 @@ import {
   OPEN_MUSIC_DETAIL_EVENT,
   setActivePostDisplayBlocked,
   setPostMusicAutoplayAllowed,
+  setTextMusicAutoplayAllowed,
   stopAllActivePostAudio,
   subscribePostAudioLifecycleStops,
   type OpenMusicDetailPayload,
@@ -710,14 +711,20 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
               }
             ).connection
           : undefined;
+      const normalizedVideoAutoplay = normalizeVideoAutoplay(
+        store.privateSettings.videoAutoplay
+      );
       setPostMusicAutoplayAllowed(
         shouldAutoplayVideo({
           dataSaver: Boolean(store.privateSettings.dataSaver),
-          videoAutoplay: normalizeVideoAutoplay(store.privateSettings.videoAutoplay),
+          videoAutoplay: normalizedVideoAutoplay,
           connectionType: conn?.type || null,
           effectiveType: conn?.effectiveType || null,
           systemSaveData: Boolean(conn?.saveData),
         })
+      );
+      setTextMusicAutoplayAllowed(
+        !Boolean(store.privateSettings.dataSaver) && normalizedVideoAutoplay !== 'never'
       );
     };
     syncAutoplayPref();
@@ -2811,17 +2818,23 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onOpenProduct={openProductDetailRoute}
                 onStartCall={store.startCall}
                 onStartInstantCall={store.startInstantCall}
-                onReportChat={async (thread, category, reason) => {
+                onReportChat={async (thread, category, reason, reportedMessageIds, targetAuthorUid) => {
+                  const hasMessages = Array.isArray(reportedMessageIds) && reportedMessageIds.length > 0;
                   await store.submitContentReport({
-                    targetType: 'chat',
-                    targetId: thread.id,
+                    targetType: hasMessages ? 'message' : 'chat',
+                    targetId: hasMessages ? reportedMessageIds[0] : thread.id,
                     targetAuthorUid:
+                      targetAuthorUid ||
                       thread.partnerUid ||
                       thread.memberIds.find((id) => id !== store.profile.uid) ||
                       '',
-                    targetSummary: `Chat: ${thread.title}`,
+                    targetSummary: hasMessages
+                      ? 'Reported message'
+                      : `Chat: ${thread.title}`,
                     category,
                     reason,
+                    chatId: thread.id,
+                    ...(hasMessages ? { reportedMessageIds } : {}),
                   });
                 }}
                 callsEnabled={false}
@@ -3617,17 +3630,23 @@ function AppContent({ store }: { store: ReturnType<typeof useSocialStore> }) {
                 onOpenProduct={openProductDetailRoute}
                 onStartCall={store.startCall}
                 onStartInstantCall={store.startInstantCall}
-                onReportChat={async (thread, category, reason) => {
+                onReportChat={async (thread, category, reason, reportedMessageIds, targetAuthorUid) => {
+                  const hasMessages = Array.isArray(reportedMessageIds) && reportedMessageIds.length > 0;
                   await store.submitContentReport({
-                    targetType: 'chat',
-                    targetId: thread.id,
+                    targetType: hasMessages ? 'message' : 'chat',
+                    targetId: hasMessages ? reportedMessageIds[0] : thread.id,
                     targetAuthorUid:
+                      targetAuthorUid ||
                       thread.partnerUid ||
                       thread.memberIds.find((id) => id !== store.profile.uid) ||
                       '',
-                    targetSummary: `${thread.isGroup ? 'Group' : 'Direct'} chat: ${thread.title}`,
+                    targetSummary: hasMessages
+                      ? 'Reported message'
+                      : `${thread.isGroup ? 'Group' : 'Direct'} chat: ${thread.title}`,
                     category,
                     reason,
+                    chatId: thread.id,
+                    ...(hasMessages ? { reportedMessageIds } : {}),
                   });
                 }}
                 callsEnabled={store.featureFlags.callsEnabled}

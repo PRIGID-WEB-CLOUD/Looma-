@@ -2963,6 +2963,546 @@ test('Worker admin endpoints enforce staff tier on destructive ops, allow pocket
   }
 });
 
+test('comms privacy endpoints block unreported private chats, enforce moderator/support roles, sanitize call codes, and write audit logs', async () => {
+  const originalFetch = globalThis.fetch;
+  clearJwkCacheForTests();
+
+  const regularAuth = await setupAuthFixture('user_alice', true, 'alice@looma.app');
+  const analystAuth = await setupAuthFixture('analyst_uid', true, 'analyst@looma.app');
+  const staffAuth = await setupAuthFixture('staff_uid', true, 'staff@looma.app');
+  const allowlistNoDocAuth = await setupAuthFixture('owner_uid', true, 'prigidwebcloud@gmail.com');
+  const modAuth = await setupAuthFixture('mod_uid', true, 'mod@looma.app');
+  const supportAuth = await setupAuthFixture('support_agent_uid', true, 'support@looma.app');
+
+  // Generate an ephemeral RSA key pair to act as FCM_SERVICE_ACCOUNT_JSON for server-side Firestore REST calls
+  const saPair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', saPair.privateKey));
+  let derBin = '';
+  for (const b of pkcs8) derBin += String.fromCharCode(b);
+  const pemBody = btoa(derBin).match(/.{1,64}/g)!.join('\n');
+  const serviceAccountJson = JSON.stringify({
+    client_email: 'worker-sa@test.iam.gserviceaccount.com',
+    private_key: `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----`,
+    token_uri: 'https://oauth2.googleapis.com/token',
+  });
+
+  const bucket = createMockR2Bucket();
+  await bucket.put('uploads/alice/posts/public.jpg', new Uint8Array([1, 2]), {
+    httpMetadata: { contentType: 'image/jpeg' },
+  });
+  await bucket.put('uploads/alice/voice/secret.webm', new Uint8Array([3, 4]), {
+    httpMetadata: { contentType: 'audio/webm' },
+  });
+  await bucket.put('uploads/alice/chat/private.png', new Uint8Array([5, 6]), {
+    httpMetadata: { contentType: 'image/png' },
+  });
+
+  const auditWrites: Array<Record<string, unknown>> = [];
+  const messagePatches: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const supportReplies: Array<Record<string, unknown>> = [];
+  const warningWrites: Array<Record<string, unknown>> = [];
+  const suspensionWrites: Array<Record<string, unknown>> = [];
+
+  const privateMessages = Array.from({ length: 10 }, (_, idx) => ({
+    name: `projects/test/databases/db/documents/chats/chat_private/messages/m${idx + 1}`,
+    fields: {
+      id: { stringValue: `m${idx + 1}` },
+      senderId: { stringValue: idx % 2 === 0 ? 'user_alice' : 'user_bob' },
+      senderName: { stringValue: idx % 2 === 0 ? 'Alice' : 'Bob' },
+      text: {
+        stringValue:
+          idx === 5
+            ? '[call:call_secret_abc:voice:Private voice check-in]'
+            : `Private message ${idx + 1}`,
+      },
+      createdAtMs: { integerValue: String(1000 + idx * 100) },
+    },
+  }));
+
+  const tokenToProfile = new Map([
+    [regularAuth.token, { uid: 'user_alice', email: 'alice@looma.app' }],
+    [analystAuth.token, { uid: 'analyst_uid', email: 'analyst@looma.app' }],
+    [staffAuth.token, { uid: 'staff_uid', email: 'staff@looma.app' }],
+    [allowlistNoDocAuth.token, { uid: 'owner_uid', email: 'prigidwebcloud@gmail.com' }],
+    [modAuth.token, { uid: 'mod_uid', email: 'mod@looma.app' }],
+    [supportAuth.token, { uid: 'support_agent_uid', email: 'support@looma.app' }],
+  ]);
+
+  const roleByUid: Record<string, string> = {
+    analyst_uid: 'analyst',
+    staff_uid: 'staff',
+    mod_uid: 'moderator',
+    support_agent_uid: 'support',
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method || 'GET').toUpperCase();
+
+    if (url.includes('googleapis.com/service_accounts/v1/jwk/securetoken')) {
+      return new Response(
+        JSON.stringify({
+          keys: [
+            regularAuth.publicJwk,
+            analystAuth.publicJwk,
+            staffAuth.publicJwk,
+            allowlistNoDocAuth.publicJwk,
+            modAuth.publicJwk,
+            supportAuth.publicJwk,
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300' } }
+      );
+    }
+
+    if (url.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+      const profile = tokenToProfile.get(parsedBody.idToken || '');
+      return new Response(
+        JSON.stringify({
+          users: profile
+            ? [{ localId: profile.uid, email: profile.email, emailVerified: true, disabled: false }]
+            : [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'mock-sa-token' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('/documents/admins/')) {
+      const uid = url.split('/documents/admins/')[1].split('?')[0];
+      const role = roleByUid[uid];
+      if (!role) {
+        return new Response(JSON.stringify({ error: { status: 'NOT_FOUND' } }), { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({ fields: { role: { stringValue: role } } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('/documents/adminAuditLogs/') && method === 'PATCH') {
+      auditWrites.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.includes('/documents:runQuery') && method === 'POST') {
+      const qBody = String(init?.body || '');
+      if (qBody.includes('"collectionId":"reports"')) {
+        return new Response(
+          JSON.stringify([
+            {
+              document: {
+                name: 'projects/test/databases/db/documents/reports/rep_msg_1',
+                fields: {
+                  id: { stringValue: 'rep_msg_1' },
+                  targetType: { stringValue: 'message' },
+                  targetId: { stringValue: 'm6' },
+                  chatId: { stringValue: 'chat_private' },
+                  reportedMessageIds: { arrayValue: { values: [{ stringValue: 'm6' }] } },
+                  targetAuthorUid: { stringValue: 'user_bob' },
+                  reporterUid: { stringValue: 'user_alice' },
+                  reporterName: { stringValue: 'Alice' },
+                  category: { stringValue: 'harassment' },
+                  severity: { stringValue: 'high' },
+                  reason: { stringValue: 'Harassment in direct chat' },
+                  status: { stringValue: 'open' },
+                  createdAtMs: { integerValue: '5000' },
+                },
+              },
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (qBody.includes('"collectionId":"chats"')) {
+        return new Response(
+          JSON.stringify([
+            {
+              document: {
+                name: 'projects/test/databases/db/documents/chats/chat_support',
+                fields: {
+                  id: { stringValue: 'chat_support' },
+                  title: { stringValue: 'Billing Help' },
+                  isGroup: { booleanValue: false },
+                  memberIds: {
+                    arrayValue: {
+                      values: [{ stringValue: 'user_alice' }, { stringValue: 'looma_official_support' }],
+                    },
+                  },
+                  lastMessageText: { stringValue: '[call:call_sup_999:video:Support call]' },
+                  updatedAtMs: { integerValue: '9000' },
+                },
+              },
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+    }
+
+    if (url.endsWith('/documents/reports/rep_msg_1') && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          fields: {
+            id: { stringValue: 'rep_msg_1' },
+            targetType: { stringValue: 'message' },
+            targetId: { stringValue: 'm6' },
+            chatId: { stringValue: 'chat_private' },
+            reportedMessageIds: { arrayValue: { values: [{ stringValue: 'm6' }] } },
+            targetAuthorUid: { stringValue: 'user_bob' },
+            reporterUid: { stringValue: 'user_alice' },
+            reporterName: { stringValue: 'Alice' },
+            category: { stringValue: 'harassment' },
+            severity: { stringValue: 'high' },
+            reason: { stringValue: 'Harassment' },
+            status: { stringValue: 'open' },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes('/documents/reports/rep_msg_1') && method === 'PATCH') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.endsWith('/documents/chats/chat_private') && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          fields: {
+            id: { stringValue: 'chat_private' },
+            title: { stringValue: 'Secret DM' },
+            memberIds: {
+              arrayValue: { values: [{ stringValue: 'user_alice' }, { stringValue: 'user_bob' }] },
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes('/documents/chats/chat_private/messages?pageSize=200')) {
+      return new Response(JSON.stringify({ documents: privateMessages }), { status: 200 });
+    }
+
+    if (url.includes('/documents/chats/chat_private/messages/') && method === 'PATCH') {
+      messagePatches.push({ url, body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.endsWith('/documents/chats/chat_support') && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          fields: {
+            id: { stringValue: 'chat_support' },
+            title: { stringValue: 'Billing Help' },
+            memberIds: {
+              arrayValue: {
+                values: [{ stringValue: 'user_alice' }, { stringValue: 'looma_official_support' }],
+              },
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes('/documents/chats/chat_support/messages?pageSize=200')) {
+      return new Response(
+        JSON.stringify({
+          documents: [
+            {
+              name: 'projects/test/databases/db/documents/chats/chat_support/messages/sm1',
+              fields: {
+                id: { stringValue: 'sm1' },
+                senderId: { stringValue: 'user_alice' },
+                senderName: { stringValue: 'Alice' },
+                text: { stringValue: '[call:call_sup_999:video:Support video]' },
+                createdAtMs: { integerValue: '2000' },
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes('/documents/chats/chat_support/messages/') && method === 'PATCH') {
+      supportReplies.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.includes('/documents/chats/chat_support?updateMask')) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.includes('/documents/users/user_bob/notifications/') && method === 'PATCH') {
+      warningWrites.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    if (url.includes('/documents/userModeration/user_bob') && method === 'PATCH') {
+      suspensionWrites.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  try {
+    const app = createWorkerApp();
+    const env: WorkerEnv = {
+      ASSETS: createMockAssets(),
+      R2_BUCKET: bucket,
+      FIREBASE_PROJECT_ID: regularAuth.projectId,
+      FIREBASE_API_KEY: 'test-api-key',
+      FCM_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+      LOOMA_SUPPORT_UID: 'looma_official_support',
+      LOOMA_SUPPORT_NAME: 'Looma Administration',
+    };
+
+    // 1. Unauthenticated -> 401
+    const unauth = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports'),
+      env
+    );
+    assert.equal(unauth.status, 401);
+
+    // 2. Unauthorized roles (member, analyst, staff, allowlist without explicit mod/support role) -> 403
+    for (const token of [
+      regularAuth.token,
+      analystAuth.token,
+      staffAuth.token,
+      allowlistNoDocAuth.token,
+    ]) {
+      const deniedReports = await app.fetch(
+        new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        env
+      );
+      assert.equal(deniedReports.status, 403);
+
+      const deniedSupport = await app.fetch(
+        new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/support-threads', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        env
+      );
+      assert.equal(deniedSupport.status, 403);
+    }
+
+    // 3. Report list contains safe metadata only (no message text or call IDs)
+    const listRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports', {
+        headers: { Authorization: `Bearer ${modAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(listRes.status, 200);
+    const listText = await listRes.text();
+    assert.equal(listText.includes('call_secret_abc'), false);
+    assert.equal(listText.includes('Private message'), false);
+
+    // 4. Viewing report excerpt without reason -> 400
+    const missingReason = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1', {
+        headers: { Authorization: `Bearer ${modAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(missingReason.status, 400);
+
+    // 5. Viewing report excerpt with reason returns ONLY m4..m8, strips call ID, writes audit log
+    const excerptRes = await app.fetch(
+      new Request(
+        'https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1?reason=Reviewing%20harassment%20report',
+        { headers: { Authorization: `Bearer ${modAuth.token}` } }
+      ),
+      env
+    );
+    assert.equal(excerptRes.status, 200);
+    const excerptJson = (await excerptRes.json()) as {
+      excerpt: Array<{ id: string; text: string; isReported?: boolean }>;
+    };
+    assert.deepEqual(excerptJson.excerpt.map((m) => m.id), ['m4', 'm5', 'm6', 'm7', 'm8']);
+    assert.equal(excerptJson.excerpt.find((m) => m.id === 'm6')?.text, 'Voice call');
+    assert.equal(JSON.stringify(excerptJson).includes('call_secret_abc'), false);
+    assert.equal(JSON.stringify(excerptJson).includes('Private message 1'), false);
+    assert.equal(JSON.stringify(excerptJson).includes('Private message 10'), false);
+
+    // 6. Moderator cannot remove an unreported message (m1) -> 403
+    const removeUnreported = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1/action', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${modAuth.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'remove-message',
+          reason: 'Trying unreported message',
+          targetMessageId: 'm1',
+        }),
+      }),
+      env
+    );
+    assert.equal(removeUnreported.status, 403);
+
+    // 7. Moderator CAN remove reported message (soft-redact), warn, suspend, and dismiss
+    const removeOk = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1/action', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${modAuth.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'remove-message',
+          reason: 'Harassment violation confirmed',
+          targetMessageId: 'm6',
+        }),
+      }),
+      env
+    );
+    assert.equal(removeOk.status, 200);
+    assert.equal(messagePatches.length, 1);
+
+    const warnOk = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1/action', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${supportAuth.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'warn',
+          reason: 'First warning for abusive language',
+          targetUid: 'user_bob',
+        }),
+      }),
+      env
+    );
+    assert.equal(warnOk.status, 200);
+    assert.equal(warningWrites.length, 1);
+
+    const suspendOk = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/comms/reports/rep_msg_1/action', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${modAuth.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'suspend',
+          reason: 'Repeated severe harassment',
+          targetUid: 'user_bob',
+        }),
+      }),
+      env
+    );
+    assert.equal(suspendOk.status, 200);
+    assert.equal(suspensionWrites.length, 1);
+
+    // 8. Support role cannot view private user chat via support-threads endpoint -> 403
+    const privateViaSupport = await app.fetch(
+      new Request(
+        'https://looma.prigidcollection.workers.dev/api/admin/comms/support-threads/chat_private/messages?reason=Sneaking%20a%20peek',
+        { headers: { Authorization: `Bearer ${supportAuth.token}` } }
+      ),
+      env
+    );
+    assert.equal(privateViaSupport.status, 403);
+
+    // 9. Support role CAN view & reply to official Looma Administration thread, with Video call formatting
+    const supportMsgs = await app.fetch(
+      new Request(
+        'https://looma.prigidcollection.workers.dev/api/admin/comms/support-threads/chat_support/messages?reason=Helping%20with%20billing',
+        { headers: { Authorization: `Bearer ${supportAuth.token}` } }
+      ),
+      env
+    );
+    assert.equal(supportMsgs.status, 200);
+    const supportJson = (await supportMsgs.json()) as { messages: Array<{ text: string }> };
+    assert.equal(supportJson.messages[0].text, 'Video call');
+    assert.equal(JSON.stringify(supportJson).includes('call_sup_999'), false);
+
+    const supportReply = await app.fetch(
+      new Request(
+        'https://looma.prigidcollection.workers.dev/api/admin/comms/support-threads/chat_support/messages',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${supportAuth.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            text: 'We have resolved your billing question.',
+            reason: 'Replying to member billing ticket',
+          }),
+        }
+      ),
+      env
+    );
+    assert.equal(supportReply.status, 200);
+    assert.equal(supportReplies.length, 1);
+
+    // 10. Private R2 chat/voice media is blocked & excluded from admin storage listing
+    const voicePrefixRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/storage/list?prefix=uploads/alice/voice/', {
+        headers: { Authorization: `Bearer ${modAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(voicePrefixRes.status, 403);
+
+    const allPublicRes = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/storage/list?prefix=all', {
+        headers: { Authorization: `Bearer ${modAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(allPublicRes.status, 200);
+    const allPublicJson = (await allPublicRes.json()) as { items: Array<{ key: string }> };
+    assert.deepEqual(
+      allPublicJson.items.map((i) => i.key),
+      ['uploads/alice/posts/public.jpg']
+    );
+
+    // 11. No browse/rename/delete user chat endpoints exist
+    const browseChats = await app.fetch(
+      new Request('https://looma.prigidcollection.workers.dev/api/admin/chats', {
+        headers: { Authorization: `Bearer ${modAuth.token}` },
+      }),
+      env
+    );
+    assert.equal(browseChats.status, 404);
+
+    // 12. Audit log entries were written for every view and action (with reasons)
+    assert.equal(auditWrites.length, 6);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearJwkCacheForTests();
+  }
+});
+
+
 
 
 

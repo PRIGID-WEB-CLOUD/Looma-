@@ -17,6 +17,9 @@ const BLOCKED_PUBLIC_COMMERCE_PREFIXES = [
 const LOOMA_NATIVE_API_PREFIXES = [
   '/api/storage',
   '/api/admin/storage',
+  '/api/admin/comms',
+  '/api/admin/chats',
+  '/api/admin/calls',
   '/api/calls',
   '/api/link-preview',
   '/api/business-profiles',

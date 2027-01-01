@@ -6,6 +6,7 @@ import type {
   ResolvedMusicUnavailableReason,
 } from '../types/music';
 import { reportMusicEvent, resolvePostMusicTrack } from '../services/music';
+import { createQualifiedPlayTracker } from '../utils/musicPlayTracker';
 import {
   claimActivePostAudio,
   getActivePostAudioId,
@@ -15,10 +16,13 @@ import {
   isPostMusicAutoplayAllowed,
   isPostMusicExplicitlyMuted,
   isPostOutOfActiveViewport,
+  isTextMusicAutoplayAllowed,
   markAudioGestureUnlocked,
   POST_VISIBILITY_THRESHOLDS,
   releaseActivePostAudio,
   setPostMusicSoundPreference,
+  subscribeAudioGestureAttempt,
+  subscribeAudioGestureUnlocked,
   subscribePostMusicSoundPreference,
 } from '../utils/activePostAudio';
 import {
@@ -54,8 +58,10 @@ interface UsePostMusicPlaybackOptions {
   legacyMusicTrack?: AttachedMusicTrack;
   /** True when the post displays a photo or video frame; false for text-only posts. */
   hasVisualMedia?: boolean;
-  /** Optional explicit override for autoplay setting (falls back to global synced preference). */
+  /** Optional explicit override for photo/video autoplay setting (falls back to global synced preference). */
   autoplayEnabled?: boolean;
+  /** Optional explicit override for text-only music autoplay (defaults to true unless Data Saver is on or Autoplay is Never). */
+  textMusicAutoplayEnabled?: boolean;
   /** When false, pauses/resets playback and skips observers without clearing resolved track metadata. */
   playbackEnabled?: boolean;
   hasVideo?: boolean;
@@ -69,6 +75,7 @@ export function usePostMusicPlayback({
   legacyMusicTrack,
   hasVisualMedia = false,
   autoplayEnabled,
+  textMusicAutoplayEnabled,
   playbackEnabled = true,
   hasVideo = false,
   videoRef,
@@ -95,6 +102,7 @@ export function usePostMusicPlayback({
   const musicVolumeRef = useRef(musicVolume);
   const clipStartRef = useRef(0);
   const isPlayingRef = useRef(false);
+  const autoplayBlockedSoundRef = useRef(false);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -107,6 +115,10 @@ export function usePostMusicPlayback({
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  useEffect(() => {
+    autoplayBlockedSoundRef.current = autoplayBlockedSound;
+  }, [autoplayBlockedSound]);
 
   // Resolve musicRef live against geo-filtered Worker Catalog API
   useEffect(() => {
@@ -225,6 +237,7 @@ export function usePostMusicPlayback({
         }
       }
       setIsPlaying(false);
+      autoplayBlockedSoundRef.current = false;
       setAutoplayBlockedSound(false);
       if (releaseSlot) {
         releaseActivePostAudio(postId);
@@ -242,12 +255,12 @@ export function usePostMusicPlayback({
   }, [playbackEnabled, stopAndResetInternal]);
 
   const attemptClipPlay = useCallback(
-    (options: { fromUserGesture: boolean; startMuted: boolean }) => {
+    (options: { fromUserGesture: boolean; startMuted: boolean; isPassiveGestureRetry?: boolean }) => {
       if (!playable || !playbackEnabled) return;
       const audio = audioRef.current;
       if (!audio) return;
 
-      configureInlineAudioElement(audio);
+      configureInlineAudioElement(audio, 'auto');
       setPlaybackError(null);
 
       // Guarantee strictly ONE post plays at a time; preempted post stops & resets to clip start.
@@ -271,7 +284,8 @@ export function usePostMusicPlayback({
       const desiredMuted = options.startMuted;
       const targetVolume = musicVolumeRef.current;
       applySafeAudioVolume(audio, targetVolume, desiredMuted);
-      if (options.fromUserGesture) {
+      if (options.fromUserGesture && !options.isPassiveGestureRetry) {
+        autoplayBlockedSoundRef.current = false;
         setAutoplayBlockedSound(false);
       }
 
@@ -285,12 +299,12 @@ export function usePostMusicPlayback({
           }
           setIsPlaying(true);
           setIsMuted(desiredMuted);
-          if (!desiredMuted) setAutoplayBlockedSound(false);
-          setPlaybackError(null);
-          if (!playReportedRef.current && playable.trackId) {
-            playReportedRef.current = true;
-            void reportMusicEvent(playable.trackId, 'play');
+          if (!desiredMuted) {
+            markAudioGestureUnlocked();
+            autoplayBlockedSoundRef.current = false;
+            setAutoplayBlockedSound(false);
           }
+          setPlaybackError(null);
         })
         .catch((err: unknown) => {
           if (playRequestIdRef.current !== requestId) return;
@@ -302,7 +316,14 @@ export function usePostMusicPlayback({
               ? String((err as { name?: string }).name)
               : '';
 
-          // If browser / Android blocked unmuted autoplay, fallback silently to muted autoplay.
+          // If passive gesture retry (e.g. touch scroll end) is still rejected, stay ready for the next gesture without showing an error.
+          if (options.isPassiveGestureRetry && errName === 'NotAllowedError') {
+            autoplayBlockedSoundRef.current = true;
+            setAutoplayBlockedSound(true);
+            return;
+          }
+
+          // If browser / Android blocked unmuted autoplay, fallback silently to muted autoplay so it is primed for unmute on first gesture.
           if (!options.fromUserGesture && !desiredMuted && errName === 'NotAllowedError') {
             applySafeAudioVolume(audio, musicVolumeRef.current, true);
             const fallbackReqId = ++playRequestIdRef.current;
@@ -312,6 +333,7 @@ export function usePostMusicPlayback({
                 if (playRequestIdRef.current !== fallbackReqId) return;
                 setIsMuted(true);
                 setIsPlaying(true);
+                autoplayBlockedSoundRef.current = true;
                 setAutoplayBlockedSound(true);
                 setPlaybackError(null);
               })
@@ -319,12 +341,13 @@ export function usePostMusicPlayback({
                 if (playRequestIdRef.current !== fallbackReqId) return;
                 setIsMuted(true);
                 setIsPlaying(false);
+                autoplayBlockedSoundRef.current = true;
                 setAutoplayBlockedSound(true);
               });
             return;
           }
 
-          if (options.fromUserGesture) {
+          if (options.fromUserGesture && !options.isPassiveGestureRetry) {
             setPlaybackError(classified.message);
           }
           setIsPlaying(false);
@@ -333,13 +356,13 @@ export function usePostMusicPlayback({
     [playable, playbackEnabled, postId, stopAndResetInternal]
   );
 
-  // Sync volume & mute to audio element
+  // Sync volume & mute to audio element (including right after <audio> mounts when playable resolves)
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) {
       applySafeAudioVolume(audio, musicVolume, isMuted);
     }
-  }, [isMuted, musicVolume]);
+  }, [playable, isMuted, musicVolume]);
 
   // Sync volume & mute to video element when present
   useEffect(() => {
@@ -347,24 +370,125 @@ export function usePostMusicPlayback({
     applySafeAudioVolume(videoRef.current, videoVolume, isMuted);
   }, [hasVideo, videoRef, videoVolume, isMuted]);
 
+  // Verify real active audible playback duration before recording a qualified stream
+  const clipDurationSeconds =
+    playable && playable.clipEndSeconds > playable.clipStartSeconds
+      ? Math.max(1, Math.round(playable.clipEndSeconds - playable.clipStartSeconds))
+      : undefined;
+
+  useEffect(() => {
+    if (!isPlaying || isMuted || !playable?.trackId || playReportedRef.current) return;
+    const tracker = createQualifiedPlayTracker({
+      durationSeconds: playable.durationSeconds || clipDurationSeconds || 30,
+      clipDurationSeconds,
+    });
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const audible = Boolean(audio && !audio.paused && !audio.ended && !audio.muted && audio.volume > 0);
+      const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+      const step = tracker.tick({
+        nowMs: Date.now(),
+        isPlaying: audible,
+        isMuted: !audible,
+        isVisible: visible,
+      });
+      if (step.reached && !playReportedRef.current) {
+        playReportedRef.current = true;
+        void reportMusicEvent(playable.trackId, 'play', {
+          listenedSeconds: step.listenedSeconds,
+          clipDurationSeconds,
+        });
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => {
+      tracker.pause();
+      window.clearInterval(timer);
+    };
+  }, [isPlaying, isMuted, playable?.trackId, playable?.durationSeconds, clipDurationSeconds]);
+
+  const tryUnlockOrStartFromGesture = useCallback(
+    (isPassiveGestureRetry: boolean) => {
+      if (!playable || !playbackEnabled) return;
+      if (!inAutoplayZoneRef.current || manuallyPausedRef.current) return;
+      const wantsSound = !hasVisualMedia
+        ? !isPostMusicExplicitlyMuted()
+        : getPostMusicSoundPreference();
+      if (!wantsSound) return;
+
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      const activeId = getActivePostAudioId();
+      const ownsOrFreeSlot = activeId === postId || activeId === null;
+      if (!ownsOrFreeSlot) return;
+
+      const needsUnmuteOrStart =
+        audio.paused ||
+        audio.muted ||
+        isMutedRef.current ||
+        autoplayBlockedSoundRef.current;
+      if (!needsUnmuteOrStart) return;
+
+      if (!audio.paused && (audio.muted || isMutedRef.current || autoplayBlockedSoundRef.current)) {
+        // Already playing muted: unmute and invoke play() synchronously inside the gesture event handler
+        applySafeAudioVolume(audio, musicVolumeRef.current, false);
+        const reqId = ++playRequestIdRef.current;
+        void audio
+          .play()
+          .then(() => {
+            if (playRequestIdRef.current !== reqId) return;
+            markAudioGestureUnlocked();
+            setIsMuted(false);
+            setIsPlaying(true);
+            autoplayBlockedSoundRef.current = false;
+            setAutoplayBlockedSound(false);
+            setPlaybackError(null);
+          })
+          .catch(() => {
+            if (playRequestIdRef.current !== reqId) return;
+            autoplayBlockedSoundRef.current = true;
+            setAutoplayBlockedSound(true);
+          });
+        return;
+      }
+
+      attemptClipPlay({
+        fromUserGesture: true,
+        startMuted: false,
+        isPassiveGestureRetry,
+      });
+    },
+    [hasVisualMedia, playable, playbackEnabled, postId, attemptClipPlay]
+  );
+
   // Keep mute/unmute synchronized across all mounted posts and Android hardware volume events
   useEffect(() => {
     return subscribePostMusicSoundPreference((unmuted) => {
-      setIsMuted(!unmuted);
+      const nextMuted = hasVisualMedia ? !unmuted : isPostMusicExplicitlyMuted();
+      setIsMuted(nextMuted);
       if (!unmuted) return;
+      autoplayBlockedSoundRef.current = false;
       setAutoplayBlockedSound(false);
       if (!playable || !playbackEnabled) return;
-      const activeId = getActivePostAudioId();
-      const shouldStartOrRetry =
-        inAutoplayZoneRef.current &&
-        !manuallyPausedRef.current &&
-        (!isPlayingRef.current || activeId === postId) &&
-        (activeId === postId || activeId === null);
-      if (shouldStartOrRetry && !isPlayingRef.current) {
-        attemptClipPlay({ fromUserGesture: true, startMuted: false });
-      }
+      tryUnlockOrStartFromGesture(false);
     });
-  }, [playable, playbackEnabled, postId, attemptClipPlay]);
+  }, [hasVisualMedia, playable, playbackEnabled, tryUnlockOrStartFromGesture]);
+
+  // Retry unmuted playback synchronously on every genuine user activation (click/touchend/pointerup/keydown)
+  // until unmuted playback actually succeeds
+  useEffect(() => {
+    return subscribeAudioGestureAttempt(() => {
+      tryUnlockOrStartFromGesture(true);
+    });
+  }, [tryUnlockOrStartFromGesture]);
+
+  // Once unmuted audio is confirmed unlocked elsewhere (e.g. hardware volume up), also resume visible text posts
+  useEffect(() => {
+    return subscribeAudioGestureUnlocked(() => {
+      tryUnlockOrStartFromGesture(true);
+    });
+  }, [tryUnlockOrStartFromGesture]);
 
   // Sync music play/stop with direct video element playback when present
   useEffect(() => {
@@ -393,59 +517,91 @@ export function usePostMusicPlayback({
     };
   }, [hasVideo, hasVisualMedia, videoRef, playable, attemptClipPlay, stopAndResetInternal]);
 
-  // IntersectionObserver for BOTH auto-play (photo/video >= 60% or >= 60% viewport height) AND auto-stop & reset (ALL posts < 30%)
+  // IntersectionObserver + immediate visibility check for BOTH auto-play AND auto-stop & reset
   useEffect(() => {
     if (!playable || !playbackEnabled) return;
     const node = containerRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
+    if (!node) return;
+
+    const evaluateAutoplayEntry = (visibilityInput: {
+      isIntersecting: boolean;
+      intersectionRatio: number;
+      visibleHeightPx: number;
+      viewportHeightPx: number;
+    }) => {
+      // Auto-stop and reset to clip start whenever less than 30% of the post is visible in either direction
+      // (unless a very tall post still occupies at least 50% of the viewport height)
+      if (isPostOutOfActiveViewport(visibilityInput)) {
+        inAutoplayZoneRef.current = false;
+        manuallyPausedRef.current = false;
+        if (
+          isPlayingRef.current ||
+          audioRef.current?.paused === false ||
+          (hasVideo && videoRef?.current?.paused === false)
+        ) {
+          stopAndResetInternal(true);
+        }
+        return;
+      }
+
+      // All posts with music (photo, video, and text-only): autoplay when >= 60% visible
+      // (or >= 60% viewport height for tall posts) and allowed by user's autoplay setting
+      if (isPostEligibleForAutoplay(visibilityInput)) {
+        if (!inAutoplayZoneRef.current) {
+          inAutoplayZoneRef.current = true;
+          const allowAutoplay = hasVisualMedia
+            ? typeof autoplayEnabled === 'boolean'
+              ? autoplayEnabled
+              : isPostMusicAutoplayAllowed()
+            : typeof textMusicAutoplayEnabled === 'boolean'
+              ? textMusicAutoplayEnabled
+              : isTextMusicAutoplayAllowed();
+          if (allowAutoplay && !manuallyPausedRef.current) {
+            // Photo/video posts start muted until unmuted; text-only posts autoplay with sound unless explicitly muted.
+            const startMuted = hasVisualMedia
+              ? !getPostMusicSoundPreference()
+              : isPostMusicExplicitlyMuted();
+            attemptClipPlay({
+              fromUserGesture: false,
+              startMuted,
+            });
+          }
+        }
+      }
+    };
+
+    // Immediate synchronous geometry check in case the post is already visible when its track resolves
+    if (typeof window !== 'undefined') {
+      const rect = node.getBoundingClientRect();
+      const viewportH = window.innerHeight || 0;
+      if (rect.height > 0 && viewportH > 0) {
+        const visibleTop = Math.max(0, rect.top);
+        const visibleBottom = Math.min(viewportH, rect.bottom);
+        const visibleHeightPx = Math.max(0, visibleBottom - visibleTop);
+        const intersectionRatio = Math.min(1, visibleHeightPx / rect.height);
+        if (visibleHeightPx > 0) {
+          evaluateAutoplayEntry({
+            isIntersecting: true,
+            intersectionRatio,
+            visibleHeightPx,
+            viewportHeightPx: viewportH,
+          });
+        }
+      }
+    }
+
+    if (typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        const visibilityInput = {
+        evaluateAutoplayEntry({
           isIntersecting: entry.isIntersecting,
           intersectionRatio: entry.intersectionRatio,
           visibleHeightPx: entry.intersectionRect?.height || 0,
           viewportHeightPx: typeof window !== 'undefined' ? window.innerHeight || 0 : 0,
-        };
-
-        // Auto-stop and reset to clip start whenever less than 30% of the post is visible in either direction
-        // (unless a very tall post still occupies at least 50% of the viewport height)
-        if (isPostOutOfActiveViewport(visibilityInput)) {
-          inAutoplayZoneRef.current = false;
-          manuallyPausedRef.current = false;
-          if (
-            isPlayingRef.current ||
-            audioRef.current?.paused === false ||
-            (hasVideo && videoRef?.current?.paused === false)
-          ) {
-            stopAndResetInternal(true);
-          }
-          return;
-        }
-
-        // All posts with music (photo, video, and text-only): autoplay when >= 60% visible
-        // (or >= 60% viewport height for tall posts) and allowed by user's autoplay setting
-        if (isPostEligibleForAutoplay(visibilityInput)) {
-          if (!inAutoplayZoneRef.current) {
-            inAutoplayZoneRef.current = true;
-            const allowAutoplay =
-              typeof autoplayEnabled === 'boolean'
-                ? autoplayEnabled
-                : isPostMusicAutoplayAllowed();
-            if (allowAutoplay && !manuallyPausedRef.current) {
-              // Photo/video posts start muted until unmuted; text-only posts autoplay with sound unless explicitly muted.
-              const startMuted = hasVisualMedia
-                ? !getPostMusicSoundPreference()
-                : isPostMusicExplicitlyMuted();
-              attemptClipPlay({
-                fromUserGesture: false,
-                startMuted,
-              });
-            }
-          }
-        }
+        });
       },
       {
         root: null,
@@ -459,7 +615,18 @@ export function usePostMusicPlayback({
       observer.disconnect();
       inAutoplayZoneRef.current = false;
     };
-  }, [playable, playbackEnabled, containerRef, hasVisualMedia, hasVideo, videoRef, autoplayEnabled, attemptClipPlay, stopAndResetInternal]);
+  }, [
+    playable,
+    playbackEnabled,
+    containerRef,
+    hasVisualMedia,
+    hasVideo,
+    videoRef,
+    autoplayEnabled,
+    textMusicAutoplayEnabled,
+    attemptClipPlay,
+    stopAndResetInternal,
+  ]);
 
   // Cleanup observer references & release audio object completely on unmount
   useEffect(() => {

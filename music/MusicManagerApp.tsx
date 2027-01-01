@@ -13,9 +13,7 @@ import {
   DollarSign,
   Edit3,
   Handshake,
-  Headphones,
   LayoutDashboard,
-  Loader2,
   LogOut,
   Menu,
   Music,
@@ -24,6 +22,7 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Repeat,
   Search,
   Settings,
@@ -59,6 +58,7 @@ import type {
   MusicManager,
   MusicManagerRole,
   MusicManagerStatus,
+  MusicMonetizationConfig,
   MusicPayoutMethod,
   MusicPayoutMethodType,
   MusicPayoutRecord,
@@ -67,7 +67,9 @@ import type {
   MusicSplitEntry,
   MusicSplitSheet,
   MusicSplitSheetStatus,
+  MusicTaxProfile,
   MusicTrack,
+  MusicTrackMonthStat,
   MusicTrackStatus,
   MusicUploadPayload,
   StudioCurrency,
@@ -91,6 +93,7 @@ import {
   deleteMusicTrack,
   fetchIncomingMusicCollaborations,
   fetchIncomingMusicManagerInvites,
+  fetchMusicMonetizationConfig,
   fetchMusicPostsForTracks,
   fetchMyMusicAccount,
   fetchMyMusicAlbums,
@@ -100,6 +103,8 @@ import {
   fetchMyMusicPayoutMethods,
   fetchMyMusicPayouts,
   fetchMyMusicSplitSheets,
+  fetchMyMusicTaxProfile,
+  fetchMyMusicTrackMonths,
   fetchMyUploadedTracks,
   fetchSharedMusicSplitSheets,
   requestMusicPayout,
@@ -107,16 +112,17 @@ import {
   respondToMusicManagerInvite,
   saveMusicAccount,
   saveMusicSplitSheet,
+  saveMusicTaxProfile,
   setDefaultMusicPayoutMethod,
   updateMusicAlbum,
   updateMusicArtist,
   updateMusicCollaboration,
   updateMusicManager,
+  updateMusicPayoutMethod,
   updateMusicTrack,
 } from '@/src/services/music';
 import { auth } from '@/src/services/firebase';
 import {
-  STARTER_MUSIC_TRACKS,
   filterMusicTracks,
   formatCountryAvailabilitySummary,
   formatPlayCount,
@@ -155,6 +161,11 @@ import { RevenueView } from './components/RevenueView';
 import { StreamsView } from './components/StreamsView';
 import { StudioProfileView } from './components/StudioProfileView';
 import { StudioSettingsView } from './components/StudioSettingsView';
+import {
+  StudioContentSkeleton,
+  StudioShellSkeleton,
+  type StudioSkeletonVariant,
+} from './components/StudioSkeleton';
 import { WalletView } from './components/WalletView';
 
 type StudioSection =
@@ -171,7 +182,6 @@ type StudioSection =
   | 'collaborations'
   | 'wallet'
   | 'managers'
-  | 'starter'
   | 'settings';
 type SortOption = 'latest' | 'plays' | 'uses' | 'title';
 
@@ -222,7 +232,6 @@ const NAV_ITEMS: Array<{
   { id: 'managers', label: 'Managers', subtitle: 'Authorized team members', icon: ShieldCheck },
   { id: 'artists', label: 'Artists', icon: Users },
   { id: 'collaborations', label: 'Collaborations', icon: Handshake },
-  { id: 'starter', label: 'Starter library', icon: Headphones },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -240,7 +249,6 @@ const SECTION_TITLES: Record<StudioSection, string> = {
   collaborations: 'Collaborations',
   wallet: 'Wallet',
   managers: 'Managers',
-  starter: 'Starter library',
   settings: 'Studio settings',
 };
 
@@ -256,11 +264,19 @@ const SECTION_SUBTITLES: Record<StudioSection, string> = {
   revenue: 'Earnings and reports',
   splits: 'Collaborator allocation',
   collaborations: 'Invitations & song credits',
-  wallet: 'Payout methods & withdrawals',
+  wallet: 'Balance, payouts, ledger & tax',
   managers: 'Authorized team members',
-  starter: 'Included Looma catalog',
   settings: 'Studio preferences',
 };
+
+function getSectionSkeletonVariant(section: StudioSection): StudioSkeletonVariant {
+  if (section === 'overview') return 'overview';
+  if (section === 'wallet') return 'wallet';
+  if (section === 'profile') return 'profile';
+  if (section === 'settings') return 'settings';
+  if (section === 'releases' || section === 'artists') return 'cards';
+  return 'table';
+}
 
 export function MusicManagerApp() {
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
@@ -289,12 +305,18 @@ export function MusicManagerApp() {
   const [incomingManagerInvites, setIncomingManagerInvites] = useState<MusicManager[]>([]);
   const [payoutMethods, setPayoutMethods] = useState<MusicPayoutMethod[]>([]);
   const [payouts, setPayouts] = useState<MusicPayoutRecord[]>([]);
+  const [taxProfile, setTaxProfile] = useState<MusicTaxProfile | null>(null);
+  const [monetizationConfig, setMonetizationConfig] = useState<MusicMonetizationConfig | null>(null);
+  const [trackMonths, setTrackMonths] = useState<MusicTrackMonthStat[]>([]);
   const [loadingStudio, setLoadingStudio] = useState(false);
   const [studioError, setStudioError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Navigation & filters
   const [activeSection, setActiveSection] = useState<StudioSection>('overview');
+  const [walletInitialTab, setWalletInitialTab] = useState<
+    'overview' | 'payouts' | 'methods' | 'tax'
+  >('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<MusicTrackStatus | 'All'>('All');
@@ -373,6 +395,9 @@ export function MusicManagerApp() {
         incomingMgrRes,
         payoutMethodsRes,
         payoutsRes,
+        taxProfileRes,
+        monetizationConfigRes,
+        trackMonthsRes,
       ] = await Promise.allSettled([
         fetchMyMusicAccount(uid),
         fetchMyMusicArtists(uid),
@@ -392,6 +417,9 @@ export function MusicManagerApp() {
           : Promise.resolve<MusicManager[]>([]),
         fetchMyMusicPayoutMethods(uid),
         fetchMyMusicPayouts(uid),
+        fetchMyMusicTaxProfile(uid),
+        fetchMusicMonetizationConfig(),
+        fetchMyMusicTrackMonths(uid),
       ]);
 
       if (acctRes.status === 'fulfilled') setAccount(acctRes.value);
@@ -415,6 +443,11 @@ export function MusicManagerApp() {
       if (incomingMgrRes.status === 'fulfilled') setIncomingManagerInvites(incomingMgrRes.value);
       if (payoutMethodsRes.status === 'fulfilled') setPayoutMethods(payoutMethodsRes.value);
       if (payoutsRes.status === 'fulfilled') setPayouts(payoutsRes.value);
+      if (taxProfileRes.status === 'fulfilled') setTaxProfile(taxProfileRes.value);
+      if (monetizationConfigRes.status === 'fulfilled') {
+        setMonetizationConfig(monetizationConfigRes.value);
+      }
+      if (trackMonthsRes.status === 'fulfilled') setTrackMonths(trackMonthsRes.value);
 
       if (tracksRes.status === 'rejected') {
         setStudioError('Unable to load your uploaded songs right now.');
@@ -442,6 +475,7 @@ export function MusicManagerApp() {
       setIncomingManagerInvites([]);
       setPayoutMethods([]);
       setPayouts([]);
+      setTaxProfile(null);
       setCurrentTrack(null);
       setIsPlaying(false);
       if (audioRef.current) {
@@ -503,16 +537,15 @@ export function MusicManagerApp() {
   }, [myTracks, myCollaborations, incomingCollaborations, mySplitSheets]);
 
   const visibleTracks = useMemo(() => {
-    const source = activeSection === 'starter' ? STARTER_MUSIC_TRACKS : myTracks;
-    return filterMusicTracks(source, {
+    return filterMusicTracks(myTracks, {
       query: searchQuery,
       genre: genreFilter,
-      status: activeSection === 'starter' ? 'All' : statusFilter,
-      artistId: activeSection === 'starter' || artistFilter === 'All' ? undefined : artistFilter,
-      albumId: activeSection === 'starter' || albumFilter === 'All' ? undefined : albumFilter,
+      status: statusFilter,
+      artistId: artistFilter === 'All' ? undefined : artistFilter,
+      albumId: albumFilter === 'All' ? undefined : albumFilter,
       sortBy,
     });
-  }, [activeSection, myTracks, searchQuery, genreFilter, statusFilter, artistFilter, albumFilter, sortBy]);
+  }, [myTracks, searchQuery, genreFilter, statusFilter, artistFilter, albumFilter, sortBy]);
 
   const albumSongCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -596,12 +629,7 @@ export function MusicManagerApp() {
   };
 
   const skipTrack = (dir: -1 | 1) => {
-    const list =
-      activeSection === 'starter'
-        ? visibleTracks
-        : activeSection === 'overview'
-          ? topOverviewTracks
-          : visibleTracks;
+    const list = activeSection === 'overview' ? topOverviewTracks : visibleTracks;
     if (!list.length || !currentTrack) return;
     const idx = list.findIndex((t) => t.id === currentTrack.id);
     const nextIdx = (idx + dir + list.length) % list.length;
@@ -967,22 +995,30 @@ export function MusicManagerApp() {
   };
 
   const handleDeleteCollaboration = async (collabId: string) => {
-    await deleteMusicCollaboration(collabId);
-    setMyCollaborations((prev) => prev.filter((c) => c.id !== collabId));
-    setNotice('Collaboration removed.');
+    try {
+      await deleteMusicCollaboration(collabId);
+      setMyCollaborations((prev) => prev.filter((c) => c.id !== collabId));
+      setNotice('Collaboration removed.');
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : 'Unable to remove collaboration.');
+    }
   };
 
   const handleRespondInvitation = async (
     collabId: string,
     decision: 'accepted' | 'declined'
   ) => {
-    await respondToMusicCollaboration(collabId, decision);
-    setIncomingCollaborations((prev) =>
-      prev.map((c) =>
-        c.id === collabId ? { ...c, status: decision, updatedAtMs: Date.now() } : c
-      )
-    );
-    setNotice(decision === 'accepted' ? 'Collaboration accepted.' : 'Invitation declined.');
+    try {
+      await respondToMusicCollaboration(collabId, decision);
+      setIncomingCollaborations((prev) =>
+        prev.map((c) =>
+          c.id === collabId ? { ...c, status: decision, updatedAtMs: Date.now() } : c
+        )
+      );
+      setNotice(decision === 'accepted' ? 'Collaboration accepted.' : 'Invitation declined.');
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : 'Unable to respond to invitation.');
+    }
   };
 
   // Revenue Splits CRUD
@@ -1035,37 +1071,40 @@ export function MusicManagerApp() {
   };
 
   const handleLockSplitSheet = async (sheet: MusicSplitSheet) => {
-    const locked = await saveMusicSplitSheet({
-      trackId: sheet.trackId,
-      trackTitle: sheet.trackTitle,
-      artist: sheet.artist,
-      accountId: sheet.accountId || account?.id,
-      currency: sheet.currency,
-      status: 'locked',
-      entries: sheet.entries,
-      notes: sheet.notes,
-      isExisting: true,
-    });
-    setMySplitSheets((prev) =>
-      prev.map((s) => (s.trackId === locked.trackId ? locked : s))
-    );
-    setNotice(`Split sheet for "${locked.trackTitle}" is now locked.`);
+    try {
+      const locked = await saveMusicSplitSheet({
+        trackId: sheet.trackId,
+        trackTitle: sheet.trackTitle,
+        artist: sheet.artist,
+        accountId: sheet.accountId || account?.id,
+        currency: sheet.currency,
+        status: 'locked',
+        entries: sheet.entries,
+        notes: sheet.notes,
+        isExisting: true,
+      });
+      setMySplitSheets((prev) =>
+        prev.map((s) => (s.trackId === locked.trackId ? locked : s))
+      );
+      setNotice(`Split sheet for "${locked.trackTitle}" is now locked.`);
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : 'Unable to lock split sheet.');
+    }
   };
 
   const handleDeleteSplitSheet = async (trackId: string) => {
-    await deleteMusicSplitSheet(trackId);
-    setMySplitSheets((prev) => prev.filter((s) => s.trackId !== trackId));
-    setNotice('Split sheet deleted.');
+    try {
+      await deleteMusicSplitSheet(trackId);
+      setMySplitSheets((prev) => prev.filter((s) => s.trackId !== trackId));
+      setNotice('Split sheet deleted.');
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : 'Unable to delete split sheet.');
+    }
   };
 
-  // Auth loading gate
+  // Auth loading gate — professional full-shell skeleton matching workspace layout
   if (!authReady) {
-    return (
-      <div className="min-h-dvh bg-[#090C11] text-slate-300 flex items-center justify-center gap-2.5 px-4 text-center text-sm">
-        <Loader2 className="h-4 w-4 animate-spin text-cyan-400" aria-hidden="true" />
-        <span>Loading Looma Music Studio...</span>
-      </div>
-    );
+    return <StudioShellSkeleton />;
   }
 
   // Dedicated Authentication Page (no back arrow)
@@ -1254,6 +1293,7 @@ export function MusicManagerApp() {
                 type="button"
                 onClick={() => {
                   setActiveSection(item.id);
+                  if (item.id === 'wallet') setWalletInitialTab('overview');
                   setMobileNavOpen(false);
                 }}
                 className={`w-full min-h-[38px] flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left cursor-pointer transition-colors ${
@@ -1444,6 +1484,19 @@ export function MusicManagerApp() {
               )}
               <button
                 type="button"
+                onClick={() => authUser && void loadStudioData(authUser)}
+                disabled={loadingStudio}
+                title="Refresh studio data"
+                aria-label="Refresh studio data"
+                className="h-[38px] w-[38px] shrink-0 inline-flex items-center justify-center rounded-lg border border-white/12 text-slate-300 hover:border-white/25 hover:text-white disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingStudio ? 'animate-spin text-cyan-300' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
                 onClick={() => openTrackForm()}
                 className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 sm:px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
@@ -1472,15 +1525,28 @@ export function MusicManagerApp() {
             </div>
           )}
           {studioError && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-200">
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-200"
+            >
               <span>{studioError}</span>
-              <button
-                type="button"
-                onClick={() => setStudioError(null)}
-                className="text-rose-300 hover:text-white cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => authUser && void loadStudioData(authUser)}
+                  className="rounded-md border border-rose-400/35 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/20 cursor-pointer"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioError(null)}
+                  aria-label="Dismiss error"
+                  className="text-rose-300 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1506,8 +1572,13 @@ export function MusicManagerApp() {
             </section>
           )}
 
+          {/* Section-aware Loading Skeleton (prevents flashing 0s / empty states during fetch) */}
+          {loadingStudio && (
+            <StudioContentSkeleton variant={getSectionSkeletonVariant(activeSection)} />
+          )}
+
           {/* SECTION: OVERVIEW */}
-          {activeSection === 'overview' && (
+          {!loadingStudio && activeSection === 'overview' && (
             <div className="space-y-6">
               <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 <div className="rounded-xl border border-white/8 bg-[#10151F] p-4 sm:p-5 min-w-0">
@@ -1647,10 +1718,10 @@ export function MusicManagerApp() {
             </div>
           )}
 
-          {/* SECTION: CATALOG & STARTER LIBRARY */}
-          {(activeSection === 'catalog' || activeSection === 'starter') && (
+          {/* SECTION: CATALOG */}
+          {!loadingStudio && activeSection === 'catalog' && (
             <div className="space-y-5">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1.5fr_auto_auto_auto_auto]">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1.4fr_auto_auto_auto_auto_auto]">
                 <div className="relative sm:col-span-2 lg:col-span-3 xl:col-span-1">
                   <Search
                     className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
@@ -1677,35 +1748,44 @@ export function MusicManagerApp() {
                     </option>
                   ))}
                 </select>
-                {activeSection === 'catalog' && (
-                  <>
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value as MusicTrackStatus | 'All')}
-                      aria-label="Filter by status"
-                      className="min-h-[40px] rounded-lg border border-white/10 bg-[#10151F] px-3 text-xs text-slate-200 focus:border-cyan-400/60 focus:outline-none"
-                    >
-                      <option value="All">All statuses</option>
-                      <option value="pending">Pending review</option>
-                      <option value="approved">Approved</option>
-                      <option value="rejected">Rejected</option>
-                      <option value="removed">Removed</option>
-                    </select>
-                    <select
-                      value={artistFilter}
-                      onChange={(e) => setArtistFilter(e.target.value)}
-                      aria-label="Filter by artist"
-                      className="min-h-[40px] rounded-lg border border-white/10 bg-[#10151F] px-3 text-xs text-slate-200 focus:border-cyan-400/60 focus:outline-none"
-                    >
-                      <option value="All">All artists</option>
-                      {artists.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as MusicTrackStatus | 'All')}
+                  aria-label="Filter by status"
+                  className="min-h-[40px] rounded-lg border border-white/10 bg-[#10151F] px-3 text-xs text-slate-200 focus:border-cyan-400/60 focus:outline-none"
+                >
+                  <option value="All">All statuses</option>
+                  <option value="pending">Pending review</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="removed">Removed</option>
+                </select>
+                <select
+                  value={artistFilter}
+                  onChange={(e) => setArtistFilter(e.target.value)}
+                  aria-label="Filter by artist"
+                  className="min-h-[40px] rounded-lg border border-white/10 bg-[#10151F] px-3 text-xs text-slate-200 focus:border-cyan-400/60 focus:outline-none"
+                >
+                  <option value="All">All artists</option>
+                  {artists.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={albumFilter}
+                  onChange={(e) => setAlbumFilter(e.target.value)}
+                  aria-label="Filter by release"
+                  className="min-h-[40px] rounded-lg border border-white/10 bg-[#10151F] px-3 text-xs text-slate-200 focus:border-cyan-400/60 focus:outline-none"
+                >
+                  <option value="All">All releases</option>
+                  {albums.map((al) => (
+                    <option key={al.id} value={al.id}>
+                      {al.title}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
@@ -1718,6 +1798,42 @@ export function MusicManagerApp() {
                   <option value="title">Title A–Z</option>
                 </select>
               </div>
+
+              {(searchQuery.trim() ||
+                genreFilter !== 'All' ||
+                statusFilter !== 'All' ||
+                artistFilter !== 'All' ||
+                albumFilter !== 'All') && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                  <span>
+                    Showing <strong className="text-white font-mono">{visibleTracks.length}</strong> of{' '}
+                    <span className="font-mono">{myTracks.length}</span> tracks
+                    {albumFilter !== 'All' && (
+                      <>
+                        {' '}
+                        · Release:{' '}
+                        <span className="text-cyan-300">
+                          {albums.find((a) => a.id === albumFilter)?.title || albumFilter}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setGenreFilter('All');
+                      setStatusFilter('All');
+                      setArtistFilter('All');
+                      setAlbumFilter('All');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/12 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-cyan-400/40 hover:text-cyan-200 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                    Clear filters
+                  </button>
+                </div>
+              )}
 
               {visibleTracks.length === 0 ? (
                 <div className="rounded-2xl border border-white/8 bg-[#10151F] px-6 py-16 text-center space-y-3">
@@ -1759,7 +1875,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: RELEASES */}
-          {activeSection === 'releases' && (
+          {!loadingStudio && activeSection === 'releases' && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-400">
@@ -1880,7 +1996,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: ARTISTS */}
-          {activeSection === 'artists' && (
+          {!loadingStudio && activeSection === 'artists' && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-400">
@@ -2006,7 +2122,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: COLLABORATIONS */}
-          {activeSection === 'collaborations' && (
+          {!loadingStudio && activeSection === 'collaborations' && (
             <CollaborationsView
               myCollaborations={myCollaborations}
               incomingCollaborations={incomingCollaborations}
@@ -2018,7 +2134,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: REVENUE SPLITS */}
-          {activeSection === 'splits' && (
+          {!loadingStudio && activeSection === 'splits' && (
             <RevenueSplitsView
               mySplitSheets={mySplitSheets}
               sharedSplitSheets={sharedSplitSheets}
@@ -2032,7 +2148,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: MUSIC POSTS */}
-          {activeSection === 'posts' && (
+          {!loadingStudio && activeSection === 'posts' && (
             <MusicPostsView
               posts={musicPosts}
               tracks={myTracks}
@@ -2045,7 +2161,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: POST ANALYTICS */}
-          {activeSection === 'post_analytics' && (
+          {!loadingStudio && activeSection === 'post_analytics' && (
             <div className="space-y-8">
               <PostAnalyticsView
                 posts={musicPosts}
@@ -2061,11 +2177,13 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: STREAMS */}
-          {activeSection === 'streams' && (
+          {!loadingStudio && activeSection === 'streams' && (
             <StreamsView
               tracks={myTracks}
               posts={musicPosts}
               splitSheets={mySplitSheets}
+              monetizationConfig={monetizationConfig}
+              trackMonths={trackMonths}
               ownerEmail={authUser.email || undefined}
               currentTrackId={currentTrack?.id || null}
               isPlaying={isPlaying}
@@ -2075,12 +2193,14 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: REVENUE */}
-          {activeSection === 'revenue' && (
+          {!loadingStudio && activeSection === 'revenue' && (
             <RevenueView
               tracks={myTracks}
               posts={musicPosts}
               splitSheets={mySplitSheets}
               payouts={payouts}
+              monetizationConfig={monetizationConfig}
+              trackMonths={trackMonths}
               ownerEmail={authUser.email || undefined}
               defaultCurrency={preferences.defaultCurrency}
               onNavigateSplits={() => setActiveSection('splits')}
@@ -2090,16 +2210,21 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: WALLET */}
-          {activeSection === 'wallet' && (
+          {!loadingStudio && activeSection === 'wallet' && (
             <WalletView
               tracks={myTracks}
               posts={musicPosts}
               splitSheets={mySplitSheets}
               payoutMethods={payoutMethods}
               payouts={payouts}
+              taxProfile={taxProfile}
+              monetizationConfig={monetizationConfig}
+              trackMonths={trackMonths}
+              hasStudioProfile={Boolean(account)}
               ownerEmail={authUser.email || undefined}
               defaultCurrency={preferences.defaultCurrency}
               defaultAccountHolder={account?.displayName || authUser.displayName || ''}
+              initialTab={walletInitialTab}
               onAddPayoutMethod={async (input) => {
                 const created = await createMusicPayoutMethod({
                   accountId: account?.id,
@@ -2113,6 +2238,18 @@ export function MusicManagerApp() {
                 setPayoutMethods(nextList);
                 setNotice(`Payout method "${created.label}" added.`);
                 return created;
+              }}
+              onUpdatePayoutMethod={async (methodId, input) => {
+                await updateMusicPayoutMethod(methodId, input);
+                let nextList = payoutMethods.map((m) =>
+                  m.id === methodId ? { ...m, ...input, updatedAtMs: Date.now() } : m
+                );
+                if (input.isDefault) {
+                  await setDefaultMusicPayoutMethod(methodId, nextList);
+                  nextList = nextList.map((m) => ({ ...m, isDefault: m.id === methodId }));
+                }
+                setPayoutMethods(nextList);
+                setNotice(`Payout method "${input.label}" updated.`);
               }}
               onSetDefaultMethod={async (methodId) => {
                 await setDefaultMusicPayoutMethod(methodId, payoutMethods);
@@ -2137,14 +2274,32 @@ export function MusicManagerApp() {
               }}
               onCancelPayout={async (payoutId) => {
                 await cancelMusicPayout(payoutId);
-                setPayouts((prev) => prev.filter((p) => p.id !== payoutId));
+                setPayouts((prev) =>
+                  prev.map((p) =>
+                    p.id === payoutId
+                      ? { ...p, status: 'cancelled', updatedAtMs: Date.now() }
+                      : p
+                  )
+                );
                 setNotice('Withdrawal request cancelled.');
               }}
+              onSaveTaxProfile={async (input) => {
+                const saved = await saveMusicTaxProfile({
+                  accountId: account?.id,
+                  ...input,
+                  existing: taxProfile,
+                });
+                setTaxProfile(saved);
+                setNotice('Tax & payout schedule saved.');
+                return saved;
+              }}
+              onNavigateProfile={() => setActiveSection('profile')}
+              onNavigateSplits={() => setActiveSection('splits')}
             />
           )}
 
           {/* SECTION: MANAGERS */}
-          {activeSection === 'managers' && (
+          {!loadingStudio && activeSection === 'managers' && (
             <ManagersView
               ownerEmail={authUser.email || undefined}
               myManagers={myManagers}
@@ -2190,7 +2345,7 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: PROFILE */}
-          {activeSection === 'profile' && (
+          {!loadingStudio && activeSection === 'profile' && (
             <StudioProfileView
               authUser={authUser}
               account={account}
@@ -2205,11 +2360,15 @@ export function MusicManagerApp() {
           )}
 
           {/* SECTION: SETTINGS (No Profile, No Cloudflare Storage) */}
-          {activeSection === 'settings' && (
+          {!loadingStudio && activeSection === 'settings' && (
             <StudioSettingsView
               userEmail={authUser.email || 'Signed-in creator'}
               preferences={preferences}
               onChangePreferences={handleUpdatePreferences}
+              onNavigateWalletTax={() => {
+                setWalletInitialTab('tax');
+                setActiveSection('wallet');
+              }}
               onSignOut={() => void handleSignOut()}
               signingOut={authBusy}
             />

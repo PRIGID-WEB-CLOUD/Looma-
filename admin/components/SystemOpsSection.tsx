@@ -85,20 +85,15 @@ export function SystemOpsSection({
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            System Health, Feature Flags &amp; Audit Logs
-          </h1>
-          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
-            Run live infrastructure probes, trigger background maintenance jobs, toggle runtime feature flags, and inspect the immutable audit trail.
-          </p>
-        </div>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Run live infrastructure probes, trigger background maintenance jobs, toggle runtime feature flags, and inspect the audit trail.
+        </p>
 
         <button
           type="button"
           disabled={checkingHealth}
           onClick={() => void onRunHealthProbes()}
-          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+          className="min-h-[38px] px-3.5 rounded-lg border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-spin' : ''}`}
@@ -109,8 +104,8 @@ export function SystemOpsSection({
       </div>
 
       {/* System Health Probes */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+      <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center gap-2">
           <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
             Infrastructure Health Checks
@@ -147,8 +142,8 @@ export function SystemOpsSection({
 
       {/* Feature Flags & Background Jobs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+        <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center gap-2">
             <Flag className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
               Feature Flags
@@ -191,8 +186,8 @@ export function SystemOpsSection({
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Cpu className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
@@ -254,8 +249,8 @@ export function SystemOpsSection({
       </div>
 
       {/* Immutable Admin Audit Logs */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <History className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
@@ -275,7 +270,7 @@ export function SystemOpsSection({
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
                 placeholder="Search actor, target, summary"
-                className="w-full sm:w-56 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full sm:w-56 min-h-[38px] pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -283,7 +278,7 @@ export function SystemOpsSection({
               aria-label="Filter audit logs by action"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-mono"
+              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base font-mono"
             >
               <option value="all">All Actions</option>
               {uniqueActions.map((act) => (
@@ -315,6 +310,11 @@ export function SystemOpsSection({
                   <p className="text-base text-slate-700 dark:text-slate-200 leading-relaxed">
                     {entry.summary}
                   </p>
+                  {entry.reason && (
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      Reason: {entry.reason}
+                    </p>
+                  )}
                   <p className="font-mono text-base text-slate-500 dark:text-slate-400 break-all">
                     {entry.actorEmail} → {entry.targetType}:{entry.targetId}
                   </p>
@@ -325,11 +325,12 @@ export function SystemOpsSection({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-base">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-base text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-slate-200/80 dark:border-slate-800/80 text-base text-slate-500 dark:text-slate-400">
                     <th className="py-3 px-5 font-semibold">Timestamp</th>
                     <th className="py-3 px-4 font-semibold">Actor</th>
                     <th className="py-3 px-4 font-semibold">Action</th>
                     <th className="py-3 px-4 font-semibold">Target</th>
+                    <th className="py-3 px-4 font-semibold">Reason</th>
                     <th className="py-3 px-5 font-semibold">Summary</th>
                   </tr>
                 </thead>
@@ -350,6 +351,9 @@ export function SystemOpsSection({
                       </td>
                       <td className="py-2.5 px-4 font-mono text-base text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {entry.targetType}:{entry.targetId}
+                      </td>
+                      <td className="py-2.5 px-4 text-sm text-slate-600 dark:text-slate-300">
+                        {entry.reason || '—'}
                       </td>
                       <td className="py-2.5 px-5 text-base text-slate-700 dark:text-slate-300">
                         {entry.summary}

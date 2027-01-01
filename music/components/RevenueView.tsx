@@ -7,24 +7,28 @@ import {
   PieChart,
   TrendingUp,
   Upload,
+  Users,
 } from 'lucide-react';
 import type {
+  MusicMonetizationConfig,
   MusicPayoutRecord,
   MusicPostUsage,
   MusicSplitSheet,
   MusicTrack,
+  MusicTrackMonthStat,
   StudioCurrency,
 } from '@/src/types/music';
 import { STUDIO_CURRENCIES } from '@/src/types/music';
 import {
-  DEFAULT_POST_USE_BONUS_USD,
-  DEFAULT_VERIFIED_STREAM_RATE_USD,
+  DEFAULT_MUSIC_MONETIZATION_CONFIG,
   buildCsvReport,
   computeTrackStreamAndRevenueMetrics,
   computeWalletSummaryUsd,
   convertUsdToCurrency,
   formatStudioMoney,
+  normalizeMusicMonetizationConfig,
 } from '@/src/utils/musicStudioAnalytics';
+import { computeCollaboratorRoyaltyAllocations } from '@/src/utils/musicPayoutLogic';
 import defaultCoverImg from '../../src/assets/images/music_default_cover_1798161965224.jpg';
 
 interface RevenueViewProps {
@@ -32,6 +36,8 @@ interface RevenueViewProps {
   posts: MusicPostUsage[];
   splitSheets: MusicSplitSheet[];
   payouts: MusicPayoutRecord[];
+  monetizationConfig?: MusicMonetizationConfig | null;
+  trackMonths?: MusicTrackMonthStat[];
   ownerEmail?: string;
   defaultCurrency: StudioCurrency;
   onNavigateSplits: () => void;
@@ -44,6 +50,8 @@ export function RevenueView({
   posts,
   splitSheets,
   payouts,
+  monetizationConfig,
+  trackMonths,
   ownerEmail,
   defaultCurrency,
   onNavigateSplits,
@@ -52,6 +60,11 @@ export function RevenueView({
 }: RevenueViewProps) {
   const [displayCurrency, setDisplayCurrency] = useState<StudioCurrency>(defaultCurrency);
 
+  const policy = useMemo(
+    () => normalizeMusicMonetizationConfig(monetizationConfig || DEFAULT_MUSIC_MONETIZATION_CONFIG),
+    [monetizationConfig]
+  );
+
   const revenueMetrics = useMemo(
     () =>
       computeTrackStreamAndRevenueMetrics({
@@ -59,17 +72,34 @@ export function RevenueView({
         posts,
         splitSheets,
         ownerEmail,
+        monetizationConfig: policy,
+        trackMonths,
       }),
-    [tracks, posts, splitSheets, ownerEmail]
+    [tracks, posts, splitSheets, ownerEmail, policy, trackMonths]
   );
 
   const walletUsd = useMemo(
     () =>
       computeWalletSummaryUsd({
         ownerNetUsd: revenueMetrics.ownerNetUsd,
+        matureOwnerNetUsd: revenueMetrics.matureOwnerNetUsd,
+        pendingHoldOwnerNetUsd: revenueMetrics.pendingHoldOwnerNetUsd,
         payouts,
       }),
-    [revenueMetrics.ownerNetUsd, payouts]
+    [revenueMetrics.ownerNetUsd, revenueMetrics.matureOwnerNetUsd, revenueMetrics.pendingHoldOwnerNetUsd, payouts]
+  );
+
+  const allocations = useMemo(
+    () =>
+      computeCollaboratorRoyaltyAllocations({
+        tracks,
+        posts,
+        splitSheets,
+        ownerEmail,
+        monetizationConfig: policy,
+        trackMonths,
+      }),
+    [tracks, posts, splitSheets, ownerEmail, policy, trackMonths]
   );
 
   const toMoney = (usd: number) =>
@@ -180,25 +210,29 @@ export function RevenueView({
           <p className="mt-2 font-mono text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums truncate">
             {toMoney(revenueMetrics.ownerNetUsd)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 truncate">After split sheet deductions</p>
+          <p className="mt-1 text-[11px] text-slate-500 truncate">
+            {revenueMetrics.creatorSharePct}% creator pool · after splits
+          </p>
         </div>
 
         <div className="rounded-xl border border-white/8 bg-[#10151F] p-4 sm:p-5 min-w-0">
-          <p className="text-xs text-slate-400 truncate">Gross catalog earnings</p>
+          <p className="text-xs text-slate-400 truncate">Gross &amp; platform share</p>
           <p className="mt-2 font-mono text-xl sm:text-2xl font-bold text-white tabular-nums truncate">
             {toMoney(revenueMetrics.grossUsd)}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 truncate">
-            {revenueMetrics.totalQualifiedPlays.toLocaleString()} qualified plays
+            Looma fee ({revenueMetrics.platformSharePct}%): {toMoney(revenueMetrics.platformFeeUsd)}
           </p>
         </div>
 
         <div className="rounded-xl border border-white/8 bg-[#10151F] p-4 sm:p-5 min-w-0">
-          <p className="text-xs text-slate-400 truncate">Collaborator allocation</p>
-          <p className="mt-2 font-mono text-xl sm:text-2xl font-bold text-cyan-300 tabular-nums truncate">
-            {toMoney(revenueMetrics.collaboratorAllocatedUsd)}
+          <p className="text-xs text-slate-400 truncate">Pending review hold</p>
+          <p className="mt-2 font-mono text-xl sm:text-2xl font-bold text-amber-300 tabular-nums truncate">
+            {toMoney(walletUsd.pendingHoldUsd)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 truncate">Reserved for co-creators</p>
+          <p className="mt-1 text-[11px] text-slate-500 truncate">
+            {revenueMetrics.holdDays}-day verification hold
+          </p>
         </div>
 
         <div className="rounded-xl border border-white/8 bg-[#10151F] p-4 sm:p-5 flex flex-col justify-between min-w-0">
@@ -222,7 +256,19 @@ export function RevenueView({
       <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 flex items-start gap-3 text-xs text-slate-300">
         <Info className="h-4 w-4 text-cyan-300 shrink-0 mt-0.5" aria-hidden="true" />
         <p className="leading-relaxed">
-          Royalties are calculated from verified qualified plays (${DEFAULT_VERIFIED_STREAM_RATE_USD.toFixed(3)} USD/play) plus Looma post clip bonuses (${DEFAULT_POST_USE_BONUS_USD.toFixed(3)} USD/post) weighted by each track&apos;s Master Revenue Split percentage.
+          <span className="font-semibold text-white">
+            {revenueMetrics.model === 'revenue_pool' ? 'Monthly revenue pool' : 'Capped fixed rate'}
+          </span>{' '}
+          (${revenueMetrics.effectiveStreamRateUsd.toFixed(4)}/qualified daily stream + $
+          {revenueMetrics.effectivePostUseBonusUsd.toFixed(4)}/qualified post bonus). Split:{' '}
+          <span className="text-white font-semibold">{revenueMetrics.creatorSharePct}% creator pool</span> /{' '}
+          <span className="text-white font-semibold">{revenueMetrics.platformSharePct}% platform</span>. Earnings unlock after a{' '}
+          <span className="text-white font-semibold">{revenueMetrics.holdDays}-day</span> verification hold; balances are anchored in USD.
+          {revenueMetrics.capApplied ? ' Monthly budget cap applied.' : ''}
+          {revenueMetrics.creatorMonthlyCapApplied ? ' Per-creator monthly cap applied.' : ''}
+          {revenueMetrics.totalLegacyUnverifiedPlays > 0
+            ? ` ${revenueMetrics.totalLegacyUnverifiedPlays.toLocaleString()} unverified legacy play(s) are excluded from payouts.`
+            : ''}
         </p>
       </div>
 
@@ -290,6 +336,99 @@ export function RevenueView({
           </table>
         </div>
       </section>
+
+      {/* Collaborator Royalty Allocations */}
+      {allocations.length > 0 && (
+        <section className="rounded-xl border border-white/8 bg-[#10151F] overflow-hidden">
+          <div className="border-b border-white/8 px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <Users className="h-4 w-4 text-cyan-300" aria-hidden="true" />
+                Collaborator royalty allocations
+              </h3>
+              <p className="text-xs text-slate-400">
+                Attributed master share payouts across all split sheets
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const csv = buildCsvReport(
+                  [
+                    'Payee Name',
+                    'Email',
+                    'Role Type',
+                    'Tracks',
+                    'Avg Master Share (%)',
+                    'Attributed Plays',
+                    `Allocated Amount (${displayCurrency})`,
+                  ],
+                  allocations.map((row) => [
+                    row.name,
+                    row.email,
+                    row.isOwner ? 'Owner' : 'Collaborator',
+                    row.tracksCount,
+                    row.avgMasterPct,
+                    row.attributedPlays,
+                    convertUsdToCurrency(row.allocatedUsd, displayCurrency),
+                  ])
+                );
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `looma-collaborator-allocations-${displayCurrency}-${new Date()
+                  .toISOString()
+                  .slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-3 text-xs font-semibold text-slate-200 hover:border-white/25 hover:text-white cursor-pointer shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export allocations
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-white/8 text-xs font-medium text-slate-400">
+                  <th className="px-4 py-3 sm:px-5">Payee</th>
+                  <th className="hidden sm:table-cell px-4 py-3 text-right">Tracks</th>
+                  <th className="hidden md:table-cell px-4 py-3 text-right">Attributed plays</th>
+                  <th className="px-4 py-3 text-right">Avg share</th>
+                  <th className="px-4 py-3 sm:px-5 text-right">Allocated</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/6">
+                {allocations.map((row) => (
+                  <tr key={row.key} className="hover:bg-white/[0.02] transition-colors">
+                    <td className="px-4 py-3 sm:px-5 min-w-0">
+                      <p className="text-sm font-semibold text-white truncate max-w-[200px]">
+                        {row.name}
+                        {row.isOwner ? ' (You)' : ''}
+                      </p>
+                      <p className="text-xs text-slate-400 truncate max-w-[240px]">{row.email}</p>
+                    </td>
+                    <td className="hidden sm:table-cell px-4 py-3 text-right font-mono text-xs text-slate-300 tabular-nums">
+                      {row.tracksCount}
+                    </td>
+                    <td className="hidden md:table-cell px-4 py-3 text-right font-mono text-xs text-slate-300 tabular-nums">
+                      {row.attributedPlays.toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-300 tabular-nums">
+                      {row.avgMasterPct}%
+                    </td>
+                    <td className="px-4 py-3 sm:px-5 text-right font-mono text-xs font-semibold text-emerald-400 tabular-nums whitespace-nowrap">
+                      {toMoney(row.allocatedUsd)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -95,24 +95,19 @@ export function ReportsAppealsSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            Reports &amp; Appeals Queue
-          </h1>
-          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
-            Triage member-submitted content reports, apply proportional enforcement, and adjudicate appeals.
-          </p>
-        </div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Triage member-submitted content reports, apply proportional enforcement, and adjudicate appeals.
+        </p>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 self-start shrink-0">
           <button
             type="button"
             onClick={() => setTab('reports')}
-            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums ${
+            className={`min-h-[34px] px-3 rounded-md text-sm font-medium cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
               tab === 'reports'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Flag className="w-3.5 h-3.5" aria-hidden="true" />
@@ -121,10 +116,10 @@ export function ReportsAppealsSection({
           <button
             type="button"
             onClick={() => setTab('appeals')}
-            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer inline-flex items-center gap-1.5 tabular-nums ${
+            className={`min-h-[34px] px-3 rounded-md text-sm font-medium cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
               tab === 'appeals'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Scale className="w-3.5 h-3.5" aria-hidden="true" />
@@ -160,7 +155,7 @@ export function ReportsAppealsSection({
                 value={reportQuery}
                 onChange={(e) => setReportQuery(e.target.value)}
                 placeholder="Search target, reason, or reporter"
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -168,7 +163,7 @@ export function ReportsAppealsSection({
               aria-label="Filter reports by status"
               value={reportStatus}
               onChange={(e) => setReportStatus(e.target.value as 'all' | ReportStatus)}
-              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base"
+              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base"
             >
               <option value="all">All Statuses</option>
               <option value="open">Open</option>
@@ -181,7 +176,7 @@ export function ReportsAppealsSection({
               aria-label="Filter reports by severity"
               value={reportSeverity}
               onChange={(e) => setReportSeverity(e.target.value as 'all' | ReportSeverity)}
-              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base"
+              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base"
             >
               <option value="all">All Severities</option>
               <option value="critical">Critical</option>
@@ -191,7 +186,7 @@ export function ReportsAppealsSection({
             </select>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] divide-y divide-slate-100 dark:divide-slate-800">
             {visibleReports.length === 0 ? (
               <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No reports match the selected status or severity filter.
@@ -334,7 +329,7 @@ export function ReportsAppealsSection({
                 value={appealQuery}
                 onChange={(e) => setAppealQuery(e.target.value)}
                 placeholder="Search appellant or appeal note"
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -342,7 +337,7 @@ export function ReportsAppealsSection({
               aria-label="Filter appeals by status"
               value={appealStatus}
               onChange={(e) => setAppealStatus(e.target.value as 'all' | AppealStatus)}
-              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base"
+              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base"
             >
               <option value="all">All Appeals</option>
               <option value="pending">Pending</option>
@@ -351,7 +346,7 @@ export function ReportsAppealsSection({
             </select>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] divide-y divide-slate-100 dark:divide-slate-800">
             {visibleAppeals.length === 0 ? (
               <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No moderation appeals match the active filter.
@@ -403,7 +398,7 @@ export function ReportsAppealsSection({
                           }))
                         }
                         placeholder="Decision note (required, recorded in audit log)"
-                        className="flex-1 min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="flex-1 min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                       <button
                         type="button"

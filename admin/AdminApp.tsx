@@ -32,8 +32,22 @@ import {
 } from '../src/services/firebase';
 import { uploadMediaToCloudflareR2 } from '../src/services/storage';
 import { emitBusinessNotification } from '../src/services/businessProfiles';
-import { fetchAdminMusicTracks, reviewMusicTrack } from '../src/services/music';
-import type { MusicTrack, MusicTrackStatus } from '../src/types/music';
+import {
+  fetchAdminMusicPayouts,
+  fetchAdminMusicTracks,
+  fetchMusicMonetizationConfig,
+  reviewMusicTrack,
+  saveMusicMonetizationConfig,
+  updateMusicPayoutStatus,
+} from '../src/services/music';
+import type {
+  MusicMonetizationConfig,
+  MusicPayoutRecord,
+  MusicPayoutStatus,
+  MusicTrack,
+  MusicTrackStatus,
+} from '../src/types/music';
+import { DEFAULT_MUSIC_MONETIZATION_CONFIG } from '../src/utils/musicStudioAnalytics';
 import {
   deleteAdminPostgresOrder,
   deleteMarketplaceOrderAdmin,
@@ -88,7 +102,6 @@ import type {
   PrivacyRequestStatus,
 } from '../src/utils/legalLogic';
 import type {
-  ChatThread,
   Post,
   PostCategory,
   PostCategoryRecord,
@@ -110,7 +123,6 @@ import {
   isAllowlistedAdminEmail,
   isSafeAdminMediaUrl,
   isStaffAdminRole,
-  removeMemberFromChatIds,
   resolveEffectiveAdminRole,
   reviewAppealDecision,
   reviewPrivacyRequestDecision,
@@ -125,12 +137,10 @@ import {
   validateAnnouncementInput,
   validateCategoryInput,
   validateDirectWarningInput,
-  validateGroupChatModerationTitle,
   validateLegalConfigInput,
   validateProfileSanitizeInput,
   type AdminAccessInquiry,
   type AdminAuditEntry,
-  type AdminCallRoomSummary,
   type AdminCommentItem,
   type AdminFeatureFlags,
   type AdminModerationState,
@@ -268,8 +278,6 @@ function AdminAppInner(_props: AdminAppProps) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
   const [comments, setComments] = useState<AdminCommentItem[]>([]);
-  const [chats, setChats] = useState<ChatThread[]>([]);
-  const [calls, setCalls] = useState<AdminCallRoomSummary[]>([]);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [moderation, setModeration] = useState<AdminModerationState>({
     hiddenPostIds: [],
@@ -313,6 +321,11 @@ function AdminAppInner(_props: AdminAppProps) {
   const [monetizationLedgerError, setMonetizationLedgerError] = useState<string | null>(null);
   const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
   const [musicTracksLoading, setMusicTracksLoading] = useState(false);
+  const [musicPayouts, setMusicPayouts] = useState<MusicPayoutRecord[]>([]);
+  const [musicPayoutsLoading, setMusicPayoutsLoading] = useState(false);
+  const [musicMonetizationConfig, setMusicMonetizationConfig] =
+    useState<MusicMonetizationConfig>(() => ({ ...DEFAULT_MUSIC_MONETIZATION_CONFIG }));
+  const [musicMonetizationLoading, setMusicMonetizationLoading] = useState(false);
 
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthProbes, setHealthProbes] = useState<SystemHealthProbe[]>(() => [
@@ -660,8 +673,6 @@ function AdminAppInner(_props: AdminAppProps) {
       setPosts([]);
       setStoryGroups([]);
       setComments([]);
-      setChats([]);
-      setCalls([]);
       setDynamicHashtags([]);
       setCategories([]);
       setOnlineUserIds([]);
@@ -833,73 +844,6 @@ function AdminAppInner(_props: AdminAppProps) {
           setComments(list);
         },
         (err) => reportSyncError(err, 'comments')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'chats'), limit(60)),
-        (snap) => {
-          clearSyncError('chats');
-          const list: ChatThread[] = [];
-          snap.forEach((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const memberIds = Array.isArray(raw.memberIds)
-              ? raw.memberIds.filter((v): v is string => typeof v === 'string')
-              : [];
-            const adminIds = Array.isArray(raw.adminIds)
-              ? raw.adminIds.filter((v): v is string => typeof v === 'string')
-              : undefined;
-            list.push({
-              id: d.id,
-              title: typeof raw.title === 'string' && raw.title ? raw.title : 'Conversation',
-              isGroup: Boolean(raw.isGroup),
-              memberIds,
-              adminIds,
-              partnerAvatar: '',
-              partnerHandle: '',
-              lastMessageText: typeof raw.lastMessageText === 'string' ? raw.lastMessageText : '',
-              lastMessageSenderId:
-                typeof raw.lastMessageSenderId === 'string' ? raw.lastMessageSenderId : '',
-              createdAtMs: timestampToMs(raw.createdAtMs ?? raw.createdAt),
-              updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt),
-            });
-          });
-          setChats(list);
-        },
-        (err) => reportSyncError(err, 'chats')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'calls'), limit(60)),
-        (snap) => {
-          clearSyncError('calls');
-          const list: AdminCallRoomSummary[] = [];
-          snap.forEach((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const status =
-              raw.status === 'active' || raw.status === 'ringing' ? raw.status : 'ended';
-            const memberIds = Array.isArray(raw.memberIds)
-              ? raw.memberIds.filter((v): v is string => typeof v === 'string')
-              : [];
-            list.push({
-              id: d.id,
-              chatId: typeof raw.chatId === 'string' ? raw.chatId : '',
-              title: typeof raw.title === 'string' && raw.title ? raw.title : 'Call Room',
-              callerId: typeof raw.callerId === 'string' ? raw.callerId : '',
-              callerName: typeof raw.callerName === 'string' ? raw.callerName : 'Member',
-              isAudioOnly: Boolean(raw.isAudioOnly),
-              status,
-              memberIds,
-              createdAtMs: timestampToMs(raw.createdAtMs ?? raw.createdAt),
-              updatedAtMs: timestampToMs(raw.updatedAtMs ?? raw.updatedAt),
-            });
-          });
-          setCalls(list);
-        },
-        (err) => reportSyncError(err, 'calls')
       )
     );
 
@@ -1347,6 +1291,24 @@ function AdminAppInner(_props: AdminAppProps) {
       .catch((err) => reportSyncError(err, 'musicTracks'))
       .finally(() => setMusicTracksLoading(false));
 
+    setMusicPayoutsLoading(true);
+    void fetchAdminMusicPayouts()
+      .then((items) => {
+        clearSyncError('musicPayouts');
+        setMusicPayouts(items);
+      })
+      .catch((err) => reportSyncError(err, 'musicPayouts'))
+      .finally(() => setMusicPayoutsLoading(false));
+
+    setMusicMonetizationLoading(true);
+    void fetchMusicMonetizationConfig()
+      .then((cfg) => {
+        clearSyncError('musicMonetizationConfig');
+        setMusicMonetizationConfig(cfg);
+      })
+      .catch((err) => reportSyncError(err, 'musicMonetizationConfig'))
+      .finally(() => setMusicMonetizationLoading(false));
+
     return () => {
       for (const unsub of unsubs) unsub();
     };
@@ -1370,6 +1332,19 @@ function AdminAppInner(_props: AdminAppProps) {
       reportSyncError(err, 'musicTracks');
     } finally {
       setMusicTracksLoading(false);
+    }
+  }, [clearSyncError, reportSyncError]);
+
+  const handleRefreshMusicPayouts = useCallback(async () => {
+    setMusicPayoutsLoading(true);
+    try {
+      const items = await fetchAdminMusicPayouts();
+      clearSyncError('musicPayouts');
+      setMusicPayouts(items);
+    } catch (err) {
+      reportSyncError(err, 'musicPayouts');
+    } finally {
+      setMusicPayoutsLoading(false);
     }
   }, [clearSyncError, reportSyncError]);
 
@@ -2812,148 +2787,6 @@ function AdminAppInner(_props: AdminAppProps) {
     }
   };
 
-  const handleModerateChatRename = async (
-    chatId: string,
-    nextTitle: string
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const authErr = requirePermission('content.moderate');
-    if (authErr || !firebaseUser) {
-      return { ok: false, error: authErr || 'Administrator authentication is required.' };
-    }
-    const check = validateGroupChatModerationTitle(nextTitle);
-    if (!check.valid) return { ok: false, error: check.error };
-
-    try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        title: check.title,
-        updatedAt: serverTimestamp(),
-      });
-      setChats((prev) =>
-        prev.map((c) => (c.id === chatId ? { ...c, title: check.title, updatedAtMs: Date.now() } : c))
-      );
-      await recordAudit('chat.rename', 'chat', chatId, `Renamed conversation ${chatId} to "${check.title}".`);
-      return { ok: true };
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
-      } catch {
-        // Logged
-      }
-      return { ok: false, error: (err as Error).message || String(err) };
-    }
-  };
-
-  const handleDeleteChatThread = async (
-    chatId: string
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const authErr = requirePermission('content.moderate');
-    if (authErr || !firebaseUser) {
-      return { ok: false, error: authErr || 'Administrator authentication is required.' };
-    }
-    try {
-      await deleteDoc(doc(db, 'chats', chatId));
-      setChats((prev) => prev.filter((c) => c.id !== chatId));
-      await recordAudit('chat.delete', 'chat', chatId, `Deleted conversation thread ${chatId}.`);
-      return { ok: true };
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.DELETE, `chats/${chatId}`);
-      } catch {
-        // Logged
-      }
-      return { ok: false, error: (err as Error).message || String(err) };
-    }
-  };
-
-  const handleModerateChatRemoveMember = async (
-    chatId: string,
-    targetUid: string
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const authErr = requirePermission('content.moderate');
-    if (authErr || !firebaseUser) {
-      return { ok: false, error: authErr || 'Administrator authentication is required.' };
-    }
-    const targetChat = chats.find((c) => c.id === chatId);
-    if (!targetChat) {
-      return { ok: false, error: 'Conversation thread not found.' };
-    }
-    const updatedMembership = removeMemberFromChatIds(
-      targetChat.memberIds,
-      targetChat.adminIds,
-      targetUid
-    );
-    if (!updatedMembership) {
-      return handleDeleteChatThread(chatId);
-    }
-
-    try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        memberIds: updatedMembership.memberIds,
-        adminIds: updatedMembership.adminIds,
-        updatedAt: serverTimestamp(),
-      });
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === chatId
-            ? {
-                ...c,
-                memberIds: updatedMembership.memberIds,
-                adminIds: updatedMembership.adminIds,
-                updatedAtMs: Date.now(),
-              }
-            : c
-        )
-      );
-      await recordAudit(
-        'chat.removeMember',
-        'chat',
-        chatId,
-        `Removed participant ${targetUid} from conversation ${chatId}.`
-      );
-      return { ok: true };
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `chats/${chatId}`);
-      } catch {
-        // Logged
-      }
-      return { ok: false, error: (err as Error).message || String(err) };
-    }
-  };
-
-  const handleForceEndCall = async (
-    callId: string
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const authErr = requirePermission('content.moderate');
-    if (authErr || !firebaseUser) {
-      return { ok: false, error: authErr || 'Administrator authentication is required.' };
-    }
-    const target = calls.find((c) => c.id === callId);
-    if (target?.status === 'ended') {
-      return { ok: true };
-    }
-    try {
-      await updateDoc(doc(db, 'calls', callId), {
-        status: 'ended',
-        updatedAt: serverTimestamp(),
-      });
-      setCalls((prev) =>
-        prev.map((c) =>
-          c.id === callId ? { ...c, status: 'ended', updatedAtMs: Date.now() } : c
-        )
-      );
-      await recordAudit('call.end', 'call', callId, `Force-ended WebRTC call room ${callId}.`);
-      return { ok: true };
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `calls/${callId}`);
-      } catch {
-        // Logged
-      }
-      return { ok: false, error: (err as Error).message || String(err) };
-    }
-  };
-
   const handleLoadR2Objects = useCallback(
     async (prefix?: string) => {
       if (!firebaseUser || !adminAuth.isAdmin) return;
@@ -2963,7 +2796,7 @@ function AdminAppInner(_props: AdminAppProps) {
         const token = await firebaseUser.getIdToken();
         const raw = (prefix || '').trim().replace(/\/+$/, '');
         const isSubfolderFilter =
-          raw === 'avatars' || raw === 'posts' || raw === 'stories' || raw === 'voice';
+          raw === 'avatars' || raw === 'posts' || raw === 'stories';
         const queryPrefix = isSubfolderFilter || !raw ? 'uploads/' : `${raw}/`;
 
         const res = await fetch(
@@ -3619,6 +3452,84 @@ function AdminAppInner(_props: AdminAppProps) {
     [firebaseUser?.uid, recordAudit]
   );
 
+  const handleUpdateMusicPayoutStatus = useCallback(
+    async (
+      payoutId: string,
+      decision: {
+        status: MusicPayoutStatus;
+        receiptNumber?: string;
+        note?: string;
+        failureReason?: string;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        await updateMusicPayoutStatus(payoutId, decision);
+        const now = Date.now();
+        setMusicPayouts((prev) =>
+          prev.map((p) =>
+            p.id === payoutId
+              ? {
+                  ...p,
+                  status: decision.status,
+                  receiptNumber:
+                    decision.status === 'paid' && decision.receiptNumber?.trim()
+                      ? decision.receiptNumber.trim()
+                      : p.receiptNumber,
+                  failureReason:
+                    decision.status === 'failed'
+                      ? decision.failureReason?.trim() || 'Disbursement failed during review.'
+                      : p.failureReason,
+                  processedBy: firebaseUser?.uid,
+                  paidAtMs: decision.status === 'paid' ? now : p.paidAtMs,
+                  updatedAtMs: now,
+                }
+              : p
+          )
+        );
+        await recordAudit(
+          `music.payout.${decision.status}`,
+          'musicPayout',
+          payoutId,
+          `Set music payout ${payoutId} status to ${decision.status}${
+            decision.receiptNumber ? ` (receipt ${decision.receiptNumber})` : ''
+          }${decision.failureReason ? ` (${decision.failureReason})` : ''}`
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to update music payout.',
+        };
+      }
+    },
+    [firebaseUser?.uid, recordAudit]
+  );
+
+  const handleSaveMusicMonetizationConfig = useCallback(
+    async (
+      input: Omit<MusicMonetizationConfig, 'id' | 'updatedBy' | 'updatedAtMs'>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const saved = await saveMusicMonetizationConfig(input);
+        setMusicMonetizationConfig(saved);
+        await recordAudit(
+          'music.monetization.updated',
+          'musicMonetizationConfig',
+          'default',
+          `Updated music monetization policy (${saved.model}, ${saved.creatorSharePct}% creator share, $${saved.streamRateUsd}/stream, $${saved.postUseBonusUsd}/use, $${saved.monthlyBudgetCapUsd}/mo cap${saved.payoutsPaused ? ', PAUSED' : ''})`
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Unable to save music monetization policy.',
+        };
+      }
+    },
+    [recordAudit]
+  );
+
   return (
     <AdminView
       theme={theme}
@@ -3634,8 +3545,8 @@ function AdminAppInner(_props: AdminAppProps) {
       posts={enrichedPosts}
       storyGroups={enrichedStoryGroups}
       comments={enrichedComments}
-      chats={chats}
-      calls={calls}
+      effectiveRole={effectiveAdminRole}
+      getAuthToken={async () => (firebaseUser ? firebaseUser.getIdToken() : null)}
       onlineUserIds={onlineUserIds}
       moderation={moderation}
       memberModerationRecords={memberModerationRecords}
@@ -3709,19 +3620,7 @@ function AdminAppInner(_props: AdminAppProps) {
       onToggleAutoMaintenance={() => setAutoMaintenanceEnabled((prev) => !prev)}
       onToggleVerify={handleToggleVerify}
       onUploadMedia={handleUploadAdminMedia}
-      onPublishPost={handleAdminPublishPost}
-      onPublishStory={handlePublishStory}
-      savedHashtags={savedHashtags}
-      dynamicHashtags={dynamicHashtags}
       categories={categories}
-      onCreateCategory={handleCreateCategory}
-      onDeleteCategory={handleDeleteCategory}
-      onCreateHashtag={handleCreateHashtag}
-      onDeleteHashtag={handleDeleteHashtag}
-      onRenameChat={handleModerateChatRename}
-      onRemoveChatMember={handleModerateChatRemoveMember}
-      onDeleteChat={handleDeleteChatThread}
-      onForceEndCall={handleForceEndCall}
       onLoadR2Objects={handleLoadR2Objects}
       onDeleteR2Object={handleDeleteR2Object}
       marketplaceStores={marketplaceStores}
@@ -3744,6 +3643,13 @@ function AdminAppInner(_props: AdminAppProps) {
       musicTracksLoading={musicTracksLoading}
       onRefreshMusicTracks={handleRefreshMusicTracks}
       onReviewMusicTrack={handleReviewMusicTrack}
+      musicPayouts={musicPayouts}
+      musicPayoutsLoading={musicPayoutsLoading}
+      onRefreshMusicPayouts={handleRefreshMusicPayouts}
+      onUpdateMusicPayoutStatus={handleUpdateMusicPayoutStatus}
+      musicMonetizationConfig={musicMonetizationConfig}
+      musicMonetizationLoading={musicMonetizationLoading}
+      onSaveMusicMonetizationConfig={handleSaveMusicMonetizationConfig}
     />
   );
 }

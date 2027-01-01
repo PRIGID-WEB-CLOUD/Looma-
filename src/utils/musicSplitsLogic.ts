@@ -499,8 +499,8 @@ export function validateTrackStep1(params: {
   const cleanTitle = params.title.trim();
   if (!cleanTitle) {
     errors.title = 'Enter the song title.';
-  } else if (cleanTitle.length > 120) {
-    errors.title = 'Song title must be 120 characters or fewer.';
+  } else if (cleanTitle.length > 100) {
+    errors.title = 'Song title must be 100 characters or fewer.';
   }
 
   const cleanArtist = params.artistName.trim();

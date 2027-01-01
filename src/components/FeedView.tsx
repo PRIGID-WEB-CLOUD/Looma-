@@ -627,6 +627,7 @@ export function FeedView({
                       : videoPreloadPlan.tierByPostId[entry.post.id] || 'metadata'
                   }
                   autoplayEnabled={allowAutoplay}
+                  textMusicAutoplayEnabled={!dataSaver && videoAutoplay !== 'never'}
                   currentUserId={profile.uid}
                   canManageBusinessIds={canManageBusinessIds}
                   canManagePost={

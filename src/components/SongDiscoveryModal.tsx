@@ -32,6 +32,7 @@ import {
   reportMusicEvent,
   searchCatalogApi,
 } from '../services/music';
+import { createQualifiedPlayTracker } from '../utils/musicPlayTracker';
 import {
   createAttachedMusicTrack,
   formatClipRange,
@@ -288,10 +289,6 @@ export function SongDiscoveryModal({
           setPreviewTrackId(track.id);
           setIsPlaying(true);
           setAudioError(null);
-          if (!reportedPlayIdsRef.current.has(track.id)) {
-            reportedPlayIdsRef.current.add(track.id);
-            void reportMusicEvent(track.id, 'play');
-          }
         })
         .catch((err: unknown) => {
           if (playRequestIdRef.current !== requestId) return;
@@ -305,6 +302,46 @@ export function SongDiscoveryModal({
       setIsPlaying(true);
     }
   };
+
+  const activePreviewDuration = useMemo(() => {
+    const start = clipBoundsRef.current.start;
+    const end = clipBoundsRef.current.end;
+    return end > start ? end - start : activeClipLength;
+  }, [previewTrackId, activeClipLength]);
+
+  useEffect(() => {
+    if (!isPlaying || isMuted || !previewTrackId) return;
+    if (reportedPlayIdsRef.current.has(previewTrackId)) return;
+    const track = tracks.find((t) => t.id === previewTrackId) || stagedTrack;
+    const durationSeconds = track?.durationSeconds || activePreviewDuration;
+    const tracker = createQualifiedPlayTracker({
+      durationSeconds,
+      clipDurationSeconds: activePreviewDuration,
+    });
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const audible = Boolean(audio && !audio.paused && !audio.ended && !audio.muted && audio.volume > 0);
+      const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+      const step = tracker.tick({
+        nowMs: Date.now(),
+        isPlaying: audible,
+        isMuted: !audible,
+        isVisible: visible,
+      });
+      if (step.reached && !reportedPlayIdsRef.current.has(previewTrackId)) {
+        reportedPlayIdsRef.current.add(previewTrackId);
+        void reportMusicEvent(previewTrackId, 'play', {
+          listenedSeconds: step.listenedSeconds,
+          clipDurationSeconds: activePreviewDuration,
+        });
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => {
+      tracker.pause();
+      window.clearInterval(timer);
+    };
+  }, [isPlaying, isMuted, previewTrackId, activePreviewDuration, tracks, stagedTrack]);
 
   const handleSelectTrackForStaging = (track: MusicTrack) => {
     setStagedTrack(track);

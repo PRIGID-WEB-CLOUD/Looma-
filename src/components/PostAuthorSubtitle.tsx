@@ -48,6 +48,7 @@ interface PostAuthorSubtitleProps {
   music?: PostAuthorSubtitleMusic | null;
   isActive: boolean;
   isPlaying: boolean;
+  showImmediateMusic?: boolean;
   onOpenAuthor?: () => void;
   onOpenAudioSheet?: () => void;
   handleTestId?: string;
@@ -74,6 +75,7 @@ export function PostAuthorSubtitle({
   music = null,
   isActive,
   isPlaying,
+  showImmediateMusic = false,
   onOpenAuthor,
   onOpenAudioSheet,
   handleTestId = 'post-author-handle-line',
@@ -105,11 +107,16 @@ export function PostAuthorSubtitle({
     });
   }, []);
 
-  // 3-second hold before swapping from handle -> song text; immediate reset when inactive
+  // 3-second hold before swapping from handle -> song text (swaps immediately when actively playing); immediate reset when inactive
   useEffect(() => {
     if (!isActive || !hasMusic || !songText) {
       setShowMusicLine(false);
       setMarqueePhase('idle');
+      return;
+    }
+
+    if (isPlaying || showImmediateMusic) {
+      setShowMusicLine(true);
       return;
     }
 
@@ -120,7 +127,7 @@ export function PostAuthorSubtitle({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [isActive, hasMusic, songText, trackKey]);
+  }, [isActive, hasMusic, songText, trackKey, isPlaying, showImmediateMusic]);
 
   const effectiveShowMusic = Boolean(
     showMusicLine && isActive && hasMusic && songText

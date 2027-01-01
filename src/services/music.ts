@@ -30,18 +30,26 @@ import type {
   MusicManagerRole,
   MusicManagerStatus,
   MusicMood,
+  MusicMonetizationConfig,
   MusicPayoutMethod,
   MusicPayoutMethodType,
   MusicPayoutRecord,
+  MusicPayoutSchedule,
   MusicPayoutStatus,
+  MusicPayoutVerificationStatus,
   MusicPostMediaType,
   MusicPostUsage,
   MusicReleaseType,
   MusicSplitEntry,
   MusicSplitSheet,
   MusicSplitSheetStatus,
+  MusicTaxEntityType,
+  MusicTaxFormType,
+  MusicTaxProfile,
+  MusicTaxStatus,
   MusicTrack,
   MusicTrackCredits,
+  MusicTrackMonthStat,
   MusicTrackStatus,
   MusicUploadPayload,
   ResolvedMusicTrack,
@@ -49,7 +57,10 @@ import type {
   StudioCurrency,
 } from '../types/music';
 import {
-  STARTER_MUSIC_TRACKS,
+  DEFAULT_MUSIC_MONETIZATION_CONFIG,
+  normalizeMusicMonetizationConfig,
+} from '../utils/musicStudioAnalytics';
+import {
   computeTrendingScore,
   filterMusicTracks,
   normalizeCountryCodes,
@@ -79,6 +90,7 @@ const MUSIC_SPLIT_SHEETS_COLLECTION = 'musicSplitSheets';
 const MUSIC_MANAGERS_COLLECTION = 'musicManagers';
 const MUSIC_PAYOUT_METHODS_COLLECTION = 'musicPayoutMethods';
 const MUSIC_PAYOUTS_COLLECTION = 'musicPayouts';
+const MUSIC_TAX_PROFILES_COLLECTION = 'musicTaxProfiles';
 const POSTS_COLLECTION = 'posts';
 
 const RESOLVE_CACHE_TTL_AVAILABLE_MS = 60_000;
@@ -191,6 +203,9 @@ function mapTrackDoc(id: string, data: Record<string, unknown>): MusicTrack {
     isFeatured: Boolean(data.isFeatured),
     playCount: Math.max(0, Number(data.playCount) || 0),
     useCount: Math.max(0, Number(data.useCount) || 0),
+    qualifiedPlayCount: Math.max(0, Number(data.qualifiedPlayCount) || 0),
+    qualifiedUseCount: Math.max(0, Number(data.qualifiedUseCount) || 0),
+    lastQualifiedAtMs: data.lastQualifiedAtMs ? Number(data.lastQualifiedAtMs) : undefined,
     uploadedBy: data.uploadedBy ? String(data.uploadedBy) : undefined,
     uploaderName: data.uploaderName ? String(data.uploaderName) : undefined,
     createdAtMs: mapTimestampMs(data.createdAt, data.createdAtMs),
@@ -314,27 +329,6 @@ function mapAlbumDoc(id: string, data: Record<string, unknown>): MusicAlbum {
     genre: data.genre ? (data.genre as MusicGenre) : undefined,
     createdAtMs: mapTimestampMs(data.createdAt, data.createdAtMs),
     updatedAtMs: mapTimestampMs(data.updatedAt, data.updatedAtMs),
-  };
-}
-
-function starterToResolved(track: MusicTrack): ResolvedMusicTrackAvailable {
-  return {
-    trackId: track.id,
-    available: true,
-    title: track.title,
-    artist: track.artist,
-    ...(track.album ? { album: track.album } : {}),
-    genre: track.genre,
-    ...(track.mood ? { mood: track.mood } : {}),
-    coverUrl: track.coverUrl,
-    audioUrl: track.audioUrl,
-    durationSeconds: track.durationSeconds,
-    ...(track.credits ? { credits: track.credits } : {}),
-    isTrending: Boolean(track.isTrending),
-    isLegacy: true,
-    playCount: track.playCount || 0,
-    useCount: track.useCount || 0,
-    status: 'approved',
   };
 }
 
@@ -723,8 +717,8 @@ export async function deleteMusicAlbum(albumId: string): Promise<void> {
 // ============================================================================
 
 /**
- * Legacy-compatible approved catalog reader used by AddStoryModal and lightweight pickers.
- * Only returns approved songs and starter legacy songs.
+ * Approved catalog reader used by pickers.
+ * Only returns real approved songs from Firestore.
  */
 export async function fetchMusicCatalog(): Promise<MusicTrack[]> {
   try {
@@ -741,15 +735,9 @@ export async function fetchMusicCatalog(): Promise<MusicTrack[]> {
     const firestoreTracks: MusicTrack[] = snapshot.docs.map((d) =>
       mapTrackDoc(d.id, d.data() as Record<string, unknown>)
     );
-    const seenIds = new Set(firestoreTracks.map((t) => t.id));
-    for (const starter of STARTER_MUSIC_TRACKS) {
-      if (!seenIds.has(starter.id)) {
-        firestoreTracks.push(starter);
-      }
-    }
     return firestoreTracks.sort((a, b) => computeTrendingScore(b) - computeTrendingScore(a));
   } catch {
-    return [...STARTER_MUSIC_TRACKS];
+    return [];
   }
 }
 
@@ -911,14 +899,8 @@ export async function updateMusicTrack(
   const firestorePatch: Record<string, unknown> = {
     title: mergedPayload.title.trim(),
     artist: mergedPayload.artist.trim(),
-    artistId: mergedPayload.artistId ? mergedPayload.artistId : deleteField(),
-    albumId: mergedPayload.albumId ? mergedPayload.albumId : deleteField(),
-    album: mergedPayload.album?.trim() ? mergedPayload.album.trim() : deleteField(),
     genre: mergedPayload.genre,
-    mood: mergedPayload.mood ? mergedPayload.mood : deleteField(),
-    credits: credits ? credits : deleteField(),
     durationSeconds: Math.max(1, Math.round(mergedPayload.durationSeconds)),
-    bpm: mergedPayload.bpm ? Math.round(mergedPayload.bpm) : deleteField(),
     coverUrl: mergedPayload.coverUrl.trim(),
     audioUrl: mergedPayload.audioUrl.trim(),
     clipStartSeconds: Math.max(0, Math.round(mergedPayload.clipStartSeconds ?? 0)),
@@ -930,6 +912,37 @@ export async function updateMusicTrack(
     updatedAtMs: now,
     updatedAt: serverTimestamp(),
   };
+
+  if (mergedPayload.artistId) {
+    firestorePatch.artistId = mergedPayload.artistId;
+  } else if (currentTrack.artistId !== undefined) {
+    firestorePatch.artistId = deleteField();
+  }
+  if (mergedPayload.albumId) {
+    firestorePatch.albumId = mergedPayload.albumId;
+  } else if (currentTrack.albumId !== undefined) {
+    firestorePatch.albumId = deleteField();
+  }
+  if (mergedPayload.album?.trim()) {
+    firestorePatch.album = mergedPayload.album.trim();
+  } else if (currentTrack.album !== undefined) {
+    firestorePatch.album = deleteField();
+  }
+  if (mergedPayload.mood) {
+    firestorePatch.mood = mergedPayload.mood;
+  } else if (currentTrack.mood !== undefined) {
+    firestorePatch.mood = deleteField();
+  }
+  if (credits) {
+    firestorePatch.credits = credits;
+  } else if (currentTrack.credits !== undefined) {
+    firestorePatch.credits = deleteField();
+  }
+  if (mergedPayload.bpm) {
+    firestorePatch.bpm = Math.round(mergedPayload.bpm);
+  } else if (currentTrack.bpm !== undefined) {
+    firestorePatch.bpm = deleteField();
+  }
 
   try {
     await updateDoc(doc(db, MUSIC_TRACKS_COLLECTION, trackId), firestorePatch);
@@ -1107,8 +1120,7 @@ export async function resolvePostMusicTracks(
     // Fallback below: only allow legacy starter tracks or approved Firestore docs if Worker API is unreachable
   }
 
-  // Fallback for local dev/offline: check starter tracks or Firestore directly
-  const starterMap = new Map(STARTER_MUSIC_TRACKS.map((t) => [t.id, t]));
+  // Fallback for local dev/offline: check approved Firestore docs directly
   await Promise.all(
     missing.map(async (id) => {
       try {
@@ -1133,20 +1145,13 @@ export async function resolvePostMusicTracks(
       } catch {
         // Ignore read error in fallback path
       }
-      const starter = starterMap.get(id);
-      if (starter) {
-        const resolved = starterToResolved(starter);
-        setCacheEntry(resolved);
-        results[id] = resolved;
-      } else {
-        const unavailable: ResolvedMusicTrack = {
-          trackId: id,
-          available: false,
-          reason: 'not_found',
-        };
-        setCacheEntry(unavailable);
-        results[id] = unavailable;
-      }
+      const unavailable: ResolvedMusicTrack = {
+        trackId: id,
+        available: false,
+        reason: 'not_found',
+      };
+      setCacheEntry(unavailable);
+      results[id] = unavailable;
     })
   );
 
@@ -1176,44 +1181,56 @@ export async function resolvePostMusicTrack(trackId: string): Promise<ResolvedMu
 
 export async function reportMusicEvent(
   trackId: string,
-  type: 'play' | 'use'
-): Promise<void> {
+  type: 'play' | 'use',
+  options?: {
+    listenedSeconds?: number;
+    clipDurationSeconds?: number;
+  }
+): Promise<{
+  ok: boolean;
+  qualified?: boolean;
+  skipped?: string;
+}> {
   const cleanId = String(trackId || '').trim();
-  if (!cleanId) return;
+  if (!cleanId) return { ok: false, skipped: 'invalid_track' };
 
-  const field = type === 'use' ? 'useCount' : 'playCount';
   const base = getCatalogApiBase();
   const user = auth.currentUser;
+  if (!user) return { ok: true, qualified: false, skipped: 'unauthenticated' };
 
-  if (user) {
-    // Prefer direct authenticated Firestore increment (matches firestore.rules Action 3 & 4)
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(`${base}/api/music/tracks/${encodeURIComponent(cleanId)}/event`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ type }),
-      });
-      if (res.ok) return;
-    } catch {
-      // Fallback to direct Firestore increment below
-    }
-
-    try {
-      await updateDoc(doc(db, MUSIC_TRACKS_COLLECTION, cleanId), {
-        [field]: increment(1),
-      });
-    } catch {
-      // Ignore for legacy starter tracks not stored in Firestore
-    }
+  try {
+    const token = await user.getIdToken();
+    const res = await fetch(`${base}/api/music/tracks/${encodeURIComponent(cleanId)}/event`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        type,
+        listenedSeconds:
+          typeof options?.listenedSeconds === 'number'
+            ? Math.max(0, Math.round(options.listenedSeconds))
+            : undefined,
+        clipDurationSeconds:
+          typeof options?.clipDurationSeconds === 'number'
+            ? Math.max(1, Math.round(options.clipDurationSeconds))
+            : undefined,
+      }),
+    });
+    if (!res.ok) return { ok: false, qualified: false, skipped: 'http_error' };
+    return (await res.json()) as { ok: boolean; qualified?: boolean; skipped?: string };
+  } catch {
+    // Fail closed for monetized events: never bypass server-side daily caps via direct client writes
+    return { ok: false, qualified: false, skipped: 'network_error' };
   }
 }
 
-export async function incrementTrackPlayCount(trackId: string): Promise<void> {
-  await reportMusicEvent(trackId, 'play');
+export async function incrementTrackPlayCount(
+  trackId: string,
+  listenedSeconds = 30
+): Promise<void> {
+  await reportMusicEvent(trackId, 'play', { listenedSeconds });
 }
 
 // ============================================================================
@@ -2161,6 +2178,7 @@ function mapPayoutMethodDoc(id: string, data: Record<string, unknown>): MusicPay
     rawType === 'bank' || rawType === 'mobile_money' || rawType === 'paypal' || rawType === 'wise'
       ? rawType
       : 'bank';
+  const rawVerify = data.verificationStatus as MusicPayoutVerificationStatus | undefined;
   return {
     id,
     ownerUid: String(data.ownerUid || ''),
@@ -2169,9 +2187,16 @@ function mapPayoutMethodDoc(id: string, data: Record<string, unknown>): MusicPay
     label: String(data.label || 'Payout destination'),
     accountHolder: String(data.accountHolder || ''),
     institutionName: data.institutionName ? String(data.institutionName) : undefined,
+    networkOrRail: data.networkOrRail ? String(data.networkOrRail) : undefined,
+    countryCode: data.countryCode ? String(data.countryCode) : undefined,
     accountLast4: data.accountLast4 ? String(data.accountLast4) : undefined,
+    accountIdentifierMasked: data.accountIdentifierMasked
+      ? String(data.accountIdentifierMasked)
+      : undefined,
+    routingOrSwiftLast4: data.routingOrSwiftLast4 ? String(data.routingOrSwiftLast4) : undefined,
     currency: (data.currency as StudioCurrency) || 'USD',
     isDefault: Boolean(data.isDefault),
+    verificationStatus: rawVerify === 'verified' ? 'verified' : 'pending',
     createdAtMs: mapTimestampMs(data.createdAt, data.createdAtMs),
     updatedAtMs: mapTimestampMs(data.updatedAt, data.updatedAtMs),
   };
@@ -2180,21 +2205,98 @@ function mapPayoutMethodDoc(id: string, data: Record<string, unknown>): MusicPay
 function mapPayoutRecordDoc(id: string, data: Record<string, unknown>): MusicPayoutRecord {
   const rawStatus = data.status as MusicPayoutStatus | undefined;
   const status: MusicPayoutStatus =
-    rawStatus === 'processing' || rawStatus === 'paid' || rawStatus === 'failed'
+    rawStatus === 'processing' ||
+    rawStatus === 'paid' ||
+    rawStatus === 'failed' ||
+    rawStatus === 'cancelled'
       ? rawStatus
       : 'requested';
+  const rawMethodType = data.methodType as MusicPayoutMethodType | undefined;
+  const methodType: MusicPayoutMethodType | undefined =
+    rawMethodType === 'bank' ||
+    rawMethodType === 'mobile_money' ||
+    rawMethodType === 'paypal' ||
+    rawMethodType === 'wise'
+      ? rawMethodType
+      : undefined;
+  const amount = Math.max(0, Number(data.amount) || 0);
+  const grossAmount = data.grossAmount !== undefined ? Math.max(0, Number(data.grossAmount) || 0) : amount;
+  const feeAmount = data.feeAmount !== undefined ? Math.max(0, Number(data.feeAmount) || 0) : 0;
+  const taxWithheldAmount =
+    data.taxWithheldAmount !== undefined ? Math.max(0, Number(data.taxWithheldAmount) || 0) : 0;
+  const netAmount =
+    data.netAmount !== undefined
+      ? Math.max(0, Number(data.netAmount) || 0)
+      : Math.max(0, Math.round((grossAmount - feeAmount - taxWithheldAmount) * 100) / 100);
+
   return {
     id,
     ownerUid: String(data.ownerUid || ''),
     accountId: data.accountId ? String(data.accountId) : undefined,
     methodId: String(data.methodId || ''),
     methodLabel: String(data.methodLabel || 'Payout account'),
-    amount: Math.max(0, Number(data.amount) || 0),
+    methodType,
+    methodMasked: data.methodMasked ? String(data.methodMasked) : undefined,
+    amount,
+    grossAmount,
+    feeAmount,
+    taxWithheldAmount,
+    netAmount,
+    exchangeRateToUsd:
+      data.exchangeRateToUsd !== undefined ? Number(data.exchangeRateToUsd) || 1 : undefined,
     currency: (data.currency as StudioCurrency) || 'USD',
     status,
     periodLabel: String(data.periodLabel || 'Creator earnings'),
     reference: String(data.reference || id),
+    receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
     note: data.note ? String(data.note) : undefined,
+    failureReason: data.failureReason ? String(data.failureReason) : undefined,
+    processedBy: data.processedBy ? String(data.processedBy) : undefined,
+    paidAtMs: data.paidAtMs ? Number(data.paidAtMs) : undefined,
+    autoGenerated: Boolean(data.autoGenerated),
+    createdAtMs: mapTimestampMs(data.createdAt, data.createdAtMs),
+    updatedAtMs: mapTimestampMs(data.updatedAt, data.updatedAtMs),
+  };
+}
+
+function mapTaxProfileDoc(id: string, data: Record<string, unknown>): MusicTaxProfile {
+  const rawEntity = data.entityType as MusicTaxEntityType | undefined;
+  const entityType: MusicTaxEntityType =
+    rawEntity === 'business' || rawEntity === 'label' ? rawEntity : 'individual';
+  const rawForm = data.taxFormType as MusicTaxFormType | undefined;
+  const taxFormType: MusicTaxFormType =
+    rawForm === 'W-9' ||
+    rawForm === 'W-8BEN' ||
+    rawForm === 'W-8BEN-E' ||
+    rawForm === 'Local'
+      ? rawForm
+      : 'Not submitted';
+  const rawStatus = data.taxStatus as MusicTaxStatus | undefined;
+  const taxStatus: MusicTaxStatus =
+    rawStatus === 'submitted' || rawStatus === 'verified' ? rawStatus : 'incomplete';
+  const rawSchedule = data.payoutSchedule as MusicPayoutSchedule | undefined;
+  const payoutSchedule: MusicPayoutSchedule =
+    rawSchedule === 'biweekly' || rawSchedule === 'monthly' ? rawSchedule : 'manual';
+
+  return {
+    id,
+    ownerUid: String(data.ownerUid || id),
+    accountId: data.accountId ? String(data.accountId) : undefined,
+    legalName: String(data.legalName || ''),
+    entityType,
+    countryCode: String(data.countryCode || 'US').slice(0, 2).toUpperCase(),
+    billingEmail: String(data.billingEmail || ''),
+    addressLine1: data.addressLine1 ? String(data.addressLine1) : undefined,
+    city: data.city ? String(data.city) : undefined,
+    postalCode: data.postalCode ? String(data.postalCode) : undefined,
+    taxFormType,
+    taxIdMasked: data.taxIdMasked ? String(data.taxIdMasked) : undefined,
+    taxStatus,
+    vatRegistered: Boolean(data.vatRegistered),
+    preferredCurrency: (data.preferredCurrency as StudioCurrency) || 'USD',
+    payoutSchedule,
+    autoPayoutEnabled: Boolean(data.autoPayoutEnabled),
+    autoPayoutThresholdUsd: Math.max(10, Number(data.autoPayoutThresholdUsd) || 25),
     createdAtMs: mapTimestampMs(data.createdAt, data.createdAtMs),
     updatedAtMs: mapTimestampMs(data.updatedAt, data.updatedAtMs),
   };
@@ -2227,7 +2329,11 @@ export async function createMusicPayoutMethod(input: {
   label: string;
   accountHolder: string;
   institutionName?: string;
+  networkOrRail?: string;
+  countryCode?: string;
   accountLast4?: string;
+  accountIdentifierMasked?: string;
+  routingOrSwiftLast4?: string;
   currency: StudioCurrency;
   isDefault: boolean;
 }): Promise<MusicPayoutMethod> {
@@ -2245,11 +2351,24 @@ export async function createMusicPayoutMethod(input: {
     institutionName: input.institutionName?.trim()
       ? input.institutionName.trim().slice(0, 80)
       : undefined,
+    networkOrRail: input.networkOrRail?.trim()
+      ? input.networkOrRail.trim().slice(0, 60)
+      : undefined,
+    countryCode: input.countryCode?.trim()
+      ? input.countryCode.trim().slice(0, 2).toUpperCase()
+      : undefined,
     accountLast4: input.accountLast4?.trim()
       ? input.accountLast4.trim().slice(0, 16)
       : undefined,
+    accountIdentifierMasked: input.accountIdentifierMasked?.trim()
+      ? input.accountIdentifierMasked.trim().slice(0, 64)
+      : undefined,
+    routingOrSwiftLast4: input.routingOrSwiftLast4?.trim()
+      ? input.routingOrSwiftLast4.trim().slice(0, 16)
+      : undefined,
     currency: input.currency,
     isDefault: Boolean(input.isDefault),
+    verificationStatus: 'pending',
     createdAtMs: now,
     updatedAtMs: now,
   };
@@ -2269,6 +2388,61 @@ export async function createMusicPayoutMethod(input: {
       err,
       OperationType.CREATE,
       `${MUSIC_PAYOUT_METHODS_COLLECTION}/${id}`
+    );
+    throw err;
+  }
+}
+
+export async function updateMusicPayoutMethod(
+  methodId: string,
+  updates: {
+    type: MusicPayoutMethodType;
+    label: string;
+    accountHolder: string;
+    institutionName?: string;
+    networkOrRail?: string;
+    countryCode?: string;
+    accountLast4?: string;
+    accountIdentifierMasked?: string;
+    routingOrSwiftLast4?: string;
+    currency: StudioCurrency;
+    isDefault: boolean;
+  }
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await updateDoc(doc(db, MUSIC_PAYOUT_METHODS_COLLECTION, methodId), {
+      type: updates.type,
+      label: updates.label.trim().slice(0, 80),
+      accountHolder: updates.accountHolder.trim().slice(0, 80),
+      institutionName: updates.institutionName?.trim()
+        ? updates.institutionName.trim().slice(0, 80)
+        : deleteField(),
+      networkOrRail: updates.networkOrRail?.trim()
+        ? updates.networkOrRail.trim().slice(0, 60)
+        : deleteField(),
+      countryCode: updates.countryCode?.trim()
+        ? updates.countryCode.trim().slice(0, 2).toUpperCase()
+        : deleteField(),
+      accountLast4: updates.accountLast4?.trim()
+        ? updates.accountLast4.trim().slice(0, 16)
+        : deleteField(),
+      accountIdentifierMasked: updates.accountIdentifierMasked?.trim()
+        ? updates.accountIdentifierMasked.trim().slice(0, 64)
+        : deleteField(),
+      routingOrSwiftLast4: updates.routingOrSwiftLast4?.trim()
+        ? updates.routingOrSwiftLast4.trim().slice(0, 16)
+        : deleteField(),
+      currency: updates.currency,
+      isDefault: Boolean(updates.isDefault),
+      updatedAtMs: now,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `${MUSIC_PAYOUT_METHODS_COLLECTION}/${methodId}`
     );
     throw err;
   }
@@ -2319,7 +2493,7 @@ export async function fetchMyMusicPayouts(ownerUid?: string): Promise<MusicPayou
     const q = query(
       collection(db, MUSIC_PAYOUTS_COLLECTION),
       where('ownerUid', '==', uid),
-      limit(100)
+      limit(150)
     );
     const snap = await getDocs(q);
     return snap.docs
@@ -2335,6 +2509,11 @@ export async function requestMusicPayout(input: {
   accountId?: string;
   method: MusicPayoutMethod;
   amount: number;
+  grossAmount?: number;
+  feeAmount?: number;
+  taxWithheldAmount?: number;
+  netAmount?: number;
+  exchangeRateToUsd?: number;
   currency: StudioCurrency;
   periodLabel: string;
   note?: string;
@@ -2344,18 +2523,34 @@ export async function requestMusicPayout(input: {
   const now = Date.now();
   const id = makeDocId('pay');
   const reference = `LM-${new Date(now).getFullYear()}-${String(now).slice(-5)}`;
+  const gross = Math.round(Math.max(0.01, input.grossAmount ?? input.amount) * 100) / 100;
+  const fee = Math.round(Math.max(0, input.feeAmount ?? 0) * 100) / 100;
+  const tax = Math.round(Math.max(0, input.taxWithheldAmount ?? 0) * 100) / 100;
+  const net = Math.round(Math.max(0, input.netAmount ?? gross - fee - tax) * 100) / 100;
+  const methodMasked =
+    input.method.accountIdentifierMasked ||
+    (input.method.accountLast4 ? `•••• ${input.method.accountLast4}` : undefined);
+
   const record: MusicPayoutRecord = {
     id,
     ownerUid: user.uid,
     accountId: input.accountId || undefined,
     methodId: input.method.id,
     methodLabel: input.method.label.slice(0, 80),
-    amount: Math.round(Math.max(0.01, input.amount) * 100) / 100,
+    methodType: input.method.type,
+    methodMasked,
+    amount: gross,
+    grossAmount: gross,
+    feeAmount: fee,
+    taxWithheldAmount: tax,
+    netAmount: net,
+    exchangeRateToUsd: input.exchangeRateToUsd,
     currency: input.currency,
     status: 'requested',
     periodLabel: input.periodLabel.trim().slice(0, 80) || 'Creator Royalty Withdrawal',
     reference,
     note: input.note?.trim() ? input.note.trim().slice(0, 300) : undefined,
+    autoGenerated: false,
     createdAtMs: now,
     updatedAtMs: now,
   };
@@ -2377,11 +2572,297 @@ export async function requestMusicPayout(input: {
 }
 
 export async function cancelMusicPayout(payoutId: string): Promise<void> {
+  const now = Date.now();
   try {
-    await deleteDoc(doc(db, MUSIC_PAYOUTS_COLLECTION, payoutId));
+    await updateDoc(doc(db, MUSIC_PAYOUTS_COLLECTION, payoutId), {
+      status: 'cancelled',
+      updatedAtMs: now,
+      updatedAt: serverTimestamp(),
+    });
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `${MUSIC_PAYOUTS_COLLECTION}/${payoutId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `${MUSIC_PAYOUTS_COLLECTION}/${payoutId}`);
     throw err;
   }
 }
 
+// ============================================================================
+// Creator Tax & Billing Profile (Owner-Private)
+// ============================================================================
+
+export async function fetchMyMusicTaxProfile(ownerUid?: string): Promise<MusicTaxProfile | null> {
+  const uid = ownerUid || auth.currentUser?.uid;
+  if (!uid) return null;
+  try {
+    const snap = await getDoc(doc(db, MUSIC_TAX_PROFILES_COLLECTION, uid));
+    if (!snap.exists()) return null;
+    return mapTaxProfileDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${MUSIC_TAX_PROFILES_COLLECTION}/${uid}`);
+    return null;
+  }
+}
+
+export async function saveMusicTaxProfile(input: {
+  accountId?: string;
+  legalName: string;
+  entityType: MusicTaxEntityType;
+  countryCode: string;
+  billingEmail: string;
+  addressLine1?: string;
+  city?: string;
+  postalCode?: string;
+  taxFormType: MusicTaxFormType;
+  taxIdMasked?: string;
+  vatRegistered?: boolean;
+  preferredCurrency: StudioCurrency;
+  payoutSchedule: MusicPayoutSchedule;
+  autoPayoutEnabled: boolean;
+  autoPayoutThresholdUsd: number;
+  existing?: MusicTaxProfile | null;
+}): Promise<MusicTaxProfile> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sign in to save your tax and billing profile.');
+  const now = Date.now();
+  const uid = user.uid;
+  const cleanStatus: MusicTaxStatus =
+    input.legalName.trim() && input.billingEmail.trim() && input.taxFormType !== 'Not submitted'
+      ? 'submitted'
+      : 'incomplete';
+
+  const profile: MusicTaxProfile = {
+    id: uid,
+    ownerUid: uid,
+    accountId: input.accountId || input.existing?.accountId || undefined,
+    legalName: input.legalName.trim().slice(0, 100),
+    entityType: input.entityType,
+    countryCode: input.countryCode.trim().slice(0, 2).toUpperCase(),
+    billingEmail: normalizeCollaboratorEmail(input.billingEmail).slice(0, 200),
+    addressLine1: input.addressLine1?.trim() ? input.addressLine1.trim().slice(0, 160) : undefined,
+    city: input.city?.trim() ? input.city.trim().slice(0, 80) : undefined,
+    postalCode: input.postalCode?.trim() ? input.postalCode.trim().slice(0, 24) : undefined,
+    taxFormType: input.taxFormType,
+    taxIdMasked: input.taxIdMasked?.trim() ? input.taxIdMasked.trim().slice(0, 32) : undefined,
+    taxStatus: cleanStatus,
+    vatRegistered: Boolean(input.vatRegistered),
+    preferredCurrency: input.preferredCurrency,
+    payoutSchedule: input.payoutSchedule,
+    autoPayoutEnabled: Boolean(input.autoPayoutEnabled),
+    autoPayoutThresholdUsd: Math.min(100000, Math.max(10, Number(input.autoPayoutThresholdUsd) || 25)),
+    createdAtMs: input.existing?.createdAtMs || now,
+    updatedAtMs: now,
+  };
+
+  const ref = doc(db, MUSIC_TAX_PROFILES_COLLECTION, uid);
+  try {
+    if (input.existing) {
+      await updateDoc(ref, {
+        accountId: profile.accountId || deleteField(),
+        legalName: profile.legalName,
+        entityType: profile.entityType,
+        countryCode: profile.countryCode,
+        billingEmail: profile.billingEmail,
+        addressLine1: profile.addressLine1 || deleteField(),
+        city: profile.city || deleteField(),
+        postalCode: profile.postalCode || deleteField(),
+        taxFormType: profile.taxFormType,
+        taxIdMasked: profile.taxIdMasked || deleteField(),
+        taxStatus: profile.taxStatus,
+        vatRegistered: profile.vatRegistered,
+        preferredCurrency: profile.preferredCurrency,
+        payoutSchedule: profile.payoutSchedule,
+        autoPayoutEnabled: profile.autoPayoutEnabled,
+        autoPayoutThresholdUsd: profile.autoPayoutThresholdUsd,
+        updatedAtMs: now,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        ref,
+        stripUndefined({
+          ...profile,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return profile;
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      input.existing ? OperationType.UPDATE : OperationType.CREATE,
+      `${MUSIC_TAX_PROFILES_COLLECTION}/${uid}`
+    );
+    throw err;
+  }
+}
+
+// ============================================================================
+// Admin Music Payouts Review Queue (Staff only via Firestore Rules)
+// ============================================================================
+
+export async function fetchAdminMusicPayouts(): Promise<MusicPayoutRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, MUSIC_PAYOUTS_COLLECTION), limit(250)));
+    return snap.docs
+      .map((d) => mapPayoutRecordDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, MUSIC_PAYOUTS_COLLECTION);
+    throw err;
+  }
+}
+
+export async function updateMusicPayoutStatus(
+  payoutId: string,
+  decision: {
+    status: MusicPayoutStatus;
+    receiptNumber?: string;
+    note?: string;
+    failureReason?: string;
+  }
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Staff authentication required.');
+  const now = Date.now();
+  const patch: Record<string, unknown> = {
+    status: decision.status,
+    processedBy: user.uid,
+    updatedAtMs: now,
+    updatedAt: serverTimestamp(),
+  };
+  if (decision.status === 'paid') {
+    patch.paidAtMs = now;
+    if (decision.receiptNumber?.trim()) {
+      patch.receiptNumber = decision.receiptNumber.trim().slice(0, 64);
+    }
+  }
+  if (decision.note !== undefined) {
+    patch.note = decision.note.trim() ? decision.note.trim().slice(0, 300) : deleteField();
+  }
+  if (decision.status === 'failed') {
+    patch.failureReason = decision.failureReason?.trim()
+      ? decision.failureReason.trim().slice(0, 300)
+      : 'Disbursement failed during review.';
+  } else if (decision.failureReason === '') {
+    patch.failureReason = deleteField();
+  }
+
+  try {
+    await updateDoc(doc(db, MUSIC_PAYOUTS_COLLECTION, payoutId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${MUSIC_PAYOUTS_COLLECTION}/${payoutId}`);
+    throw err;
+  }
+}
+
+export async function verifyMusicPayoutMethod(
+  methodId: string,
+  verificationStatus: MusicPayoutVerificationStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, MUSIC_PAYOUT_METHODS_COLLECTION, methodId), {
+      verificationStatus,
+      updatedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `${MUSIC_PAYOUT_METHODS_COLLECTION}/${methodId}`
+    );
+    throw err;
+  }
+}
+export const MUSIC_MONETIZATION_CONFIG_COLLECTION = 'musicMonetizationConfig';
+export const MUSIC_TRACK_MONTHS_COLLECTION = 'musicTrackMonths';
+
+export async function fetchMusicMonetizationConfig(): Promise<MusicMonetizationConfig> {
+  try {
+    const snap = await getDoc(doc(db, MUSIC_MONETIZATION_CONFIG_COLLECTION, 'default'));
+    if (!snap.exists()) return { ...DEFAULT_MUSIC_MONETIZATION_CONFIG };
+    return normalizeMusicMonetizationConfig(
+      snap.data() as Partial<MusicMonetizationConfig>
+    );
+  } catch {
+    return { ...DEFAULT_MUSIC_MONETIZATION_CONFIG };
+  }
+}
+
+export async function saveMusicMonetizationConfig(
+  input: Omit<MusicMonetizationConfig, 'id' | 'updatedBy' | 'updatedAtMs'>
+): Promise<MusicMonetizationConfig> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Staff authentication required.');
+  const now = Date.now();
+  const normalized = normalizeMusicMonetizationConfig({
+    ...input,
+    id: 'default',
+    updatedBy: user.uid,
+    updatedAtMs: now,
+  });
+  const payload = {
+    id: 'default',
+    model: normalized.model,
+    creatorSharePct: normalized.creatorSharePct,
+    streamRateUsd: normalized.streamRateUsd,
+    postUseBonusUsd: normalized.postUseBonusUsd,
+    monthlyRevenuePoolUsd: normalized.monthlyRevenuePoolUsd,
+    monthlyBudgetCapUsd: normalized.monthlyBudgetCapUsd,
+    maxCreatorMonthlyUsd: normalized.maxCreatorMonthlyUsd,
+    minListenSeconds: normalized.minListenSeconds,
+    maxPaidPlaysPerUserPerTrackPerDay: normalized.maxPaidPlaysPerUserPerTrackPerDay,
+    maxPaidPlaysPerUserPerDay: normalized.maxPaidPlaysPerUserPerDay,
+    maxPaidUsesPerUserPerDay: normalized.maxPaidUsesPerUserPerDay,
+    maxPaidUsesPerTrackPerMonth: normalized.maxPaidUsesPerTrackPerMonth,
+    holdDays: normalized.holdDays,
+    minPayoutThresholdUsd: normalized.minPayoutThresholdUsd,
+    payoutsPaused: normalized.payoutsPaused,
+    requireVerifiedAccount: normalized.requireVerifiedAccount,
+    blockSelfPlays: normalized.blockSelfPlays,
+    updatedBy: user.uid,
+    updatedAtMs: now,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, MUSIC_MONETIZATION_CONFIG_COLLECTION, 'default'), payload);
+    return normalized;
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `${MUSIC_MONETIZATION_CONFIG_COLLECTION}/default`
+    );
+    throw err;
+  }
+}
+
+export async function fetchMyMusicTrackMonths(
+  ownerUid: string
+): Promise<MusicTrackMonthStat[]> {
+  if (!ownerUid) return [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, MUSIC_TRACK_MONTHS_COLLECTION),
+        where('ownerUid', '==', ownerUid),
+        limit(200)
+      )
+    );
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        trackId: String(data.trackId || ''),
+        ownerUid: String(data.ownerUid || ownerUid),
+        monthKey: String(data.monthKey || ''),
+        qualifiedPlays: Math.max(0, Number(data.qualifiedPlays) || 0),
+        qualifiedUses: Math.max(0, Number(data.qualifiedUses) || 0),
+        updatedAtMs: Number(data.updatedAtMs) || 0,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, MUSIC_TRACK_MONTHS_COLLECTION);
+    return [];
+  }
+}

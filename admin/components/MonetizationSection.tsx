@@ -401,12 +401,12 @@ export function MonetizationSection({
 
   return (
     <div className="space-y-6 text-base">
-      <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+      <p className="text-sm text-slate-500 dark:text-slate-400">
         Manage storefront plans, commission percentages, provider fee splits, and badge verification fees.
       </p>
 
       {/* Live Ledger Summary */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+      <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <TrendingUp className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0" aria-hidden="true" />
@@ -434,7 +434,7 @@ export function MonetizationSection({
               type="button"
               onClick={() => void onRefreshLedger()}
               disabled={ledgerLoading}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-base font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] hover:bg-slate-50 dark:hover:bg-slate-800 text-base font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
             >
               <RefreshCw
                 className={`w-4 h-4 ${ledgerLoading ? 'animate-spin' : ''}`}
@@ -516,7 +516,7 @@ export function MonetizationSection({
                   {providerEntries.map(([provider, stats]) => (
                     <div
                       key={provider}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-3"
+                      className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 px-3.5 py-3"
                     >
                       <p className="font-semibold text-slate-900 dark:text-white capitalize">
                         {provider}
@@ -554,7 +554,7 @@ export function MonetizationSection({
         )}
 
         {/* Commission & Currency */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
+        <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 sm:p-6 space-y-5">
           <div className="flex items-start gap-2.5">
             <Percent className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
@@ -687,7 +687,7 @@ export function MonetizationSection({
               {MONETIZATION_PROVIDER_KEYS.map((key) => (
                 <label
                   key={key}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-3 text-base cursor-pointer min-h-[48px]"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 px-4 py-3 text-base cursor-pointer min-h-[48px]"
                 >
                   <span className="font-medium text-slate-800 dark:text-slate-200">
                     {PROVIDER_LABELS[key]}
@@ -714,7 +714,7 @@ export function MonetizationSection({
         </section>
 
         {/* Storefront Plan Tiers */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+        <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 sm:p-6 space-y-4">
           <div className="flex items-start gap-2.5">
             <Store className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
@@ -1014,7 +1014,7 @@ export function MonetizationSection({
         </section>
 
         {/* Badge Verification Pricing */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
+        <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <BadgeCheck className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0 mt-0.5" aria-hidden="true" />
@@ -1149,7 +1149,7 @@ export function MonetizationSection({
           <div
             role="region"
             aria-label="Unsaved changes"
-            className="fixed bottom-0 left-0 right-0 lg:left-72 z-30 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-4 md:px-8 pt-3 looma-safe-footer-bar shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
+            className="fixed bottom-0 left-0 right-0 lg:left-72 z-30 border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 px-4 md:px-8 pt-3 looma-safe-footer-bar shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
           >
             <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
               <p className="text-base font-medium text-slate-700 dark:text-slate-200">

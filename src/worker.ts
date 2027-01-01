@@ -130,7 +130,6 @@ import {
   openMobileAuthHandoff,
   sealMobileAuthHandoff,
 } from './utils/mobileAuthHandoff.ts';
-import { STARTER_MUSIC_TRACKS } from './utils/musicLogic.ts';
 import {
   mergeCatalogTracks,
   parseFirestoreMusicTrackDoc,
@@ -148,6 +147,21 @@ import {
   validateMonetizationConfigInput,
   type MonetizationConfig,
 } from './utils/monetizationLogic.ts';
+import {
+  REMOVED_MESSAGE_PLACEHOLDER,
+  buildReportedMessageExcerpt,
+  classifyAndSanitizeCommsMessage,
+  isAllowedPublicAdminStorageKey,
+  isCommsAuthorizedRole,
+  isPrivateStoragePrefixOrKey,
+  isSupportThreadMemberList,
+  isValidFirestoreDocId,
+  parseOfficialSupportUids,
+  sanitizeCommsMessageText,
+  validateCommsModerationAction,
+  validateCommsReason,
+  type RawChatMessageRecord,
+} from './utils/commsPrivacyLogic.ts';
 
 export interface WorkerEnv {
   ASSETS?: Fetcher;
@@ -184,6 +198,8 @@ export interface WorkerEnv {
   GOOGLE_MAPS_API_KEY?: string;
   VITE_GOOGLE_MAPS_API_KEY?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
+  LOOMA_SUPPORT_UID?: string;
+  LOOMA_SUPPORT_NAME?: string;
 }
 
 async function fetchCommerceUpstream(
@@ -1593,23 +1609,24 @@ export function createWorkerApp() {
     'pocketmoofficial@gmail.com',
   ]);
 
-  const VALID_ADMIN_ROLES = new Set(['staff', 'super_admin', 'moderator', 'analyst']);
+  const VALID_ADMIN_ROLES = new Set(['staff', 'super_admin', 'moderator', 'support', 'analyst']);
   const STAFF_ADMIN_ROLES = new Set(['staff', 'super_admin']);
 
-  const verifyAdminRequest = async (
-    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>,
-    requiredScope: 'any' | 'staff' = 'any'
-  ): Promise<boolean> => {
+  const fetchVerifiedAdminRole = async (
+    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>
+  ): Promise<{ role: string | null; isAllowlisted: boolean; hasAdminDoc: boolean }> => {
     const authUser = c.get('authUser');
-    if (!authUser || !authUser.emailVerified) return false;
-    const email = (authUser.email || '').trim().toLowerCase();
-    if (ADMIN_ALLOWLIST_EMAILS.has(email)) {
-      return true;
+    if (!authUser || !authUser.emailVerified) {
+      return { role: null, isAllowlisted: false, hasAdminDoc: false };
     }
+    const email = (authUser.email || '').trim().toLowerCase();
+    const isAllowlisted = ADMIN_ALLOWLIST_EMAILS.has(email);
 
     const fb = getFirebaseSettings(c.env);
     const token = c.get('authToken');
-    if (!fb.projectId || !token) return false;
+    if (!fb.projectId || !token) {
+      return { role: isAllowlisted ? 'staff' : null, isAllowlisted, hasAdminDoc: false };
+    }
 
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -1622,19 +1639,42 @@ export function createWorkerApp() {
           Authorization: `Bearer ${token}`,
         },
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        return { role: isAllowlisted ? 'staff' : null, isAllowlisted, hasAdminDoc: false };
+      }
       const docData = (await res.json().catch(() => null)) as {
         fields?: { role?: { stringValue?: string } };
       } | null;
       const role = (docData?.fields?.role?.stringValue || '').trim().toLowerCase();
-      if (!VALID_ADMIN_ROLES.has(role)) return false;
-      if (requiredScope === 'staff') {
-        return STAFF_ADMIN_ROLES.has(role);
+      if (!VALID_ADMIN_ROLES.has(role)) {
+        return { role: isAllowlisted ? 'staff' : null, isAllowlisted, hasAdminDoc: false };
       }
-      return true;
+      return { role, isAllowlisted, hasAdminDoc: true };
     } catch {
-      return false;
+      return { role: isAllowlisted ? 'staff' : null, isAllowlisted, hasAdminDoc: false };
     }
+  };
+
+  const verifyAdminRequest = async (
+    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>,
+    requiredScope: 'any' | 'staff' | 'comms' = 'any'
+  ): Promise<boolean> => {
+    const authUser = c.get('authUser');
+    if (!authUser || !authUser.emailVerified) return false;
+
+    const info = await fetchVerifiedAdminRole(c);
+    if (requiredScope === 'comms') {
+      // Strict least-privilege: only explicit moderator or support roles may access comms endpoints.
+      return info.hasAdminDoc && isCommsAuthorizedRole(info.role);
+    }
+    if (info.isAllowlisted) {
+      return true;
+    }
+    if (!info.hasAdminDoc || !info.role) return false;
+    if (requiredScope === 'staff') {
+      return STAFF_ADMIN_ROLES.has(info.role);
+    }
+    return true;
   };
 
   const parseR2KeySegments = (key: string) => {
@@ -1655,6 +1695,9 @@ export function createWorkerApp() {
     if (rawPrefix.includes('..') || rawPrefix.includes('\\') || /[\0-\x1f\x7f]/.test(rawPrefix)) {
       return c.json({ error: 'Invalid storage prefix.' }, 400);
     }
+    if (rawPrefix !== 'all' && rawPrefix && isPrivateStoragePrefixOrKey(rawPrefix)) {
+      return c.json({ error: 'Private chat and voice media cannot be listed by administrators.' }, 403);
+    }
     const normalizedPrefix = rawPrefix === 'all' || !rawPrefix ? 'uploads/' : rawPrefix.replace(/^\/+/, '');
     if (!normalizedPrefix.startsWith('uploads/')) {
       return c.json({ error: 'Storage listing prefix must remain within uploads/.' }, 400);
@@ -1668,17 +1711,19 @@ export function createWorkerApp() {
           prefix: prefix || undefined,
           limit: 200,
         });
-        const items = listed.objects.map((item) => {
-          const meta = parseR2KeySegments(item.key);
-          return {
-            key: item.key,
-            url: resolveStoragePublicUrl(item.key, publicBase),
-            size: item.size,
-            ownerUid: meta.ownerUid,
-            folder: meta.folder,
-            lastModified: item.uploaded.toISOString(),
-          };
-        });
+        const items = listed.objects
+          .filter((item) => isAllowedPublicAdminStorageKey(item.key))
+          .map((item) => {
+            const meta = parseR2KeySegments(item.key);
+            return {
+              key: item.key,
+              url: resolveStoragePublicUrl(item.key, publicBase),
+              size: item.size,
+              ownerUid: meta.ownerUid,
+              folder: meta.folder,
+              lastModified: item.uploaded.toISOString(),
+            };
+          });
         const totalBytes = items.reduce((sum, i) => sum + i.size, 0);
         return c.json({
           ok: true,
@@ -1711,6 +1756,7 @@ export function createWorkerApp() {
       );
       const items = (listed.Contents || [])
         .filter((item): item is typeof item & { Key: string } => Boolean(item.Key))
+        .filter((item) => isAllowedPublicAdminStorageKey(item.Key))
         .map((item) => {
           const meta = parseR2KeySegments(item.Key);
           return {
@@ -1747,6 +1793,9 @@ export function createWorkerApp() {
       c.req.query('key') || (typeof body.key === 'string' ? body.key : '')
     ).trim();
 
+    if (isPrivateStoragePrefixOrKey(key)) {
+      return c.json({ error: 'Forbidden: private chat and voice media cannot be deleted by administrators.' }, 403);
+    }
     if (!isValidStorageObjectKey(key)) {
       return c.json({ error: 'Invalid storage object key.' }, 400);
     }
@@ -1792,6 +1841,878 @@ export function createWorkerApp() {
       const info = classifyR2BackendError(err);
       return c.json({ code: info.code, error: info.message }, info.status as 502);
     }
+  });
+
+  // --- Privacy-Enforced Admin Communications & Support Endpoints ---
+  type FsValue = {
+    stringValue?: string;
+    integerValue?: string;
+    booleanValue?: boolean;
+    timestampValue?: string;
+    arrayValue?: { values?: FsValue[] };
+  };
+  type FsDoc = {
+    name?: string;
+    fields?: Record<string, FsValue>;
+  };
+
+  const fsDocIdFromName = (name: string | undefined): string => {
+    if (!name) return '';
+    const idx = name.lastIndexOf('/');
+    return idx >= 0 ? name.slice(idx + 1) : name;
+  };
+
+  const fsStr = (fields: Record<string, FsValue> | undefined, key: string): string =>
+    typeof fields?.[key]?.stringValue === 'string' ? fields[key].stringValue! : '';
+
+  const fsBool = (fields: Record<string, FsValue> | undefined, key: string): boolean =>
+    Boolean(fields?.[key]?.booleanValue);
+
+  const fsTimeMs = (fields: Record<string, FsValue> | undefined, msKey: string, tsKey?: string): number => {
+    const intRaw = fields?.[msKey]?.integerValue;
+    if (typeof intRaw === 'string' && intRaw) {
+      const parsed = Number(intRaw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    if (tsKey && typeof fields?.[tsKey]?.timestampValue === 'string') {
+      const parsed = Date.parse(fields[tsKey].timestampValue!);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  };
+
+  const fsStrArr = (fields: Record<string, FsValue> | undefined, key: string): string[] => {
+    const vals = fields?.[key]?.arrayValue?.values;
+    if (!Array.isArray(vals)) return [];
+    return vals
+      .map((entry) => (typeof entry?.stringValue === 'string' ? entry.stringValue : ''))
+      .filter(Boolean);
+  };
+
+  const getCommsFirestoreContext = async (env: WorkerEnv) => {
+    const serviceAccountJson = (env.FCM_SERVICE_ACCOUNT_JSON || '').trim();
+    if (!serviceAccountJson) {
+      return { ok: false as const, status: 503, error: 'Server Firestore credentials are not configured.' };
+    }
+    const saToken = await getGoogleOAuthTokenForFcm(serviceAccountJson);
+    if (!saToken) {
+      return { ok: false as const, status: 503, error: 'Unable to obtain server Firestore credential.' };
+    }
+    const fb = getFirebaseSettings(env);
+    const docsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fb.projectId
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents`;
+    return { ok: true as const, saToken, docsBase };
+  };
+
+  const writeCommsAuditLog = async (
+    docsBase: string,
+    saToken: string,
+    entry: {
+      actorUid: string;
+      actorEmail: string;
+      action: string;
+      targetType: string;
+      targetId: string;
+      summary: string;
+      reason: string;
+    }
+  ): Promise<boolean> => {
+    const nowMs = Date.now();
+    const id = `audit_${nowMs}_${generateCryptoTokenHex(4)}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const url = `${docsBase}/adminAuditLogs/${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${saToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          id: { stringValue: id },
+          actorUid: { stringValue: entry.actorUid.slice(0, 128) },
+          actorEmail: { stringValue: entry.actorEmail.slice(0, 200) },
+          action: { stringValue: entry.action.slice(0, 64) },
+          targetType: { stringValue: entry.targetType.slice(0, 40) },
+          targetId: { stringValue: entry.targetId.slice(0, 128) },
+          summary: { stringValue: entry.summary.slice(0, 300) },
+          reason: { stringValue: entry.reason.slice(0, 300) },
+          createdAtMs: { integerValue: String(nowMs) },
+          createdAt: { timestampValue: nowIso },
+        },
+      }),
+    });
+    return res.ok;
+  };
+
+  const requireCommsAccess = async (
+    c: Context<{ Bindings: WorkerEnv; Variables: AppVariables }>
+  ): Promise<{ ok: true; role: string; uid: string; email: string } | { ok: false; response: Response }> => {
+    const authUser = c.get('authUser');
+    if (!authUser || !authUser.emailVerified) {
+      return {
+        ok: false,
+        response: c.json({ error: 'Forbidden: verified moderator or support role required.' }, 403),
+      };
+    }
+    const info = await fetchVerifiedAdminRole(c);
+    if (!info.hasAdminDoc || !isCommsAuthorizedRole(info.role)) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: 'Forbidden: only moderator and support roles can access Chats, Calls & Media.' },
+          403
+        ),
+      };
+    }
+    return {
+      ok: true,
+      role: info.role,
+      uid: authUser.uid,
+      email: authUser.email || authUser.uid,
+    };
+  };
+
+  app.get('/api/admin/comms/access', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+    const supportUids = parseOfficialSupportUids(c.env.LOOMA_SUPPORT_UID);
+    const supportName = (c.env.LOOMA_SUPPORT_NAME || 'Looma Administration').trim().slice(0, 60) || 'Looma Administration';
+    return c.json({
+      ok: true,
+      role: guard.role,
+      supportConfigured: supportUids.length > 0,
+      supportName,
+    });
+  });
+
+  app.get('/api/admin/comms/reports', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const queryRes = await fetch(`${ctx.docsBase}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ctx.saToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'reports' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'targetType' },
+              op: 'IN',
+              value: {
+                arrayValue: {
+                  values: [{ stringValue: 'chat' }, { stringValue: 'message' }],
+                },
+              },
+            },
+          },
+          limit: 100,
+        },
+      }),
+    });
+    if (!queryRes.ok) {
+      return c.json({ error: 'Unable to load reported conversations.' }, 502);
+    }
+    const rows = (await queryRes.json().catch(() => [])) as Array<{ document?: FsDoc }>;
+    const reports = rows
+      .map((row) => row.document)
+      .filter((d): d is FsDoc => Boolean(d?.fields))
+      .map((d) => {
+        const f = d.fields!;
+        const id = fsStr(f, 'id') || fsDocIdFromName(d.name);
+        const targetType = fsStr(f, 'targetType');
+        const reportedMessageIds = fsStrArr(f, 'reportedMessageIds');
+        return {
+          id,
+          targetType,
+          targetId: fsStr(f, 'targetId'),
+          chatId: fsStr(f, 'chatId') || (targetType === 'chat' ? fsStr(f, 'targetId') : ''),
+          reportedMessageIds,
+          targetAuthorUid: fsStr(f, 'targetAuthorUid'),
+          reporterUid: fsStr(f, 'reporterUid'),
+          reporterName: fsStr(f, 'reporterName') || 'Member',
+          category: fsStr(f, 'category') || 'other',
+          severity: fsStr(f, 'severity') || 'medium',
+          reason: fsStr(f, 'reason'),
+          status: fsStr(f, 'status') || 'open',
+          resolutionAction: fsStr(f, 'resolutionAction'),
+          reviewedBy: fsStr(f, 'reviewedBy'),
+          reviewedAtMs: fsTimeMs(f, 'reviewedAtMs'),
+          createdAtMs: fsTimeMs(f, 'createdAtMs', 'createdAt'),
+          updatedAtMs: fsTimeMs(f, 'updatedAtMs', 'updatedAt'),
+          hasMessageScope: reportedMessageIds.length > 0 || targetType === 'message',
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+    return c.json({ ok: true, reports });
+  });
+
+  app.get('/api/admin/comms/reports/:reportId', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const reportId = (c.req.param('reportId') || '').trim();
+    if (!isValidFirestoreDocId(reportId)) {
+      return c.json({ error: 'Invalid report ID.' }, 400);
+    }
+    const reasonCheck = validateCommsReason(c.req.query('reason'));
+    if (!reasonCheck.ok) {
+      return c.json({ error: reasonCheck.error }, 400);
+    }
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const reportRes = await fetch(`${ctx.docsBase}/reports/${encodeURIComponent(reportId)}`, {
+      headers: { Authorization: `Bearer ${ctx.saToken}` },
+    });
+    if (reportRes.status === 404) {
+      return c.json({ error: 'Report not found.' }, 404);
+    }
+    if (!reportRes.ok) {
+      return c.json({ error: 'Unable to fetch report.' }, 502);
+    }
+    const reportDoc = (await reportRes.json()) as FsDoc;
+    const rf = reportDoc.fields || {};
+    const targetType = fsStr(rf, 'targetType');
+    if (targetType !== 'chat' && targetType !== 'message') {
+      return c.json({ error: 'This endpoint only serves chat and message reports.' }, 400);
+    }
+
+    const reporterUid = fsStr(rf, 'reporterUid');
+    const chatId = fsStr(rf, 'chatId') || (targetType === 'chat' ? fsStr(rf, 'targetId') : '');
+    const explicitMessageIds = fsStrArr(rf, 'reportedMessageIds');
+    const reportedMessageIds =
+      explicitMessageIds.length > 0
+        ? explicitMessageIds
+        : targetType === 'message' && isValidFirestoreDocId(fsStr(rf, 'targetId'))
+          ? [fsStr(rf, 'targetId')]
+          : [];
+
+    if (!chatId || !isValidFirestoreDocId(chatId)) {
+      await writeCommsAuditLog(ctx.docsBase, ctx.saToken, {
+        actorUid: guard.uid,
+        actorEmail: guard.email,
+        action: 'comms.report.view',
+        targetType: 'report',
+        targetId: reportId,
+        summary: `Viewed metadata for report ${reportId} (no chat context).`,
+        reason: reasonCheck.reason,
+      });
+      return c.json({
+        ok: true,
+        report: {
+          id: reportId,
+          targetType,
+          targetId: fsStr(rf, 'targetId'),
+          chatId: '',
+          reportedMessageIds,
+          targetAuthorUid: fsStr(rf, 'targetAuthorUid'),
+          reporterUid,
+          reporterName: fsStr(rf, 'reporterName') || 'Member',
+          category: fsStr(rf, 'category') || 'other',
+          severity: fsStr(rf, 'severity') || 'medium',
+          reason: fsStr(rf, 'reason'),
+          status: fsStr(rf, 'status') || 'open',
+          resolutionAction: fsStr(rf, 'resolutionAction'),
+          reviewedBy: fsStr(rf, 'reviewedBy'),
+          reviewedAtMs: fsTimeMs(rf, 'reviewedAtMs'),
+          createdAtMs: fsTimeMs(rf, 'createdAtMs', 'createdAt'),
+          updatedAtMs: fsTimeMs(rf, 'updatedAtMs', 'updatedAt'),
+        },
+        legacyThreadOnly: true,
+        participantVerified: false,
+        excerpt: [],
+      });
+    }
+
+    const chatRes = await fetch(`${ctx.docsBase}/chats/${encodeURIComponent(chatId)}`, {
+      headers: { Authorization: `Bearer ${ctx.saToken}` },
+    });
+    if (!chatRes.ok) {
+      return c.json({ error: 'Reported conversation is unavailable.' }, 404);
+    }
+    const chatDoc = (await chatRes.json()) as FsDoc;
+    const memberIds = fsStrArr(chatDoc.fields, 'memberIds');
+    if (!memberIds.includes(reporterUid)) {
+      return c.json(
+        { error: 'Forbidden: reporter is not a participant of the referenced conversation.' },
+        403
+      );
+    }
+
+    // Legacy thread-level reports without specific message IDs never expose the entire private chat.
+    let excerpt: ReturnType<typeof buildReportedMessageExcerpt> = [];
+    const legacyThreadOnly = reportedMessageIds.length === 0;
+    if (!legacyThreadOnly) {
+      const msgsRes = await fetch(
+        `${ctx.docsBase}/chats/${encodeURIComponent(chatId)}/messages?pageSize=200`,
+        {
+          headers: { Authorization: `Bearer ${ctx.saToken}` },
+        }
+      );
+      if (msgsRes.ok) {
+        const msgsPayload = (await msgsRes.json().catch(() => ({}))) as { documents?: FsDoc[] };
+        const rawMessages: RawChatMessageRecord[] = (msgsPayload.documents || [])
+          .filter((d) => Boolean(d.fields))
+          .map((d) => {
+            const mf = d.fields!;
+            return {
+              id: fsStr(mf, 'id') || fsDocIdFromName(d.name),
+              senderId: fsStr(mf, 'senderId'),
+              senderName: fsStr(mf, 'senderName') || 'Member',
+              text: fsStr(mf, 'text'),
+              createdAtMs: fsTimeMs(mf, 'createdAtMs', 'createdAt'),
+              removedByModeration: fsBool(mf, 'removedByModeration'),
+            };
+          });
+        excerpt = buildReportedMessageExcerpt(rawMessages, reportedMessageIds, 2);
+      }
+    }
+
+    await writeCommsAuditLog(ctx.docsBase, ctx.saToken, {
+      actorUid: guard.uid,
+      actorEmail: guard.email,
+      action: 'comms.report.view',
+      targetType: 'report',
+      targetId: reportId,
+      summary: legacyThreadOnly
+        ? `Viewed metadata only for legacy report ${reportId}.`
+        : `Viewed ${excerpt.length} excerpt message(s) for report ${reportId}.`,
+      reason: reasonCheck.reason,
+    });
+
+    return c.json({
+      ok: true,
+      report: {
+        id: reportId,
+        targetType,
+        targetId: fsStr(rf, 'targetId'),
+        chatId,
+        reportedMessageIds,
+        targetAuthorUid: fsStr(rf, 'targetAuthorUid'),
+        reporterUid,
+        reporterName: fsStr(rf, 'reporterName') || 'Member',
+        category: fsStr(rf, 'category') || 'other',
+        severity: fsStr(rf, 'severity') || 'medium',
+        reason: fsStr(rf, 'reason'),
+        status: fsStr(rf, 'status') || 'open',
+        resolutionAction: fsStr(rf, 'resolutionAction'),
+        reviewedBy: fsStr(rf, 'reviewedBy'),
+        reviewedAtMs: fsTimeMs(rf, 'reviewedAtMs'),
+        createdAtMs: fsTimeMs(rf, 'createdAtMs', 'createdAt'),
+        updatedAtMs: fsTimeMs(rf, 'updatedAtMs', 'updatedAt'),
+      },
+      legacyThreadOnly,
+      participantVerified: true,
+      participantCount: memberIds.length,
+      excerpt,
+    });
+  });
+
+  app.post('/api/admin/comms/reports/:reportId/action', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const reportId = (c.req.param('reportId') || '').trim();
+    if (!isValidFirestoreDocId(reportId)) {
+      return c.json({ error: 'Invalid report ID.' }, 400);
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = validateCommsModerationAction(body);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, 400);
+    }
+    const { action, reason, targetMessageId, targetUid } = parsed.value;
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const reportRes = await fetch(`${ctx.docsBase}/reports/${encodeURIComponent(reportId)}`, {
+      headers: { Authorization: `Bearer ${ctx.saToken}` },
+    });
+    if (reportRes.status === 404) {
+      return c.json({ error: 'Report not found.' }, 404);
+    }
+    if (!reportRes.ok) {
+      return c.json({ error: 'Unable to fetch report.' }, 502);
+    }
+    const reportDoc = (await reportRes.json()) as FsDoc;
+    const rf = reportDoc.fields || {};
+    const targetType = fsStr(rf, 'targetType');
+    if (targetType !== 'chat' && targetType !== 'message') {
+      return c.json({ error: 'This endpoint only moderates chat and message reports.' }, 400);
+    }
+
+    const reporterUid = fsStr(rf, 'reporterUid');
+    const chatId = fsStr(rf, 'chatId') || (targetType === 'chat' ? fsStr(rf, 'targetId') : '');
+    const explicitMessageIds = fsStrArr(rf, 'reportedMessageIds');
+    const allowedMessageIds = new Set(
+      explicitMessageIds.length > 0
+        ? explicitMessageIds
+        : targetType === 'message' && isValidFirestoreDocId(fsStr(rf, 'targetId'))
+          ? [fsStr(rf, 'targetId')]
+          : []
+    );
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let resolutionAction = '';
+    let nextReportStatus: 'resolved' | 'dismissed' = 'resolved';
+
+    if (action === 'dismiss') {
+      nextReportStatus = 'dismissed';
+      resolutionAction = `Dismissed: ${reason}`.slice(0, 120);
+    } else if (action === 'remove-message') {
+      if (!chatId || !isValidFirestoreDocId(chatId)) {
+        return c.json({ error: 'Report does not reference a valid conversation.' }, 400);
+      }
+      if (!targetMessageId || !allowedMessageIds.has(targetMessageId)) {
+        return c.json(
+          { error: 'Forbidden: only specifically reported messages can be removed.' },
+          403
+        );
+      }
+      const chatRes = await fetch(`${ctx.docsBase}/chats/${encodeURIComponent(chatId)}`, {
+        headers: { Authorization: `Bearer ${ctx.saToken}` },
+      });
+      if (!chatRes.ok) return c.json({ error: 'Referenced conversation not found.' }, 404);
+      const chatDoc = (await chatRes.json()) as FsDoc;
+      if (!fsStrArr(chatDoc.fields, 'memberIds').includes(reporterUid)) {
+        return c.json({ error: 'Forbidden: reporter is not a participant.' }, 403);
+      }
+      // Soft-redact content instead of hard-deleting threads or records.
+      const patchMsgRes = await fetch(
+        `${ctx.docsBase}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(
+          targetMessageId
+        )}?updateMask.fieldPaths=text&updateMask.fieldPaths=removedByModeration&updateMask.fieldPaths=removedAtMs&updateMask.fieldPaths=removedBy`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${ctx.saToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields: {
+              text: { stringValue: REMOVED_MESSAGE_PLACEHOLDER },
+              removedByModeration: { booleanValue: true },
+              removedAtMs: { integerValue: String(nowMs) },
+              removedBy: { stringValue: guard.uid },
+            },
+          }),
+        }
+      );
+      if (!patchMsgRes.ok) {
+        return c.json({ error: 'Unable to remove reported message.' }, 502);
+      }
+      resolutionAction = `Removed reported message ${targetMessageId}`.slice(0, 120);
+    } else if (action === 'warn' || action === 'suspend') {
+      if (!targetUid || !isValidFirestoreDocId(targetUid)) {
+        return c.json({ error: 'A valid target user ID is required.' }, 400);
+      }
+      if (targetUid === guard.uid) {
+        return c.json({ error: 'You cannot take moderation action against your own account.' }, 400);
+      }
+      if (!chatId || !isValidFirestoreDocId(chatId)) {
+        return c.json({ error: 'Report does not reference a valid conversation.' }, 400);
+      }
+      const chatRes = await fetch(`${ctx.docsBase}/chats/${encodeURIComponent(chatId)}`, {
+        headers: { Authorization: `Bearer ${ctx.saToken}` },
+      });
+      if (!chatRes.ok) return c.json({ error: 'Referenced conversation not found.' }, 404);
+      const chatDoc = (await chatRes.json()) as FsDoc;
+      const memberIds = fsStrArr(chatDoc.fields, 'memberIds');
+      if (!memberIds.includes(reporterUid) || !memberIds.includes(targetUid)) {
+        return c.json({ error: 'Forbidden: target user must be a participant of the reported conversation.' }, 403);
+      }
+
+      if (action === 'warn') {
+        const notifId = `warn_${nowMs}_${generateCryptoTokenHex(4)}`;
+        const warnRes = await fetch(
+          `${ctx.docsBase}/users/${encodeURIComponent(targetUid)}/notifications/${encodeURIComponent(notifId)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${ctx.saToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              fields: {
+                id: { stringValue: notifId },
+                recipientId: { stringValue: targetUid },
+                actorId: { stringValue: guard.uid },
+                actorName: { stringValue: 'Looma Moderation' },
+                actorAvatar: { stringValue: '' },
+                type: { stringValue: 'system' },
+                title: { stringValue: 'Community Guidelines Warning' },
+                body: { stringValue: reason.slice(0, 240) },
+                targetPostId: { stringValue: '' },
+                read: { booleanValue: false },
+                createdAt: { timestampValue: nowIso },
+              },
+            }),
+          }
+        );
+        if (!warnRes.ok) {
+          return c.json({ error: 'Unable to send moderation warning.' }, 502);
+        }
+        resolutionAction = `Warned participant ${targetUid}`.slice(0, 120);
+      } else {
+        const modRes = await fetch(
+          `${ctx.docsBase}/userModeration/${encodeURIComponent(targetUid)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${ctx.saToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              fields: {
+                uid: { stringValue: targetUid },
+                status: { stringValue: 'suspended' },
+                reason: { stringValue: reason.slice(0, 400) },
+                updatedBy: { stringValue: guard.uid },
+                updatedAt: { timestampValue: nowIso },
+              },
+            }),
+          }
+        );
+        if (!modRes.ok) {
+          return c.json({ error: 'Unable to suspend participant.' }, 502);
+        }
+        resolutionAction = `Suspended participant ${targetUid}`.slice(0, 120);
+      }
+    }
+
+    const updateReportRes = await fetch(
+      `${ctx.docsBase}/reports/${encodeURIComponent(
+        reportId
+      )}?updateMask.fieldPaths=status&updateMask.fieldPaths=resolutionAction&updateMask.fieldPaths=reviewedBy&updateMask.fieldPaths=reviewedAtMs&updateMask.fieldPaths=updatedAt`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${ctx.saToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            status: { stringValue: nextReportStatus },
+            resolutionAction: { stringValue: resolutionAction },
+            reviewedBy: { stringValue: guard.uid },
+            reviewedAtMs: { integerValue: String(nowMs) },
+            updatedAt: { timestampValue: nowIso },
+          },
+        }),
+      }
+    );
+    if (!updateReportRes.ok) {
+      return c.json({ error: 'Unable to update report resolution.' }, 502);
+    }
+
+    await writeCommsAuditLog(ctx.docsBase, ctx.saToken, {
+      actorUid: guard.uid,
+      actorEmail: guard.email,
+      action: `comms.report.${action}`,
+      targetType: 'report',
+      targetId: reportId,
+      summary: resolutionAction,
+      reason,
+    });
+
+    return c.json({
+      ok: true,
+      reportId,
+      action,
+      status: nextReportStatus,
+      resolutionAction,
+    });
+  });
+
+  app.get('/api/admin/comms/support-threads', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const supportUids = parseOfficialSupportUids(c.env.LOOMA_SUPPORT_UID);
+    if (supportUids.length === 0) {
+      return c.json({
+        ok: true,
+        configured: false,
+        threads: [],
+        message: 'Set LOOMA_SUPPORT_UID to enable Looma Administration support threads.',
+      });
+    }
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const primarySupportUid = supportUids[0];
+    const queryRes = await fetch(`${ctx.docsBase}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ctx.saToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'chats' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'memberIds' },
+              op: 'ARRAY_CONTAINS',
+              value: { stringValue: primarySupportUid },
+            },
+          },
+          limit: 60,
+        },
+      }),
+    });
+    if (!queryRes.ok) {
+      return c.json({ error: 'Unable to load support threads.' }, 502);
+    }
+
+    const rows = (await queryRes.json().catch(() => [])) as Array<{ document?: FsDoc }>;
+    const threads = rows
+      .map((row) => row.document)
+      .filter((d): d is FsDoc => Boolean(d?.fields))
+      .filter((d) => isSupportThreadMemberList(fsStrArr(d.fields, 'memberIds'), supportUids))
+      .map((d) => {
+        const f = d.fields!;
+        return {
+          id: fsStr(f, 'id') || fsDocIdFromName(d.name),
+          title: fsStr(f, 'title') || 'Support Thread',
+          isGroup: fsBool(f, 'isGroup'),
+          memberIds: fsStrArr(f, 'memberIds'),
+          lastMessagePreview: sanitizeCommsMessageText(fsStr(f, 'lastMessageText')),
+          updatedAtMs: fsTimeMs(f, 'updatedAtMs', 'updatedAt'),
+          createdAtMs: fsTimeMs(f, 'createdAtMs', 'createdAt'),
+        };
+      })
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+    return c.json({ ok: true, configured: true, threads });
+  });
+
+  app.get('/api/admin/comms/support-threads/:chatId/messages', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const chatId = (c.req.param('chatId') || '').trim();
+    if (!isValidFirestoreDocId(chatId)) {
+      return c.json({ error: 'Invalid thread ID.' }, 400);
+    }
+    const reasonCheck = validateCommsReason(c.req.query('reason'));
+    if (!reasonCheck.ok) {
+      return c.json({ error: reasonCheck.error }, 400);
+    }
+    const supportUids = parseOfficialSupportUids(c.env.LOOMA_SUPPORT_UID);
+    if (supportUids.length === 0) {
+      return c.json({ error: 'Support thread account is not configured.' }, 404);
+    }
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const chatRes = await fetch(`${ctx.docsBase}/chats/${encodeURIComponent(chatId)}`, {
+      headers: { Authorization: `Bearer ${ctx.saToken}` },
+    });
+    if (chatRes.status === 404) {
+      return c.json({ error: 'Support thread not found.' }, 404);
+    }
+    if (!chatRes.ok) {
+      return c.json({ error: 'Unable to load support thread.' }, 502);
+    }
+    const chatDoc = (await chatRes.json()) as FsDoc;
+    const memberIds = fsStrArr(chatDoc.fields, 'memberIds');
+    if (!isSupportThreadMemberList(memberIds, supportUids)) {
+      return c.json(
+        { error: 'Forbidden: private user conversations cannot be viewed.' },
+        403
+      );
+    }
+
+    const msgsRes = await fetch(
+      `${ctx.docsBase}/chats/${encodeURIComponent(chatId)}/messages?pageSize=200`,
+      {
+        headers: { Authorization: `Bearer ${ctx.saToken}` },
+      }
+    );
+    if (!msgsRes.ok) {
+      return c.json({ error: 'Unable to load support thread messages.' }, 502);
+    }
+    const msgsPayload = (await msgsRes.json().catch(() => ({}))) as { documents?: FsDoc[] };
+    const messages = (msgsPayload.documents || [])
+      .filter((d) => Boolean(d.fields))
+      .map((d) => {
+        const mf = d.fields!;
+        const sanitized = classifyAndSanitizeCommsMessage(
+          fsStr(mf, 'text'),
+          fsBool(mf, 'removedByModeration')
+        );
+        const senderId = fsStr(mf, 'senderId');
+        return {
+          id: fsStr(mf, 'id') || fsDocIdFromName(d.name),
+          senderId,
+          senderName: fsStr(mf, 'senderName') || 'Member',
+          isSupportAgent: supportUids.includes(senderId),
+          text: sanitized.text,
+          messageKind: sanitized.messageKind,
+          removedByModeration: sanitized.removedByModeration,
+          createdAtMs: fsTimeMs(mf, 'createdAtMs', 'createdAt'),
+        };
+      })
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+
+    await writeCommsAuditLog(ctx.docsBase, ctx.saToken, {
+      actorUid: guard.uid,
+      actorEmail: guard.email,
+      action: 'comms.support.view',
+      targetType: 'support_chat',
+      targetId: chatId,
+      summary: `Viewed support thread ${chatId} (${messages.length} messages).`,
+      reason: reasonCheck.reason,
+    });
+
+    return c.json({
+      ok: true,
+      thread: {
+        id: chatId,
+        title: fsStr(chatDoc.fields, 'title') || 'Support Thread',
+        memberIds,
+      },
+      messages,
+    });
+  });
+
+  app.post('/api/admin/comms/support-threads/:chatId/messages', requireVerifiedAuth, async (c) => {
+    const guard = await requireCommsAccess(c);
+    if (!guard.ok) return guard.response;
+
+    const chatId = (c.req.param('chatId') || '').trim();
+    if (!isValidFirestoreDocId(chatId)) {
+      return c.json({ error: 'Invalid thread ID.' }, 400);
+    }
+    const body = (await c.req.json().catch(() => null)) as { text?: unknown; reason?: unknown } | null;
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (text.length < 1 || text.length > 1000) {
+      return c.json({ error: 'Reply text must be between 1 and 1000 characters.' }, 400);
+    }
+    const reasonCheck = validateCommsReason(body?.reason);
+    if (!reasonCheck.ok) {
+      return c.json({ error: reasonCheck.error }, 400);
+    }
+    const supportUids = parseOfficialSupportUids(c.env.LOOMA_SUPPORT_UID);
+    if (supportUids.length === 0) {
+      return c.json({ error: 'Support thread account is not configured.' }, 404);
+    }
+    const supportSenderUid = supportUids[0];
+    const supportSenderName =
+      (c.env.LOOMA_SUPPORT_NAME || 'Looma Administration').trim().slice(0, 60) || 'Looma Administration';
+
+    const ctx = await getCommsFirestoreContext(c.env);
+    if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status as 503);
+
+    const chatRes = await fetch(`${ctx.docsBase}/chats/${encodeURIComponent(chatId)}`, {
+      headers: { Authorization: `Bearer ${ctx.saToken}` },
+    });
+    if (chatRes.status === 404) {
+      return c.json({ error: 'Support thread not found.' }, 404);
+    }
+    if (!chatRes.ok) {
+      return c.json({ error: 'Unable to load support thread.' }, 502);
+    }
+    const chatDoc = (await chatRes.json()) as FsDoc;
+    const memberIds = fsStrArr(chatDoc.fields, 'memberIds');
+    if (!isSupportThreadMemberList(memberIds, supportUids)) {
+      return c.json(
+        { error: 'Forbidden: replies are only allowed in Looma Administration support threads.' },
+        403
+      );
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const messageId = `sup_${nowMs}_${generateCryptoTokenHex(4)}`;
+    const sanitizedPreview = sanitizeCommsMessageText(text).slice(0, 120);
+
+    const createMsgRes = await fetch(
+      `${ctx.docsBase}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${ctx.saToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            id: { stringValue: messageId },
+            chatId: { stringValue: chatId },
+            senderId: { stringValue: supportSenderUid },
+            senderName: { stringValue: supportSenderName },
+            senderAvatar: { stringValue: '' },
+            text: { stringValue: text },
+            memberIds: { arrayValue: { values: memberIds.map((m) => ({ stringValue: m })) } },
+            createdAt: { timestampValue: nowIso },
+          },
+        }),
+      }
+    );
+    if (!createMsgRes.ok) {
+      return c.json({ error: 'Unable to send support reply.' }, 502);
+    }
+
+    await fetch(
+      `${ctx.docsBase}/chats/${encodeURIComponent(
+        chatId
+      )}?updateMask.fieldPaths=lastMessageText&updateMask.fieldPaths=lastMessageSenderId&updateMask.fieldPaths=updatedAt`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${ctx.saToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            lastMessageText: { stringValue: sanitizedPreview },
+            lastMessageSenderId: { stringValue: supportSenderUid },
+            updatedAt: { timestampValue: nowIso },
+          },
+        }),
+      }
+    );
+
+    await writeCommsAuditLog(ctx.docsBase, ctx.saToken, {
+      actorUid: guard.uid,
+      actorEmail: guard.email,
+      action: 'comms.support.reply',
+      targetType: 'support_chat',
+      targetId: chatId,
+      summary: `Replied as ${supportSenderName} in support thread ${chatId}.`,
+      reason: reasonCheck.reason,
+    });
+
+    return c.json({
+      ok: true,
+      message: {
+        id: messageId,
+        senderId: supportSenderUid,
+        senderName: supportSenderName,
+        isSupportAgent: true,
+        text: sanitizeCommsMessageText(text),
+        messageKind: 'text',
+        removedByModeration: false,
+        createdAtMs: nowMs,
+      },
+    });
   });
 
   // --- Cloudflare Calls / WebRTC SFU Endpoints (Protected & Scoped) ---
@@ -4498,10 +5419,10 @@ export function createWorkerApp() {
         }
       }
     } catch {
-      // Fall back to starter catalog if Firestore REST request fails transiently
+      // Return empty catalog if Firestore REST request fails transiently
     }
 
-    const merged = mergeCatalogTracks(firestoreTracks, STARTER_MUSIC_TRACKS);
+    const merged = mergeCatalogTracks(firestoreTracks, []);
     cachedApprovedTracks = { at: now, byId: merged };
     return merged;
   };
@@ -4522,10 +5443,6 @@ export function createWorkerApp() {
       if (res.status === 404 || res.status === 403) {
         // 403 from public unauthenticated read means track is NOT approved (pending/rejected/removed)
         if (res.status === 403) {
-          const starter = STARTER_MUSIC_TRACKS.find((t) => t.id === trackId);
-          if (starter) {
-            return { ...starter, status: 'removed' };
-          }
           return {
             id: trackId,
             title: '',
@@ -5131,74 +6048,352 @@ export function createWorkerApp() {
     });
   });
 
-  app.post('/api/music/tracks/:trackId/event', async (c) => {
-    const rate = rateLimiter.check(`music_event:${getRateLimitClientKey(c)}`, 90, 60_000);
-    if (!rate.allowed) {
-      return c.json({ error: 'Music event rate limit exceeded.' }, 429);
+  const parseRestNumber = (val: FirestoreRestValue | undefined, fallback = 0): number => {
+    if (typeof val?.doubleValue === 'number' && Number.isFinite(val.doubleValue)) {
+      return val.doubleValue;
+    }
+    if (typeof val?.integerValue === 'string') {
+      const n = Number(val.integerValue);
+      if (Number.isFinite(n)) return n;
+    }
+    return fallback;
+  };
+
+  let cachedMonetizationConfig: {
+    expiresAt: number;
+    data: {
+      minListenSeconds: number;
+      maxPaidPlaysPerUserPerDay: number;
+      maxPaidUsesPerUserPerDay: number;
+      maxPaidUsesPerTrackPerMonth: number;
+      blockSelfPlays: boolean;
+      requireVerifiedAccount: boolean;
+    };
+  } | null = null;
+
+  app.post('/api/music/tracks/:trackId/event', requireVerifiedAuth, async (c) => {
+    const authUser = c.get('authUser');
+    const authToken = c.get('authToken');
+    const ipRate = rateLimiter.check(`music_event:${getRateLimitClientKey(c)}`, 90, 60_000);
+    const uidRate = rateLimiter.check(`music_event_uid:${authUser.uid}`, 40, 60_000);
+    if (!ipRate.allowed || !uidRate.allowed) {
+      return c.json({ ok: false, error: 'Music event rate limit exceeded.' }, 429);
     }
 
     const trackId = (c.req.param('trackId') || '').trim();
     if (!trackId || !/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
-      return c.json({ error: 'Invalid track ID.' }, 400);
+      return c.json({ ok: false, error: 'Invalid track ID.' }, 400);
     }
 
-    let body: { type?: unknown } = {};
+    let body: { type?: unknown; listenedSeconds?: unknown; clipDurationSeconds?: unknown } = {};
     try {
-      body = (await c.req.json()) as { type?: unknown };
+      body = (await c.req.json()) as {
+        type?: unknown;
+        listenedSeconds?: unknown;
+        clipDurationSeconds?: unknown;
+      };
     } catch {
-      return c.json({ error: 'Invalid JSON body.' }, 400);
+      return c.json({ ok: false, error: 'Invalid JSON body.' }, 400);
     }
+
     const eventType = body.type === 'use' ? 'use' : body.type === 'play' ? 'play' : null;
     if (!eventType) {
-      return c.json({ error: 'Invalid event type. Expected "play" or "use".' }, 400);
+      return c.json({ ok: false, error: 'Invalid event type. Expected "play" or "use".' }, 400);
     }
 
-    const authHeader = c.req.header('Authorization') || '';
-    if (!authHeader.startsWith('Bearer ')) {
-      return c.json({ ok: true, skipped: 'unauthenticated' });
-    }
-    const idToken = authHeader.slice(7).trim();
-    if (!idToken) {
-      return c.json({ ok: true, skipped: 'unauthenticated' });
+    if (!authUser.uid || !authToken) {
+      return c.json({ ok: true, qualified: false, skipped: 'unauthenticated' });
     }
 
     const fb = getFirebaseSettings(c.env);
-    const fieldPath = eventType === 'use' ? 'useCount' : 'playCount';
-    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    const docsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       fb.projectId
-    )}/databases/${encodeURIComponent(fb.databaseId)}/documents:commit`;
-    const docPath = `projects/${fb.projectId}/databases/${fb.databaseId}/documents/musicTracks/${trackId}`;
+    )}/databases/${encodeURIComponent(fb.databaseId)}/documents`;
+    const docPathPrefix = `projects/${fb.projectId}/databases/${fb.databaseId}/documents`;
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    };
+
+    const nowMs = Date.now();
+    const nowDate = new Date(nowMs);
+    const dayKey = `${nowDate.getUTCFullYear()}${String(nowDate.getUTCMonth() + 1).padStart(
+      2,
+      '0'
+    )}${String(nowDate.getUTCDate()).padStart(2, '0')}`;
+    const monthKey = dayKey.slice(0, 6);
+
+    // Load server-controlled monetization limits (cached 60s)
+    if (!cachedMonetizationConfig || cachedMonetizationConfig.expiresAt < nowMs) {
+      const defaults = {
+        minListenSeconds: 30,
+        maxPaidPlaysPerUserPerDay: 50,
+        maxPaidUsesPerUserPerDay: 5,
+        maxPaidUsesPerTrackPerMonth: 100,
+        blockSelfPlays: true,
+        requireVerifiedAccount: true,
+      };
+      try {
+        const cfgRes = await fetch(`${docsBase}/musicMonetizationConfig/default`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (cfgRes.ok) {
+          const cfgDoc = (await cfgRes.json()) as {
+            fields?: Record<string, FirestoreRestValue>;
+          };
+          const f = cfgDoc.fields || {};
+          cachedMonetizationConfig = {
+            expiresAt: nowMs + 60_000,
+            data: {
+              minListenSeconds: Math.max(
+                10,
+                Math.min(180, Math.round(parseRestNumber(f.minListenSeconds, 30)))
+              ),
+              maxPaidPlaysPerUserPerDay: Math.max(
+                1,
+                Math.min(200, Math.round(parseRestNumber(f.maxPaidPlaysPerUserPerDay, 50)))
+              ),
+              maxPaidUsesPerUserPerDay: Math.max(
+                1,
+                Math.min(20, Math.round(parseRestNumber(f.maxPaidUsesPerUserPerDay, 5)))
+              ),
+              maxPaidUsesPerTrackPerMonth: Math.max(
+                0,
+                Math.min(5000, Math.round(parseRestNumber(f.maxPaidUsesPerTrackPerMonth, 100)))
+              ),
+              blockSelfPlays: f.blockSelfPlays?.booleanValue !== false,
+              requireVerifiedAccount: f.requireVerifiedAccount?.booleanValue !== false,
+            },
+          };
+        } else {
+          cachedMonetizationConfig = { expiresAt: nowMs + 30_000, data: defaults };
+        }
+      } catch {
+        cachedMonetizationConfig = { expiresAt: nowMs + 15_000, data: defaults };
+      }
+    }
+    const policy = cachedMonetizationConfig.data;
 
     try {
-      const res = await fetch(commitUrl, {
+      // 1. Verify track exists, is approved, and read duration/owner
+      const trackRes = await fetch(`${docsBase}/musicTracks/${encodeURIComponent(trackId)}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (trackRes.status === 404) {
+        return c.json({ ok: true, qualified: false, skipped: 'not_found' });
+      }
+      if (!trackRes.ok) {
+        return c.json({ ok: true, qualified: false, skipped: 'track_unavailable' });
+      }
+      const trackDoc = (await trackRes.json()) as {
+        fields?: Record<string, FirestoreRestValue>;
+      };
+      const tf = trackDoc.fields || {};
+      const status = tf.status?.stringValue || (tf.isLegacy?.booleanValue ? 'approved' : 'pending');
+      if (status !== 'approved' && !tf.isLegacy?.booleanValue) {
+        return c.json({ ok: true, qualified: false, skipped: 'track_not_approved' });
+      }
+      const trackOwnerUid = tf.uploadedBy?.stringValue || '';
+      const trackDuration = Math.max(1, parseRestNumber(tf.durationSeconds, 120));
+
+      // 2. Block self-plays and self-bonuses from earning royalties
+      if (policy.blockSelfPlays && trackOwnerUid && trackOwnerUid === authUser.uid) {
+        return c.json({ ok: true, qualified: false, skipped: 'self_play' });
+      }
+
+      // 3. Verify listen duration for play events (30s for full tracks/clips; 80% for shorter clips)
+      const listenedSeconds = Math.max(0, Math.round(Number(body.listenedSeconds) || 0));
+      const clipDuration =
+        typeof body.clipDurationSeconds === 'number' && Number.isFinite(body.clipDurationSeconds)
+          ? Math.max(1, Math.round(body.clipDurationSeconds))
+          : 0;
+      const effectiveDuration =
+        clipDuration > 0 ? Math.min(trackDuration, clipDuration) : trackDuration;
+      const requiredSeconds =
+        effectiveDuration >= policy.minListenSeconds
+          ? policy.minListenSeconds
+          : Math.max(1, Math.min(effectiveDuration, Math.ceil(effectiveDuration * 0.8)));
+
+      if (eventType === 'play' && listenedSeconds < requiredSeconds) {
+        return c.json({
+          ok: true,
+          qualified: false,
+          skipped: 'listen_too_short',
+          requiredSeconds,
+        });
+      }
+
+      // 4. Check deterministic per-user/track/UTC-day receipt + daily user cap + monthly track cap
+      const receiptId =
+        eventType === 'use'
+          ? `${authUser.uid}_${trackId}_${dayKey}_use`
+          : `${authUser.uid}_${trackId}_${dayKey}`;
+      const statId = `${authUser.uid}_${dayKey}`;
+      const monthId = `${trackId}_${monthKey}`;
+
+      const [receiptCheckRes, statCheckRes, monthCheckRes] = await Promise.all([
+        fetch(`${docsBase}/musicDailyPlayReceipts/${encodeURIComponent(receiptId)}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }),
+        fetch(`${docsBase}/musicDailyUserStats/${encodeURIComponent(statId)}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }),
+        fetch(`${docsBase}/musicTrackMonths/${encodeURIComponent(monthId)}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }),
+      ]);
+
+      if (receiptCheckRes.ok) {
+        return c.json({
+          ok: true,
+          qualified: false,
+          skipped: eventType === 'use' ? 'daily_use_limit' : 'daily_track_limit',
+        });
+      }
+
+      let currentPlaysToday = 0;
+      let currentUsesToday = 0;
+      if (statCheckRes.ok) {
+        const sd = (await statCheckRes.json()) as { fields?: Record<string, FirestoreRestValue> };
+        currentPlaysToday = Math.max(0, Math.round(parseRestNumber(sd.fields?.paidPlaysCount, 0)));
+        currentUsesToday = Math.max(0, Math.round(parseRestNumber(sd.fields?.paidUsesCount, 0)));
+      }
+      if (eventType === 'play' && currentPlaysToday >= policy.maxPaidPlaysPerUserPerDay) {
+        return c.json({ ok: true, qualified: false, skipped: 'daily_user_limit' });
+      }
+      if (eventType === 'use' && currentUsesToday >= policy.maxPaidUsesPerUserPerDay) {
+        return c.json({ ok: true, qualified: false, skipped: 'daily_user_use_limit' });
+      }
+
+      let currentMonthUses = 0;
+      if (monthCheckRes.ok) {
+        const md = (await monthCheckRes.json()) as { fields?: Record<string, FirestoreRestValue> };
+        currentMonthUses = Math.max(0, Math.round(parseRestNumber(md.fields?.qualifiedUses, 0)));
+      }
+      if (
+        eventType === 'use' &&
+        policy.maxPaidUsesPerTrackPerMonth > 0 &&
+        currentMonthUses >= policy.maxPaidUsesPerTrackPerMonth
+      ) {
+        return c.json({ ok: true, qualified: false, skipped: 'monthly_track_use_cap' });
+      }
+
+      // 5. Atomic commit: immutable receipt + daily user stat + monthly track rollup + track counter
+      const isPlay = eventType === 'play';
+      const trackField = isPlay ? 'playCount' : 'useCount';
+      const qualField = isPlay ? 'qualifiedPlayCount' : 'qualifiedUseCount';
+      const statField = isPlay ? 'paidPlaysCount' : 'paidUsesCount';
+      const monthField = isPlay ? 'qualifiedPlays' : 'qualifiedUses';
+
+      const commitRes = await fetch(`${docsBase}:commit`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: authHeaders,
         body: JSON.stringify({
           writes: [
             {
-              transform: {
-                document: docPath,
-                fieldTransforms: [
-                  {
-                    fieldPath,
-                    increment: { integerValue: '1' },
-                  },
-                ],
+              update: {
+                name: `${docPathPrefix}/musicDailyPlayReceipts/${receiptId}`,
+                fields: {
+                  id: { stringValue: receiptId },
+                  uid: { stringValue: authUser.uid },
+                  trackId: { stringValue: trackId },
+                  trackOwnerUid: { stringValue: trackOwnerUid },
+                  kind: { stringValue: eventType },
+                  dayKey: { stringValue: dayKey },
+                  monthKey: { stringValue: monthKey },
+                  listenedSeconds: { integerValue: String(isPlay ? listenedSeconds : 0) },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: 'createdAt',
+                  setToServerValue: 'REQUEST_TIME',
+                },
+              ],
+              currentDocument: { exists: false },
+            },
+            {
+              update: {
+                name: `${docPathPrefix}/musicDailyUserStats/${statId}`,
+                fields: {
+                  id: { stringValue: statId },
+                  uid: { stringValue: authUser.uid },
+                  dayKey: { stringValue: dayKey },
+                  paidPlaysCount: { integerValue: String(currentPlaysToday + (isPlay ? 1 : 0)) },
+                  paidUsesCount: { integerValue: String(currentUsesToday + (isPlay ? 0 : 1)) },
+                  updatedAtMs: { integerValue: String(nowMs) },
+                },
+              },
+              updateMask: {
+                fieldPaths: ['id', 'uid', 'dayKey', 'paidPlaysCount', 'paidUsesCount', 'updatedAtMs'],
+              },
+            },
+            {
+              update: {
+                name: `${docPathPrefix}/musicTrackMonths/${monthId}`,
+                fields: {
+                  id: { stringValue: monthId },
+                  trackId: { stringValue: trackId },
+                  ownerUid: { stringValue: trackOwnerUid },
+                  monthKey: { stringValue: monthKey },
+                  updatedAtMs: { integerValue: String(nowMs) },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: monthField,
+                  increment: { integerValue: '1' },
+                },
+              ],
+              updateMask: {
+                fieldPaths: ['id', 'trackId', 'ownerUid', 'monthKey', 'updatedAtMs'],
+              },
+            },
+            {
+              update: {
+                name: `${docPathPrefix}/musicTracks/${trackId}`,
+                fields: {
+                  lastQualifiedAtMs: { integerValue: String(nowMs) },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: trackField,
+                  increment: { integerValue: '1' },
+                },
+                {
+                  fieldPath: qualField,
+                  increment: { integerValue: '1' },
+                },
+              ],
+              updateMask: {
+                fieldPaths: ['lastQualifiedAtMs'],
               },
             },
           ],
         }),
       });
-      if (res.ok) {
+
+      if (commitRes.ok) {
         cachedApprovedTracks = null;
-        return c.json({ ok: true, eventType, trackId });
+        return c.json({
+          ok: true,
+          qualified: true,
+          eventType,
+          trackId,
+          dayKey,
+          statField,
+        });
       }
-      return c.json({ ok: true, skipped: res.status === 404 ? 'starter_track' : 'rejected' });
+
+      // 409 / ALREADY_EXISTS means a concurrent duplicate lost the race cleanly
+      const errText = await commitRes.text().catch(() => '');
+      if (commitRes.status === 409 || errText.includes('ALREADY_EXISTS')) {
+        return c.json({ ok: true, qualified: false, skipped: 'daily_track_limit' });
+      }
+      return c.json({ ok: true, qualified: false, skipped: 'rejected' });
     } catch {
-      return c.json({ ok: false, error: 'Unable to record music event.' }, 502);
+      return c.json({ ok: false, qualified: false, error: 'Unable to record music event.' }, 502);
     }
   });
 

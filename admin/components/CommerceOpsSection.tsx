@@ -534,17 +534,11 @@ export function CommerceOpsSection({
 
   return (
     <div className="space-y-6" data-testid="admin-commerce-section">
-      {/* Header & Top Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <ShoppingBag className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <span>Marketplace &amp; Commerce</span>
-          </h1>
-          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage developer-created storefronts, studio catalog SKUs, buyer orders, and the reverse-proxy bridge to your Ecommerce Dashboard.
-          </p>
-        </div>
+      {/* Top Actions */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Manage developer-created storefronts, studio catalog SKUs, buyer orders, and the commerce proxy bridge.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
@@ -552,20 +546,20 @@ export function CommerceOpsSection({
             role="switch"
             aria-checked={marketplaceEnabled}
             onClick={() => void onToggleMarketplaceFlag()}
-            className={`min-h-[38px] px-3 rounded-lg border text-base font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[38px] px-3 rounded-lg border text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ${
               marketplaceEnabled
                 ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                : 'border-slate-200/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-400'
             }`}
           >
-            Storefront: {marketplaceEnabled ? 'LIVE' : 'OFF'}
+            Storefront: {marketplaceEnabled ? 'Live' : 'Off'}
           </button>
 
           <button
             type="button"
             disabled={loadingProxy}
             onClick={() => void refreshCommerceProxy()}
-            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] px-3 rounded-lg border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-[#111827] text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingProxy ? 'animate-spin' : ''}`} />
             <span>Sync Proxy</span>
@@ -579,7 +573,7 @@ export function CommerceOpsSection({
                 href={safeDashboardUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-base font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-blue-600 dark:hover:bg-blue-500 dark:hover:text-white text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Ecommerce Dashboard</span>
@@ -628,7 +622,7 @@ export function CommerceOpsSection({
       )}
 
       {/* Sub-navigation Tabs */}
-      <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
+      <div className="flex items-center gap-1.5 border-b border-slate-200/80 dark:border-slate-800/80 pb-3 overflow-x-auto">
         {(
           [
             { id: 'overview', label: 'Overview & Proxy' },
@@ -644,7 +638,7 @@ export function CommerceOpsSection({
             className={`min-h-[36px] px-3.5 rounded-lg text-base font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               tab === item.id
                 ? 'bg-blue-600 text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                : 'bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             {item.label}
@@ -657,7 +651,7 @@ export function CommerceOpsSection({
         <div className="space-y-6">
           {/* Metric Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-4">
               <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Published Stores
               </p>
@@ -670,7 +664,7 @@ export function CommerceOpsSection({
               </span>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-4">
               <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Active Catalog SKUs
               </p>
@@ -683,7 +677,7 @@ export function CommerceOpsSection({
               </span>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-4">
               <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Marketplace Orders
               </p>
@@ -695,7 +689,7 @@ export function CommerceOpsSection({
               </span>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-4">
               <p className="text-base font-mono uppercase text-slate-500 dark:text-slate-400">
                 Gross Volume
               </p>
@@ -709,8 +703,8 @@ export function CommerceOpsSection({
           </div>
 
           {/* Commerce Service Status Card */}
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Server className="w-5 h-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                 <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
@@ -734,13 +728,13 @@ export function CommerceOpsSection({
                   Orders, storefronts, and catalog items sync with the commerce service when connected.
                 </p>
                 <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
+                  <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-950 p-3">
                     <span className="text-base text-slate-500 dark:text-slate-400 block">Store Routing</span>
                     <span className="font-semibold text-slate-900 dark:text-white mt-0.5 block">
                       Per store
                     </span>
                   </div>
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3">
+                  <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-950 p-3">
                     <span className="text-base text-slate-500 dark:text-slate-400 block">Seller Sign-In</span>
                     <span className="font-semibold text-slate-900 dark:text-white mt-0.5 block">
                       {proxyStatus?.ssoConfigured ? 'Ready' : 'Not set up'}
@@ -749,7 +743,7 @@ export function CommerceOpsSection({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
                 {proxyStatus?.upstreamConfigured && upstreamStats ? (
                   <>
                     <p className="font-semibold text-slate-900 dark:text-white">
@@ -805,7 +799,7 @@ export function CommerceOpsSection({
 
           {/* Quick Actions & Low Stock */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                   Quick Catalog Actions
@@ -846,7 +840,7 @@ export function CommerceOpsSection({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+            <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 space-y-3">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 Low Stock Inventory Alerts
               </h3>
@@ -901,7 +895,7 @@ export function CommerceOpsSection({
           </div>
 
           {stores.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+            <div className="rounded-2xl border border-dashed border-slate-200/80 dark:border-slate-800/80 p-10 text-center space-y-3">
               <Store className="w-8 h-8 mx-auto text-slate-400" />
               <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No storefronts configured yet
@@ -915,7 +909,7 @@ export function CommerceOpsSection({
               {stores.map((store) => (
                 <article
                   key={store.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between"
+                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden flex flex-col justify-between"
                 >
                   <div>
                     <div className="h-28 bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -1043,14 +1037,14 @@ export function CommerceOpsSection({
                   value={productSearch}
                   onChange={(e) => setProductSearch(e.target.value)}
                   placeholder="Search SKU title, store, category..."
-                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <select
                 aria-label="Filter products by storefront"
                 value={productStoreFilter}
                 onChange={(e) => setProductStoreFilter(e.target.value)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base"
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] text-base"
               >
                 <option value="all">All Storefronts</option>
                 {stores.map((s) => (
@@ -1072,7 +1066,7 @@ export function CommerceOpsSection({
           </div>
 
           {filteredProducts.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
+            <div className="rounded-2xl border border-dashed border-slate-200/80 dark:border-slate-800/80 p-10 text-center space-y-2">
               <ShoppingBag className="w-8 h-8 mx-auto text-slate-400" />
               <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No products match your filter
@@ -1083,7 +1077,7 @@ export function CommerceOpsSection({
               {filteredProducts.map((product) => (
                 <article
                   key={product.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between"
+                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden flex flex-col justify-between"
                 >
                   <div>
                     <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -1198,7 +1192,7 @@ export function CommerceOpsSection({
                 value={orderSearch}
                 onChange={(e) => setOrderSearch(e.target.value)}
                 placeholder="Search order ID, buyer name, email, store..."
-                className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -1206,7 +1200,7 @@ export function CommerceOpsSection({
               aria-label="Filter orders by status"
               value={orderStatusFilter}
               onChange={(e) => setOrderStatusFilter(e.target.value as 'ALL' | OrderStatus)}
-              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base font-mono"
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] text-base font-mono"
             >
               <option value="ALL">All Statuses</option>
               {ORDER_STATUSES.map((st) => (
@@ -1218,7 +1212,7 @@ export function CommerceOpsSection({
           </div>
 
           {filteredOrders.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-10 text-center space-y-2">
+            <div className="rounded-2xl border border-dashed border-slate-200/80 dark:border-slate-800/80 p-10 text-center space-y-2">
               <Package className="w-8 h-8 mx-auto text-slate-400" />
               <p className="text-base font-semibold text-slate-700 dark:text-slate-200">
                 No orders found
@@ -1229,7 +1223,7 @@ export function CommerceOpsSection({
               {filteredOrders.map((order) => (
                 <article
                   key={order.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3"
+                  className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 space-y-3"
                 >
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="space-y-0.5">
@@ -1390,7 +1384,7 @@ export function CommerceOpsSection({
           aria-label={editingStore ? 'Edit Storefront' : 'Create Storefront'}
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl looma-stage-enter">
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 shadow-2xl looma-stage-enter">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 {editingStore ? `Edit ${editingStore.name}` : 'Create Marketplace Storefront'}
@@ -1598,7 +1592,7 @@ export function CommerceOpsSection({
           aria-label={editingProduct ? 'Edit Product' : 'Add Product'}
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl looma-stage-enter">
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 shadow-2xl looma-stage-enter">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 {editingProduct ? `Edit ${editingProduct.title}` : 'Add Catalog Product'}

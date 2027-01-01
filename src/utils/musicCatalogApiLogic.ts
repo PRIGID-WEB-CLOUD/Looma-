@@ -141,6 +141,9 @@ export function parseFirestoreMusicTrackDoc(
     isFeatured: readBool(fields.isFeatured, false),
     playCount: Math.max(0, readNum(fields.playCount, 0)),
     useCount: Math.max(0, readNum(fields.useCount, 0)),
+    qualifiedPlayCount: Math.max(0, readNum(fields.qualifiedPlayCount, 0)),
+    qualifiedUseCount: Math.max(0, readNum(fields.qualifiedUseCount, 0)),
+    lastQualifiedAtMs: readNum(fields.lastQualifiedAtMs, 0) || undefined,
     uploadedBy: readStr(fields.uploadedBy) || undefined,
     uploaderName: readStr(fields.uploaderName) || undefined,
     createdAtMs: readTimestampMs(fields.createdAt, fields.createdAtMs),
@@ -211,6 +214,8 @@ export function resolveSingleTrackForCountry(
     isLegacy: Boolean(track.isLegacy),
     playCount: track.playCount || 0,
     useCount: track.useCount || 0,
+    qualifiedPlayCount: track.qualifiedPlayCount || 0,
+    qualifiedUseCount: track.qualifiedUseCount || 0,
     status: 'approved',
   };
   return available;

@@ -22,6 +22,7 @@ interface StudioSettingsViewProps {
   userEmail: string;
   preferences: StudioPreferences;
   onChangePreferences: (next: StudioPreferences) => void;
+  onNavigateWalletTax?: () => void;
   onSignOut: () => void;
   signingOut?: boolean;
 }
@@ -30,6 +31,7 @@ export function StudioSettingsView({
   userEmail,
   preferences,
   onChangePreferences,
+  onNavigateWalletTax,
   onSignOut,
   signingOut = false,
 }: StudioSettingsViewProps) {
@@ -116,13 +118,24 @@ export function StudioSettingsView({
 
       {/* Split & Payout Display Defaults */}
       <section className="rounded-xl border border-white/8 bg-[#10151F] p-6 space-y-5">
-        <div>
-          <h3 className="font-display text-base font-bold text-white">
-            Split &amp; payout display defaults
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Used when creating new revenue split sheets and estimate previews.
-          </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="font-display text-base font-bold text-white">
+              Split &amp; payout display defaults
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Used when creating new revenue split sheets and estimate previews.
+            </p>
+          </div>
+          {onNavigateWalletTax && (
+            <button
+              type="button"
+              onClick={onNavigateWalletTax}
+              className="min-h-[34px] inline-flex items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/15 cursor-pointer transition-colors shrink-0"
+            >
+              Manage tax &amp; payout schedule
+            </button>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3">

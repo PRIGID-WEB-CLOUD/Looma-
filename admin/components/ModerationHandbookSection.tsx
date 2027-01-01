@@ -97,7 +97,7 @@ export function ModerationHandbookSection({
 
     return (
       <div className="space-y-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
@@ -118,7 +118,7 @@ export function ModerationHandbookSection({
                 aria-label="Filter privacy requests by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | PrivacyRequestStatus)}
-                className="min-h-[36px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base font-medium"
+                className="min-h-[36px] px-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base font-medium"
               >
                 <option value="all">All Statuses</option>
                 <option value="submitted">Submitted</option>
@@ -143,16 +143,16 @@ export function ModerationHandbookSection({
           )}
 
           {visibleRequests.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-base text-slate-500 dark:text-slate-400">
+            <div className="rounded-xl border border-dashed border-slate-200/80 dark:border-slate-800/80 p-8 text-center text-base text-slate-500 dark:text-slate-400">
               No privacy requests match the selected status.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200/80 dark:border-slate-800/80 rounded-xl overflow-hidden">
               {visibleRequests.map((req) => {
                 const noteValue = notesById[req.id] ?? req.reviewerNote ?? '';
                 const isBusy = busyId === req.id;
                 return (
-                  <article key={req.id} className="p-4 space-y-3 bg-white dark:bg-slate-900">
+                  <article key={req.id} className="p-4 space-y-3 bg-white dark:bg-[#111827]">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 text-base">
                         <span
@@ -198,7 +198,7 @@ export function ModerationHandbookSection({
                         }
                         maxLength={500}
                         placeholder="Reviewer response note (visible to member; required if rejecting)"
-                        className="flex-1 min-h-[36px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="flex-1 min-h-[36px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {req.status === 'submitted' && (
@@ -249,8 +249,8 @@ export function ModerationHandbookSection({
   return (
     <div className="space-y-6">
       {/* 8-Level Enforcement Ladder */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Scale className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
@@ -296,8 +296,8 @@ export function ModerationHandbookSection({
       </section>
 
       {/* Critical Safety Escalation Runbook */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertOctagon className="w-4 h-4 text-red-600 dark:text-red-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
@@ -313,7 +313,7 @@ export function ModerationHandbookSection({
           {CRITICAL_ESCALATION_PROTOCOLS.map((proto) => (
             <article
               key={proto.id}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3"
+              className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-0.5">
@@ -347,7 +347,7 @@ export function ModerationHandbookSection({
                 </ol>
               </div>
 
-              <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-800 text-base">
+              <div className="space-y-1 pt-1 border-t border-slate-200/80 dark:border-slate-800/80 text-base">
                 <p className="text-slate-700 dark:text-slate-300">
                   <span className="font-semibold text-slate-900 dark:text-white">Preservation: </span>
                   {proto.preservationRule}
@@ -365,8 +365,8 @@ export function ModerationHandbookSection({
       </section>
 
       {/* Statement of Reasons Templates */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      <section className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">

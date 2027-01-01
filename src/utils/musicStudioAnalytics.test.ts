@@ -11,6 +11,8 @@ import {
   computePostAnalyticsSummary,
   computeTrackStreamAndRevenueMetrics,
   computeWalletSummaryUsd,
+  getRequiredListenSeconds,
+  isMonthMatured,
   validateManagerInviteFields,
   validatePayoutMethodFields,
   validatePayoutRequestFields,
@@ -26,6 +28,8 @@ const SAMPLE_TRACK: MusicTrack = {
   audioUrl: 'https://example.com/a.mp3',
   playCount: 1000,
   useCount: 4,
+  qualifiedPlayCount: 1000,
+  qualifiedUseCount: 4,
   status: 'approved',
   createdAtMs: 1000,
   updatedAtMs: 1000,
@@ -125,14 +129,156 @@ describe('musicStudioAnalytics', () => {
 
     assert.equal(metrics.totalRawPlays, 1000);
     assert.equal(metrics.totalQualifiedPlays, 1000);
+    assert.equal(metrics.totalLegacyUnverifiedPlays, 0);
     // Engagement (25+5+50+10 = 90) + 4 post attachments = 94
     assert.equal(metrics.totalVerifiedFeedPlays, 94);
     assert.equal(metrics.verificationRatePct, 100);
-    // 1000 * 0.004 + 4 * 0.025 = 4.00 + 0.10 = 4.10
-    assert.equal(metrics.grossUsd, 4.1);
-    // 75% of 4.10 = 3.075 -> 3.08
-    assert.equal(metrics.ownerNetUsd, 3.08);
-    assert.equal(metrics.collaboratorAllocatedUsd, 1.02);
+    // Gross: 1000 * 0.001 + 4 * 0.005 = 1.00 + 0.02 = 1.02
+    assert.equal(metrics.grossUsd, 1.02);
+    // 70/30 split -> Platform fee: 0.31, Creator pool: 0.71
+    assert.equal(metrics.creatorSharePct, 70);
+    assert.equal(metrics.platformSharePct, 30);
+    assert.equal(metrics.platformFeeUsd, 0.31);
+    assert.equal(metrics.creatorPoolUsd, 0.71);
+    // 75% of 0.71 = 0.5325 -> 0.53, collaborator gets 0.18
+    assert.equal(metrics.ownerNetUsd, 0.53);
+    assert.equal(metrics.collaboratorAllocatedUsd, 0.18);
+  });
+
+  test('excludes legacy unverified plays from monetized earnings', () => {
+    const legacyTrack: MusicTrack = {
+      ...SAMPLE_TRACK,
+      id: 'trk-legacy',
+      playCount: 5000,
+      useCount: 20,
+      qualifiedPlayCount: undefined,
+      qualifiedUseCount: undefined,
+    };
+    const metrics = computeTrackStreamAndRevenueMetrics({
+      tracks: [legacyTrack],
+      posts: [],
+      splitSheets: [],
+    });
+    assert.equal(metrics.totalRawPlays, 5000);
+    assert.equal(metrics.totalQualifiedPlays, 0);
+    assert.equal(metrics.totalLegacyUnverifiedPlays, 5000);
+    assert.equal(metrics.grossUsd, 0);
+    assert.equal(metrics.ownerNetUsd, 0);
+  });
+
+  test('scales rates proportionally when monthlyBudgetCapUsd is exceeded', () => {
+    const bigTrack: MusicTrack = {
+      ...SAMPLE_TRACK,
+      id: 'trk-big',
+      playCount: 100000,
+      qualifiedPlayCount: 100000,
+      qualifiedUseCount: 0,
+    };
+    const metrics = computeTrackStreamAndRevenueMetrics({
+      tracks: [bigTrack],
+      posts: [],
+      splitSheets: [],
+      monetizationConfig: {
+        model: 'fixed_capped',
+        streamRateUsd: 0.001, // uncapped = $100
+        monthlyBudgetCapUsd: 50,
+        maxCreatorMonthlyUsd: 0,
+        creatorSharePct: 70,
+      },
+    });
+    assert.equal(metrics.capApplied, true);
+    assert.equal(metrics.grossUsd, 50);
+    assert.equal(metrics.creatorPoolUsd, 35);
+    assert.equal(metrics.platformFeeUsd, 15);
+  });
+
+  test('supports revenue_pool pro-rata mode and per-creator monthly cap', () => {
+    const trackA: MusicTrack = {
+      ...SAMPLE_TRACK,
+      id: 'trk-a',
+      qualifiedPlayCount: 750,
+      qualifiedUseCount: 0,
+    };
+    const trackB: MusicTrack = {
+      ...SAMPLE_TRACK,
+      id: 'trk-b',
+      qualifiedPlayCount: 250,
+      qualifiedUseCount: 0,
+    };
+    const poolMetrics = computeTrackStreamAndRevenueMetrics({
+      tracks: [trackA, trackB],
+      posts: [],
+      splitSheets: [],
+      monetizationConfig: {
+        model: 'revenue_pool',
+        monthlyRevenuePoolUsd: 100,
+        creatorSharePct: 70,
+        maxCreatorMonthlyUsd: 0,
+      },
+    });
+    assert.equal(poolMetrics.grossUsd, 100);
+    assert.equal(poolMetrics.rows[0].estimatedGrossUsd, 75);
+    assert.equal(poolMetrics.rows[1].estimatedGrossUsd, 25);
+
+    const cappedCreator = computeTrackStreamAndRevenueMetrics({
+      tracks: [{ ...SAMPLE_TRACK, qualifiedPlayCount: 200000, qualifiedUseCount: 0 }],
+      posts: [],
+      splitSheets: [],
+      monetizationConfig: {
+        model: 'fixed_capped',
+        streamRateUsd: 0.001,
+        monthlyBudgetCapUsd: 500,
+        maxCreatorMonthlyUsd: 100,
+        creatorSharePct: 70,
+      },
+    });
+    assert.equal(cappedCreator.creatorMonthlyCapApplied, true);
+    assert.equal(cappedCreator.grossUsd, 100);
+    assert.equal(cappedCreator.creatorPoolUsd, 70);
+  });
+
+  test('splits mature vs pending hold balances using monthKey and holdDays', () => {
+    const nowMs = Date.UTC(2027, 0, 20); // Jan 20, 2027
+    assert.equal(isMonthMatured('202611', 14, nowMs), true);
+    assert.equal(isMonthMatured('202701', 14, nowMs), false);
+
+    const metrics = computeTrackStreamAndRevenueMetrics({
+      tracks: [{ ...SAMPLE_TRACK, qualifiedPlayCount: 2000, qualifiedUseCount: 0 }],
+      posts: [],
+      splitSheets: [],
+      nowMs,
+      monetizationConfig: { holdDays: 14, creatorSharePct: 70, streamRateUsd: 0.001 },
+      trackMonths: [
+        {
+          id: 'trk-1_202611',
+          trackId: 'trk-1',
+          ownerUid: 'u-owner',
+          monthKey: '202611',
+          qualifiedPlays: 1000,
+          qualifiedUses: 0,
+          updatedAtMs: Date.UTC(2026, 10, 30),
+        },
+        {
+          id: 'trk-1_202701',
+          trackId: 'trk-1',
+          ownerUid: 'u-owner',
+          monthKey: '202701',
+          qualifiedPlays: 1000,
+          qualifiedUses: 0,
+          updatedAtMs: Date.UTC(2027, 0, 18),
+        },
+      ],
+    });
+    assert.equal(metrics.ownerNetUsd, 1.4);
+    assert.equal(metrics.matureOwnerNetUsd, 0.7);
+    assert.equal(metrics.pendingHoldOwnerNetUsd, 0.7);
+  });
+
+  test('applies 80% rule for short clips in getRequiredListenSeconds', () => {
+    assert.equal(getRequiredListenSeconds(180, undefined, 30), 30);
+    assert.equal(getRequiredListenSeconds(180, 15, 30), 12);
+    assert.equal(getRequiredListenSeconds(20, undefined, 30), 16);
+    assert.equal(getRequiredListenSeconds(10, 10, 30), 8);
   });
 
   test('excludes rejected or pending tracks from qualified streams', () => {
@@ -141,6 +287,7 @@ describe('musicStudioAnalytics', () => {
       id: 'trk-pending',
       status: 'pending',
       playCount: 50,
+      qualifiedPlayCount: 50,
     };
     const metrics = computeTrackStreamAndRevenueMetrics({
       tracks: [pendingTrack],

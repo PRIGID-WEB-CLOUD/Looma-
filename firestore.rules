@@ -86,24 +86,23 @@ service cloud.firestore {
           'profileVisibility', 'messagePrivacy', 'createdAt', 'updatedAt'
         ])
         && reqStr(data, 'uid', 128)
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && reqStr(data, 'displayName', 60)
         && isValidHandle(data.handle)
-        && data.bio is string && data.bio.size() <= 280
-        && data.avatarUrl is string && data.avatarUrl.size() <= 250000
-        && data.location is string && data.location.size() <= 80
+        && strMax(data.bio, 280)
+        && strMax(data.avatarUrl, 250000)
+        && strMax(data.location, 80)
         && data.interests is list && data.interests.size() <= 8
         && (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40))
         && data.followersCount is int && data.followersCount >= 0
         && data.followingCount is int && data.followingCount >= 0
         && data.onboardingCompleted is bool
-        && (!('isVerified' in data) || data.isVerified is bool)
+        && optBool(data, 'isVerified')
         && (!('accountType' in data) || data.accountType in ['personal', 'business'])
-        && (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() <= 60))
-        && (!('businessWebsiteUrl' in data) || (data.businessWebsiteUrl is string && data.businessWebsiteUrl.size() <= 200 && (data.businessWebsiteUrl.size() == 0 || data.businessWebsiteUrl.matches('^https?://.+'))))
+        && optStr(data, 'businessCategory', 60)
+        && (!('businessWebsiteUrl' in data) || (strMax(data.businessWebsiteUrl, 200) && (data.businessWebsiteUrl.size() == 0 || data.businessWebsiteUrl.matches('^https?://.+'))))
         && (!('profileVisibility' in data) || data.profileVisibility in ['public', 'followers'])
         && (!('messagePrivacy' in data) || data.messagePrivacy in ['everyone', 'following'])
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidPrivateSettings(data) {
@@ -120,7 +119,7 @@ service cloud.firestore {
         ])
         && reqStr(data, 'uid', 128)
         && data.uid == request.auth.uid
-        && data.email is string && data.email.size() <= 200
+        && strMax(data.email, 200)
         && data.pushEnabled is bool
         && data.themePreference in ['light', 'dark', 'system']
         && data.notifyLikes is bool
@@ -128,7 +127,7 @@ service cloud.firestore {
         && data.notifyMessages is bool
         && data.profileVisibility in ['public', 'followers']
         && data.messagePrivacy in ['everyone', 'following']
-        && (!('dataSaver' in data) || data.dataSaver is bool)
+        && optBool(data, 'dataSaver')
         && (!('videoAutoplay' in data) || data.videoAutoplay in ['wifi', 'always', 'never'])
         && data.updatedAt is timestamp;
     }
@@ -145,11 +144,11 @@ service cloud.firestore {
         ])
         && reqStr(data, 'uid', 128)
         && data.uid == request.auth.uid
-        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && reqStr(data, 'version', 32)
         && data.termsAccepted is bool
         && data.privacyAccepted is bool
         && data.guidelinesAccepted is bool
-        && (!('ageConfirmed' in data) || data.ageConfirmed is bool)
+        && optBool(data, 'ageConfirmed')
         && (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2100))
         && data.acceptedAtMs is int && data.acceptedAtMs >= 0
         && data.authMethod in ['email', 'google', 'apple']
@@ -177,24 +176,19 @@ service cloud.firestore {
     }
 
     function isValidBugReport(data) {
-      return data.keys().hasAll([
-          'id', 'reporterUid', 'reporterName', 'description',
-          'screenshotUrl', 'appVersion', 'status', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'reporterUid', 'reporterName', 'description',
           'screenshotUrl', 'appVersion', 'status', 'createdAt', 'updatedAt'
         ])
         && reqStr(data, 'id', 128)
         && reqStr(data, 'reporterUid', 128)
-        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
+        && reqStr(data, 'reporterName', 60)
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
-        && data.screenshotUrl is string && data.screenshotUrl.size() <= 2000
+        && strMax(data.screenshotUrl, 2000)
         && (data.screenshotUrl.size() == 0 || data.screenshotUrl.matches('^https?://.+'))
-        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && reqStr(data, 'appVersion', 32)
         && data.status in ['open', 'reviewing', 'resolved', 'dismissed']
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidAttachedMusicTrack(data) {
@@ -207,22 +201,21 @@ service cloud.firestore {
           'trackId', 'title', 'artist', 'album', 'coverUrl', 'audioUrl',
           'clipStartSeconds', 'clipDurationSeconds', 'stickerStyle', 'genre'
         ])
-        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 120
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 100
-        && (!('album' in data) || (data.album is string && data.album.size() <= 120))
-        && data.coverUrl is string && data.coverUrl.size() <= 2000
-        && data.audioUrl is string && data.audioUrl.size() >= 1 && data.audioUrl.size() <= 2000
+        && reqStr(data, 'trackId', 120)
+        && reqStr(data, 'title', 120)
+        && reqStr(data, 'artist', 100)
+        && optStr(data, 'album', 120)
+        && strMax(data.coverUrl, 2000)
+        && reqStr(data, 'audioUrl', 2000)
         && data.clipStartSeconds is number && data.clipStartSeconds >= 0
         && data.clipDurationSeconds is number && data.clipDurationSeconds >= 1 && data.clipDurationSeconds <= 180
         && (!('stickerStyle' in data) || data.stickerStyle in ['vinyl', 'tag', 'waveform'])
-        && (!('genre' in data) || (data.genre is string && data.genre.size() <= 40));
+        && optStr(data, 'genre', 40);
     }
 
     function isValidPostMusicRef(data) {
       return data is map
-        && data.keys().hasAll(['trackId', 'clipStartSeconds', 'clipEndSeconds'])
-        && data.keys().hasOnly(['trackId', 'clipStartSeconds', 'clipEndSeconds'])
+        && exactKeys(data, ['trackId', 'clipStartSeconds', 'clipEndSeconds'])
         && isValidId(data.trackId)
         && data.clipStartSeconds is number && data.clipStartSeconds >= 0
         && data.clipEndSeconds is number && data.clipEndSeconds > data.clipStartSeconds
@@ -232,8 +225,7 @@ service cloud.firestore {
 
     function isValidCountryAvailability(data) {
       return data is map
-        && data.keys().hasAll(['mode', 'countryCodes'])
-        && data.keys().hasOnly(['mode', 'countryCodes'])
+        && exactKeys(data, ['mode', 'countryCodes'])
         && data.mode in ['worldwide', 'allow', 'block']
         && data.countryCodes is list
         && data.countryCodes.size() <= 250
@@ -256,10 +248,6 @@ service cloud.firestore {
       return data[key] is string && data[key].size() >= 1 && data[key].size() <= maxLen;
     }
 
-    function optId(data, key) {
-      return !(key in data) || isValidId(data[key]);
-    }
-
     function isPct(val) {
       return val is number && val >= 0 && val <= 100;
     }
@@ -267,6 +255,31 @@ service cloud.firestore {
     function hasValidMs(data) {
       return data.createdAtMs is int && data.createdAtMs >= 0
         && data.updatedAtMs is int && data.updatedAtMs >= 0;
+    }
+
+    function optBool(d, k) {
+      return !(k in d) || d[k] is bool;
+    }
+
+    function optInt0(d, k) {
+      return !(k in d) || (d[k] is int && d[k] >= 0);
+    }
+
+    function hasTs(d) {
+      return d.createdAt is timestamp && d.updatedAt is timestamp;
+    }
+
+    function utcDayKey() {
+      return string(request.time.year() * 10000 + request.time.month() * 100 + request.time.day());
+    }
+
+    function inc1(e, i, k) {
+      return (!(k in e) && (k in i) && i[k] == 1) || ((k in e) && (k in i) && i[k] == e[k] + 1);
+    }
+
+    function isTrackApprovedOrLegacy(d) {
+      return d.status == 'approved'
+        || (('isLegacy' in d) && d.isLegacy == true && d.status != 'removed');
     }
 
     function isValidMusicCredits(data) {
@@ -299,7 +312,7 @@ service cloud.firestore {
         && optStr(data, 'bannerUrl', 2000) && optStr(data, 'website', 300)
         && optStr(data, 'location', 80) && optStr(data, 'primaryGenre', 40)
         && (!('socialLinks' in data) || isValidMusicSocialLinks(data.socialLinks))
-        && (!('verified' in data) || data.verified is bool)
+        && optBool(data, 'verified')
         && hasValidMs(data);
     }
 
@@ -380,44 +393,61 @@ service cloud.firestore {
         && hasValidMs(data);
     }
 
-    function isValidMusicPayoutMethod(data) {
-      return data.keys().hasAll([
-          'id', 'ownerUid', 'type', 'label', 'accountHolder',
-          'currency', 'isDefault', 'createdAtMs', 'updatedAtMs'
-        ])
-        && data.keys().hasOnly([
-          'id', 'ownerUid', 'accountId', 'type', 'label', 'accountHolder',
-          'institutionName', 'accountLast4', 'currency', 'isDefault',
-          'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
-        ])
-        && reqStr(data, 'id', 128) && reqStr(data, 'ownerUid', 128) && optStr(data, 'accountId', 128)
-        && data.type in ['bank', 'mobile_money', 'paypal', 'wise']
-        && reqStr(data, 'label', 80) && reqStr(data, 'accountHolder', 80)
-        && optStr(data, 'institutionName', 80) && optStr(data, 'accountLast4', 16)
-        && data.currency is string && data.currency.size() == 3
-        && data.isDefault is bool
-        && hasValidMs(data);
+    function optAmt(d, k) {
+      return !(k in d) || (d[k] is number && d[k] >= 0 && d[k] <= 10000000);
     }
 
-    function isValidMusicPayout(data) {
-      return data.keys().hasAll([
-          'id', 'ownerUid', 'methodId', 'methodLabel', 'amount',
-          'currency', 'status', 'periodLabel', 'reference', 'createdAtMs', 'updatedAtMs'
-        ])
-        && data.keys().hasOnly([
-          'id', 'ownerUid', 'accountId', 'methodId', 'methodLabel', 'amount',
-          'currency', 'status', 'periodLabel', 'reference', 'note',
+    function isValidMusicPayoutMethod(d) {
+      return d.keys().hasAll(['id', 'ownerUid', 'type', 'label', 'accountHolder', 'currency', 'isDefault', 'createdAtMs', 'updatedAtMs'])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'accountId', 'type', 'label', 'accountHolder', 'institutionName',
+          'networkOrRail', 'countryCode', 'accountLast4', 'accountIdentifierMasked',
+          'routingOrSwiftLast4', 'currency', 'isDefault', 'verificationStatus',
           'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
-        && reqStr(data, 'id', 128) && reqStr(data, 'ownerUid', 128)
-        && optStr(data, 'accountId', 128) && reqStr(data, 'methodId', 128)
-        && reqStr(data, 'methodLabel', 80)
-        && data.amount is number && data.amount > 0 && data.amount <= 10000000
-        && data.currency is string && data.currency.size() == 3
-        && data.status in ['requested', 'processing', 'paid', 'failed']
-        && reqStr(data, 'periodLabel', 80) && reqStr(data, 'reference', 80)
-        && optStr(data, 'note', 300)
-        && hasValidMs(data);
+        && reqStr(d, 'ownerUid', 128) && reqStr(d, 'label', 80) && reqStr(d, 'accountHolder', 80)
+        && d.type in ['bank', 'mobile_money', 'paypal', 'wise']
+        && d.currency is string && d.currency.size() == 3 && d.isDefault is bool
+        && (!('verificationStatus' in d) || d.verificationStatus in ['pending', 'verified'])
+        && optStr(d, 'accountIdentifierMasked', 64) && hasValidMs(d);
+    }
+
+    function isValidMusicPayout(d) {
+      return d.keys().hasAll(['id', 'ownerUid', 'methodId', 'methodLabel', 'amount', 'currency', 'status', 'periodLabel', 'reference', 'createdAtMs', 'updatedAtMs'])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'accountId', 'methodId', 'methodLabel', 'methodType', 'methodMasked',
+          'amount', 'grossAmount', 'feeAmount', 'taxWithheldAmount', 'netAmount', 'exchangeRateToUsd',
+          'currency', 'status', 'periodLabel', 'reference', 'receiptNumber', 'note', 'failureReason',
+          'processedBy', 'paidAtMs', 'autoGenerated', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && reqStr(d, 'ownerUid', 128) && reqStr(d, 'methodId', 128) && reqStr(d, 'methodLabel', 80)
+        && d.amount is number && d.amount > 0 && d.amount <= 10000000
+        && optAmt(d, 'grossAmount') && optAmt(d, 'feeAmount') && optAmt(d, 'taxWithheldAmount') && optAmt(d, 'netAmount')
+        && d.currency is string && d.currency.size() == 3
+        && d.status in ['requested', 'processing', 'paid', 'failed', 'cancelled']
+        && reqStr(d, 'periodLabel', 80) && reqStr(d, 'reference', 80)
+        && optStr(d, 'receiptNumber', 64) && optStr(d, 'note', 300) && optStr(d, 'failureReason', 300)
+        && hasValidMs(d);
+    }
+
+    function isValidMusicTaxProfile(d) {
+      return d.keys().hasAll(['id', 'ownerUid', 'legalName', 'entityType', 'countryCode', 'billingEmail', 'taxFormType', 'taxStatus', 'preferredCurrency', 'payoutSchedule', 'autoPayoutEnabled', 'autoPayoutThresholdUsd', 'createdAtMs', 'updatedAtMs'])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'accountId', 'legalName', 'entityType', 'countryCode', 'billingEmail',
+          'addressLine1', 'city', 'postalCode', 'taxFormType', 'taxIdMasked', 'taxStatus',
+          'vatRegistered', 'preferredCurrency', 'payoutSchedule', 'autoPayoutEnabled',
+          'autoPayoutThresholdUsd', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && reqStr(d, 'ownerUid', 128) && reqStr(d, 'legalName', 100) && reqStr(d, 'billingEmail', 200)
+        && d.entityType in ['individual', 'business', 'label']
+        && d.countryCode is string && d.countryCode.size() == 2
+        && d.taxFormType in ['W-9', 'W-8BEN', 'W-8BEN-E', 'Local', 'Not submitted']
+        && d.taxStatus in ['incomplete', 'submitted', 'verified']
+        && d.payoutSchedule in ['manual', 'biweekly', 'monthly']
+        && d.preferredCurrency is string && d.preferredCurrency.size() == 3
+        && d.autoPayoutEnabled is bool
+        && d.autoPayoutThresholdUsd is number && d.autoPayoutThresholdUsd >= 10 && d.autoPayoutThresholdUsd <= 100000
+        && optStr(d, 'taxIdMasked', 32) && hasValidMs(d);
     }
 
     function isValidMusicArtist(data) {
@@ -447,7 +477,7 @@ service cloud.firestore {
         && reqStr(data, 'artistName', 80) && reqStr(data, 'title', 100)
         && data.releaseType in ['single', 'ep', 'album']
         && data.releaseYear is int && data.releaseYear >= 1900 && data.releaseYear <= 2100
-        && data.coverUrl is string && data.coverUrl.size() <= 2000
+        && strMax(data.coverUrl, 2000)
         && optStr(data, 'genre', 40) && hasValidMs(data);
     }
 
@@ -464,6 +494,7 @@ service cloud.firestore {
           'rightsConfirmed', 'rightsConfirmedAtMs', 'rightsConfirmedBy',
           'status', 'reviewNote', 'reviewedBy', 'reviewedAtMs',
           'isLegacy', 'isTrending', 'isFeatured', 'playCount', 'useCount',
+          'qualifiedPlayCount', 'qualifiedUseCount', 'lastQualifiedAtMs',
           'uploadedBy', 'uploaderName', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && reqStr(data, 'id', 128) && reqStr(data, 'uploadedBy', 128)
@@ -473,22 +504,25 @@ service cloud.firestore {
         && (!('credits' in data) || isValidMusicCredits(data.credits))
         && data.durationSeconds is number && data.durationSeconds > 0 && data.durationSeconds <= 3600
         && (!('bpm' in data) || (data.bpm is number && data.bpm >= 30 && data.bpm <= 260))
-        && data.coverUrl is string && data.coverUrl.size() <= 2000
+        && strMax(data.coverUrl, 2000)
         && reqStr(data, 'audioUrl', 2000)
         && (!('clipStartSeconds' in data) || (data.clipStartSeconds is number && data.clipStartSeconds >= 0))
         && (!('clipDurationSeconds' in data) || (data.clipDurationSeconds is number && data.clipDurationSeconds >= 1 && data.clipDurationSeconds <= 180))
         && (!('countryAvailability' in data) || isValidCountryAvailability(data.countryAvailability))
         && data.rightsConfirmed is bool
-        && (!('rightsConfirmedAtMs' in data) || (data.rightsConfirmedAtMs is int && data.rightsConfirmedAtMs >= 0))
+        && optInt0(data, 'rightsConfirmedAtMs')
         && optStr(data, 'rightsConfirmedBy', 128)
         && data.status in ['pending', 'approved', 'rejected', 'removed']
         && optStr(data, 'reviewNote', 500) && optStr(data, 'reviewedBy', 128)
-        && (!('reviewedAtMs' in data) || (data.reviewedAtMs is int && data.reviewedAtMs >= 0))
-        && (!('isLegacy' in data) || data.isLegacy is bool)
-        && (!('isTrending' in data) || data.isTrending is bool)
-        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && optInt0(data, 'reviewedAtMs')
+        && optBool(data, 'isLegacy')
+        && optBool(data, 'isTrending')
+        && optBool(data, 'isFeatured')
         && data.playCount is int && data.playCount >= 0
-        && (!('useCount' in data) || (data.useCount is int && data.useCount >= 0))
+        && optInt0(data, 'useCount')
+        && optInt0(data, 'qualifiedPlayCount')
+        && optInt0(data, 'qualifiedUseCount')
+        && optInt0(data, 'lastQualifiedAtMs')
         && optStr(data, 'uploaderName', 100) && hasValidMs(data);
     }
 
@@ -515,16 +549,16 @@ service cloud.firestore {
           && data.attachedProductIds.size() <= 8
           && (data.attachedProductIds.size() == 0 || (data.attachedProductIds[0] is string && data.attachedProductIds[0].size() >= 1 && data.attachedProductIds[0].size() <= 128))
         ))
-        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && reqStr(data, 'authorName', 80)
         && (isValidHandle(data.authorHandle) || isValidMarketplaceSlug(data.authorHandle))
-        && data.authorAvatar is string && data.authorAvatar.size() <= 250000
-        && (!('authorVerified' in data) || data.authorVerified is bool)
-        && data.caption is string && data.caption.size() <= 1200
-        && data.imageUrl is string && data.imageUrl.size() <= 600000
-        && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 750000))
-        && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 750000))
-        && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 1000))
-        && (!('mediaTitle' in data) || (data.mediaTitle is string && data.mediaTitle.size() <= 120))
+        && strMax(data.authorAvatar, 250000)
+        && optBool(data, 'authorVerified')
+        && strMax(data.caption, 1200)
+        && strMax(data.imageUrl, 600000)
+        && optStr(data, 'videoUrl', 750000)
+        && optStr(data, 'audioUrl', 750000)
+        && optStr(data, 'linkUrl', 1000)
+        && optStr(data, 'mediaTitle', 120)
         && (!('mediaItems' in data) || (data.mediaItems is list && data.mediaItems.size() <= 8))
         && (!('musicRef' in data) || isValidPostMusicRef(data.musicRef))
         && (!('musicTrack' in data) || isValidAttachedMusicTrack(data.musicTrack))
@@ -538,25 +572,22 @@ service cloud.firestore {
           || ('musicRef' in data)
           || ('musicTrack' in data)
         )
-        && (!('category' in data) || (data.category is string && data.category.size() <= 40))
+        && optStr(data, 'category', 40)
         && data.likesCount is int && data.likesCount >= 0
         && data.commentsCount is int && data.commentsCount >= 0
-        && (!('edited' in data) || data.edited is bool)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && optBool(data, 'edited')
+        && hasTs(data);
     }
 
     function isValidPostLike(data, userId) {
-      return data.keys().hasAll(['userId', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'createdAt'])
+      return exactKeys(data, ['userId', 'createdAt'])
         && isValidId(data.userId)
         && data.userId == userId
         && data.createdAt is timestamp;
     }
 
     function isValidPostCommentLike(data, userId) {
-      return data.keys().hasAll(['userId', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'createdAt'])
+      return exactKeys(data, ['userId', 'createdAt'])
         && isValidId(data.userId)
         && data.userId == userId
         && data.createdAt is timestamp;
@@ -580,20 +611,19 @@ service cloud.firestore {
         && (!('authorType' in data) || data.authorType in ['personal', 'business'])
         && optStr(data, 'businessProfileId', 128)
         && optStr(data, 'actorUid', 128)
-        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && reqStr(data, 'authorName', 80)
         && (isValidHandle(data.authorHandle) || isValidMarketplaceSlug(data.authorHandle))
-        && data.authorAvatar is string && data.authorAvatar.size() <= 250000
-        && (!('authorVerified' in data) || data.authorVerified is bool)
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
-        && (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0))
-        && (!('edited' in data) || data.edited is bool)
+        && strMax(data.authorAvatar, 250000)
+        && optBool(data, 'authorVerified')
+        && reqStr(data, 'text', 500)
+        && optInt0(data, 'likesCount')
+        && optBool(data, 'edited')
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidBookmark(data) {
-      return data.keys().hasAll(['postId', 'createdAt'])
-        && data.keys().hasOnly(['postId', 'createdAt'])
+      return exactKeys(data, ['postId', 'createdAt'])
         && isValidId(data.postId)
         && data.createdAt is timestamp;
     }
@@ -619,7 +649,7 @@ service cloud.firestore {
           'lastMessageSenderId', 'createdAt', 'updatedAt'
         ])
         && reqStr(data, 'id', 128)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && reqStr(data, 'title', 80)
         && data.isGroup is bool
         && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 10
         && data.memberIds[0] is string && data.memberIds[0].size() >= 1 && data.memberIds[0].size() <= 128
@@ -629,10 +659,9 @@ service cloud.firestore {
           && data.adminIds.size() <= 10
           && data.adminIds[0] is string && data.adminIds[0].size() >= 1 && data.adminIds[0].size() <= 128
         ))
-        && data.lastMessageText is string && data.lastMessageText.size() <= 400
-        && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && strMax(data.lastMessageText, 400)
+        && strMax(data.lastMessageSenderId, 128)
+        && hasTs(data);
     }
 
     function isValidChatMessage(data, chatId) {
@@ -640,37 +669,37 @@ service cloud.firestore {
           'id', 'chatId', 'senderId', 'senderName', 'senderAvatar', 'text', 'memberIds', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'chatId', 'senderId', 'senderName', 'senderAvatar', 'text', 'memberIds', 'createdAt'
+          'id', 'chatId', 'senderId', 'senderName', 'senderAvatar', 'text', 'memberIds', 'createdAt',
+          'removedByModeration', 'removedAtMs', 'removedBy'
         ])
         && reqStr(data, 'id', 128)
         && reqStr(data, 'chatId', 128) && data.chatId == chatId
         && reqStr(data, 'senderId', 128) && data.senderId == request.auth.uid
-        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
-        && data.senderAvatar is string && data.senderAvatar.size() <= 250000
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && reqStr(data, 'senderName', 60)
+        && strMax(data.senderAvatar, 250000)
+        && reqStr(data, 'text', 1000)
         && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 10
         && data.memberIds[0] is string && data.memberIds[0].size() >= 1 && data.memberIds[0].size() <= 128
+        && optBool(data, 'removedByModeration')
+        && optInt0(data, 'removedAtMs')
+        && (!('removedBy' in data) || strMax(data.removedBy, 128))
         && data.createdAt is timestamp;
     }
 
     function isValidAppNotification(data, recipientId) {
-      return data.keys().hasAll([
-          'id', 'recipientId', 'actorId', 'actorName', 'actorAvatar',
-          'type', 'title', 'body', 'targetPostId', 'read', 'createdAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'recipientId', 'actorId', 'actorName', 'actorAvatar',
           'type', 'title', 'body', 'targetPostId', 'read', 'createdAt'
         ])
         && reqStr(data, 'id', 128)
         && reqStr(data, 'recipientId', 128) && data.recipientId == recipientId
         && reqStr(data, 'actorId', 128)
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 60
-        && data.actorAvatar is string && data.actorAvatar.size() <= 250000
+        && reqStr(data, 'actorName', 60)
+        && strMax(data.actorAvatar, 250000)
         && data.type in ['like', 'comment', 'message', 'follow', 'system', 'mention', 'call']
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.body is string && data.body.size() >= 1 && data.body.size() <= 240
-        && data.targetPostId is string && data.targetPostId.size() <= 128
+        && reqStr(data, 'title', 120)
+        && reqStr(data, 'body', 240)
+        && strMax(data.targetPostId, 128)
         && data.read is bool
         && data.createdAt is timestamp;
     }
@@ -690,36 +719,33 @@ service cloud.firestore {
         && (!('authorType' in data) || data.authorType in ['personal', 'business'])
         && optStr(data, 'businessProfileId', 128)
         && optStr(data, 'actorUid', 128)
-        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && reqStr(data, 'authorName', 80)
         && (isValidHandle(data.authorHandle) || isValidMarketplaceSlug(data.authorHandle))
-        && data.authorAvatar is string && data.authorAvatar.size() <= 250000
-        && (!('authorVerified' in data) || data.authorVerified is bool)
-        && data.imageUrl is string && data.imageUrl.size() <= 600000
-        && data.caption is string && data.caption.size() <= 280
+        && strMax(data.authorAvatar, 250000)
+        && optBool(data, 'authorVerified')
+        && strMax(data.imageUrl, 600000)
+        && strMax(data.caption, 280)
         && (!('musicTrack' in data) || isValidAttachedMusicTrack(data.musicTrack))
         && data.expiresAtMs is int && data.expiresAtMs > 0
         && data.createdAt is timestamp;
     }
 
     function isValidFollowRelation(data, userId, targetUid) {
-      return data.keys().hasAll(['followerId', 'targetUid', 'createdAt'])
-        && data.keys().hasOnly(['followerId', 'targetUid', 'createdAt'])
+      return exactKeys(data, ['followerId', 'targetUid', 'createdAt'])
         && isValidId(data.followerId) && data.followerId == userId
         && isValidId(data.targetUid) && data.targetUid == targetUid
         && data.createdAt is timestamp;
     }
 
     function isValidBlockedUserRelation(data, userId, blockedUid) {
-      return data.keys().hasAll(['blockerId', 'blockedUid', 'createdAt'])
-        && data.keys().hasOnly(['blockerId', 'blockedUid', 'createdAt'])
+      return exactKeys(data, ['blockerId', 'blockedUid', 'createdAt'])
         && isValidId(data.blockerId) && data.blockerId == userId
         && isValidId(data.blockedUid) && data.blockedUid == blockedUid
         && data.createdAt is timestamp;
     }
 
     function isValidPresence(data) {
-      return data.keys().hasAll(['uid', 'online', 'lastSeenAtMs', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'online', 'lastSeenAtMs', 'updatedAt'])
+      return exactKeys(data, ['uid', 'online', 'lastSeenAtMs', 'updatedAt'])
         && isValidId(data.uid)
         && data.online is bool
         && data.lastSeenAtMs is int && data.lastSeenAtMs >= 0
@@ -739,40 +765,34 @@ service cloud.firestore {
         && reqStr(data, 'id', 128)
         && optStr(data, 'roomId', 128)
         && reqStr(data, 'chatId', 128)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && reqStr(data, 'title', 80)
         && reqStr(data, 'callerId', 128)
-        && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60
-        && data.callerAvatar is string && data.callerAvatar.size() <= 250000
+        && reqStr(data, 'callerName', 60)
+        && strMax(data.callerAvatar, 250000)
         && optStr(data, 'calleeId', 128)
         && data.isAudioOnly is bool
         && data.status in ['ringing', 'active', 'answered', 'declined', 'cancelled', 'no_answer', 'ended']
-        && (!('startedAt' in data) || (data.startedAt is int && data.startedAt >= 0))
+        && optInt0(data, 'startedAt')
         && (!('answeredAt' in data) || data.answeredAt == null || (data.answeredAt is int && data.answeredAt >= 0))
         && (!('endedAt' in data) || data.endedAt == null || (data.endedAt is int && data.endedAt >= 0))
         && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 10
         && data.memberIds[0] is string && data.memberIds[0].size() >= 1 && data.memberIds[0].size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidCallPeer(data, callId, peerUid) {
-      return data.keys().hasAll([
-          'callId', 'uid', 'displayName', 'avatarUrl', 'cfSessionId',
-          'audioTrackName', 'videoTrackName', 'isMuted', 'isVideoOff',
-          'isScreenSharing', 'state', 'memberIds', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'callId', 'uid', 'displayName', 'avatarUrl', 'cfSessionId',
           'audioTrackName', 'videoTrackName', 'isMuted', 'isVideoOff',
           'isScreenSharing', 'state', 'memberIds', 'updatedAt'
         ])
         && reqStr(data, 'callId', 128) && data.callId == callId
         && reqStr(data, 'uid', 128) && data.uid == peerUid && data.uid == request.auth.uid
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
-        && data.avatarUrl is string && data.avatarUrl.size() <= 250000
-        && data.cfSessionId is string && data.cfSessionId.size() <= 128
-        && data.audioTrackName is string && data.audioTrackName.size() <= 64
-        && data.videoTrackName is string && data.videoTrackName.size() <= 64
+        && reqStr(data, 'displayName', 60)
+        && strMax(data.avatarUrl, 250000)
+        && strMax(data.cfSessionId, 128)
+        && strMax(data.audioTrackName, 64)
+        && strMax(data.videoTrackName, 64)
         && data.isMuted is bool
         && data.isVideoOff is bool
         && data.isScreenSharing is bool
@@ -783,11 +803,8 @@ service cloud.firestore {
     }
 
     function isValidHashtag(data) {
-      return data.keys().hasAll(['tag', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['tag', 'createdBy', 'createdAt'])
-        && data.tag is string
-        && data.tag.size() >= 1
-        && data.tag.size() <= 40
+      return exactKeys(data, ['tag', 'createdBy', 'createdAt'])
+        && reqStr(data, 'tag', 40)
         && data.tag.matches('^[a-z0-9_]+$')
         && isValidId(data.createdBy)
         && data.createdBy == request.auth.uid
@@ -823,12 +840,11 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && reqStr(data, 'displayName', 60)
-        && data.role in ['staff', 'super_admin', 'moderator', 'analyst']
+        && data.role in ['staff', 'super_admin', 'moderator', 'support', 'analyst']
         && data.permissions is list && data.permissions.size() <= 16
         && (data.permissions.size() == 0 || (data.permissions[0] is string && data.permissions[0].size() <= 48))
         && isValidId(data.grantedBy)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidMemberModeration(data) {
@@ -841,10 +857,16 @@ service cloud.firestore {
     }
 
     function isValidModerationReport(data) {
-      return exactKeys(data, [
+      return data.keys().hasAll([
           'id', 'targetType', 'targetId', 'targetAuthorUid', 'targetSummary',
           'reporterUid', 'reporterName', 'category', 'severity', 'reason',
           'status', 'resolutionAction', 'reviewedBy', 'reviewedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'targetType', 'targetId', 'targetAuthorUid', 'targetSummary',
+          'reporterUid', 'reporterName', 'category', 'severity', 'reason',
+          'status', 'resolutionAction', 'reviewedBy', 'reviewedAtMs', 'createdAt', 'updatedAt',
+          'chatId', 'reportedMessageIds'
         ])
         && reqStr(data, 'id', 128)
         && data.targetType in ['post', 'story', 'comment', 'user', 'chat', 'message', 'podcastRoom', 'businessProfile', 'ad', 'audio']
@@ -867,8 +889,13 @@ service cloud.firestore {
         && strMax(data.resolutionAction, 120)
         && strMax(data.reviewedBy, 128)
         && data.reviewedAtMs is int && data.reviewedAtMs >= 0
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (!('chatId' in data) || strMax(data.chatId, 128))
+        && (!('reportedMessageIds' in data) || (
+          data.reportedMessageIds is list
+          && data.reportedMessageIds.size() <= 10
+          && (data.reportedMessageIds.size() == 0 || (data.reportedMessageIds[0] is string && data.reportedMessageIds[0].size() <= 128))
+        ))
+        && hasTs(data);
     }
 
     function isValidModerationAppeal(data) {
@@ -887,29 +914,23 @@ service cloud.firestore {
         && data.status in ['pending', 'approved', 'rejected']
         && strMax(data.reviewerUid, 128)
         && strMax(data.reviewerNote, 400)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidPlatformAnnouncement(data) {
-      return data.keys().hasAll([
-          'id', 'title', 'body', 'severity', 'audience', 'active',
-          'authorUid', 'authorName', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'title', 'body', 'severity', 'audience', 'active',
           'authorUid', 'authorName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.body is string && data.body.size() >= 1 && data.body.size() <= 600
+        && reqStr(data, 'title', 120)
+        && reqStr(data, 'body', 600)
         && data.severity in ['info', 'warning', 'maintenance']
         && data.audience in ['all', 'verified', 'admins']
         && data.active is bool
         && isValidId(data.authorUid)
-        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && reqStr(data, 'authorName', 60)
+        && hasTs(data);
     }
 
     function isValidAdminConfigDoc(data) {
@@ -923,46 +944,41 @@ service cloud.firestore {
           'updatedBy', 'updatedAt'
         ])
         && isValidId(data.id)
-        && (!('storiesEnabled' in data) || data.storiesEnabled is bool)
-        && (!('voiceNotesEnabled' in data) || data.voiceNotesEnabled is bool)
-        && (!('callsEnabled' in data) || data.callsEnabled is bool)
-        && (!('marketplaceEnabled' in data) || data.marketplaceEnabled is bool)
-        && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
-        && (!('registrationsOpen' in data) || data.registrationsOpen is bool)
-        && (!('strictModerationQueue' in data) || data.strictModerationQueue is bool)
+        && optBool(data, 'storiesEnabled')
+        && optBool(data, 'voiceNotesEnabled')
+        && optBool(data, 'callsEnabled')
+        && optBool(data, 'marketplaceEnabled')
+        && optBool(data, 'maintenanceMode')
+        && optBool(data, 'registrationsOpen')
+        && optBool(data, 'strictModerationQueue')
         && (!('hiddenPostIds' in data) || (data.hiddenPostIds is list && data.hiddenPostIds.size() <= 500))
-        && (!('version' in data) || (data.version is string && data.version.size() <= 32))
-        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 300))
-        && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 40000))
-        && (!('monetizationConfigJson' in data) || (data.monetizationConfigJson is string && data.monetizationConfigJson.size() <= 16000))
-        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 8))
+        && optStr(data, 'version', 32)
+        && optStr(data, 'summary', 300)
+        && optStr(data, 'rulesText', 40000)
+        && optStr(data, 'monetizationConfigJson', 16000)
+        && optStr(data, 'currency', 8)
         && (!('defaultCommissionBps' in data) || (data.defaultCommissionBps is int && data.defaultCommissionBps >= 0 && data.defaultCommissionBps <= 5000))
-        && (!('verificationFeeEnabled' in data) || data.verificationFeeEnabled is bool)
+        && optBool(data, 'verificationFeeEnabled')
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
 
     function isValidPrivacyRequest(data) {
-      return data.keys().hasAll([
-          'id', 'uid', 'email', 'displayName', 'requestType', 'jurisdiction',
-          'details', 'status', 'reviewerUid', 'reviewerNote', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'uid', 'email', 'displayName', 'requestType', 'jurisdiction',
           'details', 'status', 'reviewerUid', 'reviewerNote', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
-        && data.email is string && data.email.size() <= 160
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && strMax(data.email, 160)
+        && reqStr(data, 'displayName', 80)
         && data.requestType in ['access', 'export', 'correction', 'deletion', 'object_marketing', 'restrict_processing']
-        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 80
+        && reqStr(data, 'jurisdiction', 80)
         && data.details is string && data.details.size() >= 10 && data.details.size() <= 1000
         && data.status in ['submitted', 'in_review', 'completed', 'rejected']
-        && data.reviewerUid is string && data.reviewerUid.size() <= 128
-        && data.reviewerNote is string && data.reviewerNote.size() <= 500
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && strMax(data.reviewerUid, 128)
+        && strMax(data.reviewerNote, 500)
+        && hasTs(data);
     }
 
     function isValidAdminAuditLog(data) {
@@ -972,37 +988,33 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId',
-          'summary', 'createdAtMs', 'createdAt'
+          'summary', 'reason', 'createdAtMs', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.actorUid) && data.actorUid == request.auth.uid
-        && data.actorEmail is string && data.actorEmail.size() <= 200
-        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
-        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40
-        && data.targetId is string && data.targetId.size() <= 128
-        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && strMax(data.actorEmail, 200)
+        && reqStr(data, 'action', 64)
+        && reqStr(data, 'targetType', 40)
+        && strMax(data.targetId, 128)
+        && reqStr(data, 'summary', 300)
+        && optStr(data, 'reason', 300)
         && data.createdAtMs is int && data.createdAtMs >= 0
         && data.createdAt is timestamp;
     }
 
     function isValidAccessInquiry(data) {
-      return data.keys().hasAll([
-          'id', 'fullName', 'email', 'organization', 'note',
-          'status', 'reviewedBy', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'fullName', 'email', 'organization', 'note',
           'status', 'reviewedBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80
+        && reqStr(data, 'fullName', 80)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.organization is string && data.organization.size() <= 100
-        && data.note is string && data.note.size() >= 1 && data.note.size() <= 600
+        && strMax(data.organization, 100)
+        && reqStr(data, 'note', 600)
         && data.status in ['pending', 'approved', 'archived']
-        && data.reviewedBy is string && data.reviewedBy.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && strMax(data.reviewedBy, 128)
+        && hasTs(data);
     }
 
     function isValidDocumentUrl(url) {
@@ -1051,33 +1063,28 @@ service cloud.firestore {
           && (data.documentUrls.size() == 0 || isValidDocumentUrl(data.documentUrls[0]))
         ))
         && data.status in ['pending', 'under_review', 'approved', 'rejected', 'more_info_required']
-        && data.reviewerUid is string && data.reviewerUid.size() <= 128
-        && data.reviewerNote is string && data.reviewerNote.size() <= 400
-        && (!('paymentRequired' in data) || data.paymentRequired is bool)
+        && strMax(data.reviewerUid, 128)
+        && strMax(data.reviewerNote, 400)
+        && optBool(data, 'paymentRequired')
         && (!('paymentStatus' in data) || data.paymentStatus in ['not_required', 'unpaid', 'pending', 'paid', 'waived', 'refunded'])
-        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128))
+        && optStr(data, 'paymentReference', 128)
         && (!('paymentProvider' in data) || data.paymentProvider in ['stripe', 'paystack', 'flutterwave', 'loomapay'])
         && (!('paymentAmountMinor' in data) || (data.paymentAmountMinor is int && data.paymentAmountMinor >= 0 && data.paymentAmountMinor <= 100000000))
-        && (!('paymentCurrency' in data) || (data.paymentCurrency is string && data.paymentCurrency.size() <= 8))
+        && optStr(data, 'paymentCurrency', 8)
         && (!('billingMode' in data) || data.billingMode in ['one_time', 'monthly', 'annual'])
-        && (!('paidAtMs' in data) || (data.paidAtMs is int && data.paidAtMs >= 0))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && optInt0(data, 'paidAtMs')
+        && hasTs(data);
     }
 
     function isValidPostCategory(data) {
-      return data.keys().hasAll([
-          'id', 'name', 'description', 'createdBy', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'name', 'description', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
-        && data.description is string && data.description.size() <= 160
+        && reqStr(data, 'name', 40)
+        && strMax(data.description, 160)
         && isValidId(data.createdBy)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidMarketplaceSlug(slug) {
@@ -1101,30 +1108,29 @@ service cloud.firestore {
         && isValidMarketplaceSlug(data.slug)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && optStr(data, 'legalName', 120)
-        && data.tagline is string && data.tagline.size() <= 180
+        && strMax(data.tagline, 180)
         && reqStr(data, 'ownerUid', 128)
         && (isValidHandle(data.ownerHandle) || isValidMarketplaceSlug(data.ownerHandle))
-        && data.logoUrl is string && data.logoUrl.size() <= 250000
-        && data.bannerUrl is string && data.bannerUrl.size() <= 250000
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && strMax(data.logoUrl, 250000)
+        && strMax(data.bannerUrl, 250000)
+        && reqStr(data, 'category', 40)
         && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
         && data.publishStatus in ['DRAFT', 'PUBLISHED', 'SUSPENDED']
         && optStr(data, 'externalStoreId', 128)
         && optStr(data, 'businessProfileId', 128)
-        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
-        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10))
-        && (!('location' in data) || (data.location is string && data.location.size() <= 80))
-        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
-        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
-        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
-        && (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 60))
-        && (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 120))
-        && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 40))
-        && (!('refundPolicy' in data) || (data.refundPolicy is string && data.refundPolicy.size() <= 1000))
+        && optStr(data, 'country', 80)
+        && optStr(data, 'countryCode', 10)
+        && optStr(data, 'location', 80)
+        && optStr(data, 'address', 240)
+        && optStr(data, 'email', 120)
+        && optStr(data, 'phone', 40)
+        && optStr(data, 'taxId', 60)
+        && optStr(data, 'supportEmail', 120)
+        && optStr(data, 'supportPhone', 40)
+        && optStr(data, 'refundPolicy', 1000)
         && data.verified is bool
         && data.featured is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidMarketplaceProduct(data) {
@@ -1142,28 +1148,27 @@ service cloud.firestore {
         ])
         && reqStr(data, 'id', 128)
         && reqStr(data, 'storeId', 128)
-        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80
+        && reqStr(data, 'storeName', 80)
         && isValidMarketplaceSlug(data.storeSlug)
         && reqStr(data, 'ownerUid', 128)
         && optStr(data, 'businessProfileId', 128)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
-        && data.description is string && data.description.size() <= 1000
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && reqStr(data, 'title', 100)
+        && strMax(data.description, 1000)
+        && reqStr(data, 'category', 40)
         && data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 100000000
         && (!('compareAtPriceCents' in data) || (data.compareAtPriceCents is int && data.compareAtPriceCents >= 0 && data.compareAtPriceCents <= 100000000))
         && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
-        && data.imageUrl is string && data.imageUrl.size() <= 600000
+        && strMax(data.imageUrl, 600000)
         && data.stock is int && data.stock >= 0 && data.stock <= 1000000
         && data.status in ['ACTIVE', 'DRAFT', 'ARCHIVED']
         && data.featured is bool
-        && (!('tag' in data) || (data.tag is string && data.tag.size() <= 40))
-        && (!('location' in data) || (data.location is string && data.location.size() <= 80))
-        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
-        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10))
+        && optStr(data, 'tag', 40)
+        && optStr(data, 'location', 80)
+        && optStr(data, 'country', 80)
+        && optStr(data, 'countryCode', 10)
         && (!('condition' in data) || data.condition in ['New', 'Used - Like New', 'Used - Good', 'Used - Fair'])
         && (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 4 && (data.galleryUrls.size() == 0 || (data.galleryUrls[0] is string && data.galleryUrls[0].size() <= 600000))))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidMarketplaceOrder(data) {
@@ -1208,27 +1213,26 @@ service cloud.firestore {
         && data.paymentMethod in ['card', 'cod', 'wallet']
         && data.paymentStatus in ['pending', 'paid', 'refunded']
         && data.status in ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED']
-        && data.shippingName is string && data.shippingName.size() >= 1 && data.shippingName.size() <= 80
+        && reqStr(data, 'shippingName', 80)
         && data.shippingPhone is string && data.shippingPhone.size() >= 3 && data.shippingPhone.size() <= 40
         && data.shippingAddress is string && data.shippingAddress.size() >= 3 && data.shippingAddress.size() <= 240
-        && data.shippingCity is string && data.shippingCity.size() >= 1 && data.shippingCity.size() <= 80
-        && (!('shippingCountry' in data) || (data.shippingCountry is string && data.shippingCountry.size() <= 80))
-        && (!('shippingCountryCode' in data) || (data.shippingCountryCode is string && data.shippingCountryCode.size() <= 10))
-        && (!('shippingState' in data) || (data.shippingState is string && data.shippingState.size() <= 80))
-        && (!('shippingPostalCode' in data) || (data.shippingPostalCode is string && data.shippingPostalCode.size() <= 40))
-        && (!('paymentProvider' in data) || (data.paymentProvider is string && data.paymentProvider.size() <= 40))
-        && (!('paymentChannel' in data) || (data.paymentChannel is string && data.paymentChannel.size() <= 40))
-        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
-        && (!('paymentLast4' in data) || (data.paymentLast4 is string && data.paymentLast4.size() <= 10))
-        && (!('paymentBrand' in data) || (data.paymentBrand is string && data.paymentBrand.size() <= 40))
-        && (!('providerTransactionId' in data) || (data.providerTransactionId is string && data.providerTransactionId.size() <= 120))
-        && (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 120))
-        && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 40))
-        && (!('refundPolicy' in data) || (data.refundPolicy is string && data.refundPolicy.size() <= 1000))
-        && (!('timeZone' in data) || (data.timeZone is string && data.timeZone.size() <= 80))
-        && data.note is string && data.note.size() <= 400
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && reqStr(data, 'shippingCity', 80)
+        && optStr(data, 'shippingCountry', 80)
+        && optStr(data, 'shippingCountryCode', 10)
+        && optStr(data, 'shippingState', 80)
+        && optStr(data, 'shippingPostalCode', 40)
+        && optStr(data, 'paymentProvider', 40)
+        && optStr(data, 'paymentChannel', 40)
+        && optStr(data, 'paymentReference', 120)
+        && optStr(data, 'paymentLast4', 10)
+        && optStr(data, 'paymentBrand', 40)
+        && optStr(data, 'providerTransactionId', 120)
+        && optStr(data, 'supportEmail', 120)
+        && optStr(data, 'supportPhone', 40)
+        && optStr(data, 'refundPolicy', 1000)
+        && optStr(data, 'timeZone', 80)
+        && strMax(data.note, 400)
+        && hasTs(data);
     }
 
     // --- Business Profile Validation & Membership Helpers ---
@@ -1274,21 +1278,20 @@ service cloud.firestore {
         && reqStr(data, 'id', 128)
         && isValidMarketplaceSlug(data.slug)
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
-        && data.bio is string && data.bio.size() <= 280
-        && data.logoUrl is string && data.logoUrl.size() <= 250000
-        && data.bannerUrl is string && data.bannerUrl.size() <= 250000
+        && reqStr(data, 'category', 40)
+        && strMax(data.bio, 280)
+        && strMax(data.logoUrl, 250000)
+        && strMax(data.bannerUrl, 250000)
         && optStr(data, 'websiteUrl', 500)
         && optStr(data, 'location', 80)
         && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
         && reqStr(data, 'ownerUid', 128)
-        && (!('commerceStoreId' in data) || (data.commerceStoreId is string && data.commerceStoreId.size() <= 128))
-        && (!('commerceStoreSlug' in data) || (data.commerceStoreSlug is string && data.commerceStoreSlug.size() <= 64))
+        && optStr(data, 'commerceStoreId', 128)
+        && optStr(data, 'commerceStoreSlug', 64)
         && data.status in ['ACTIVE', 'SUSPENDED']
         && data.verified is bool
         && data.followersCount is int && data.followersCount >= 0
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidBusinessHandle(data) {
@@ -1299,7 +1302,7 @@ service cloud.firestore {
         && isValidMarketplaceSlug(data.slug)
         && isValidId(data.businessProfileId)
         && isValidId(data.ownerUid)
-        && (!('isAlias' in data) || data.isAlias is bool)
+        && optBool(data, 'isAlias')
         && (!('targetSlug' in data) || isValidMarketplaceSlug(data.targetSlug))
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -1321,28 +1324,23 @@ service cloud.firestore {
         && data.status in ['ACTIVE', 'INVITED', 'REVOKED']
         && reqStr(data, 'invitedByUid', 128)
         && optStr(data, 'inviteId', 128)
-        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 60))
-        && (!('handle' in data) || (data.handle is string && data.handle.size() <= 32))
-        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 250000))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && optStr(data, 'displayName', 60)
+        && optStr(data, 'handle', 32)
+        && optStr(data, 'avatarUrl', 250000)
+        && hasTs(data);
     }
 
     function isValidBusinessInvite(data) {
-      return data.keys().hasAll([
-          'id', 'businessProfileId', 'businessName', 'email', 'role',
-          'tokenHash', 'status', 'invitedByUid', 'createdAt', 'expiresAtMs'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'businessProfileId', 'businessName', 'email', 'role',
           'tokenHash', 'status', 'invitedByUid', 'createdAt', 'expiresAtMs'
         ])
         && isValidId(data.id)
         && isValidId(data.businessProfileId)
-        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 80
+        && reqStr(data, 'businessName', 80)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.role in ['ADMIN', 'EDITOR', 'VIEWER']
-        && data.tokenHash is string && data.tokenHash.size() >= 1 && data.tokenHash.size() <= 128
+        && reqStr(data, 'tokenHash', 128)
         && data.status in ['PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED']
         && isValidId(data.invitedByUid)
         && data.createdAt is timestamp
@@ -1350,49 +1348,40 @@ service cloud.firestore {
     }
 
     function isValidBusinessFollower(data, bpId, followerUid) {
-      return data.keys().hasAll(['followerUid', 'businessProfileId', 'createdAt'])
-        && data.keys().hasOnly(['followerUid', 'businessProfileId', 'createdAt'])
+      return exactKeys(data, ['followerUid', 'businessProfileId', 'createdAt'])
         && isValidId(data.followerUid) && data.followerUid == followerUid
         && isValidId(data.businessProfileId) && data.businessProfileId == bpId
         && data.createdAt is timestamp;
     }
 
     function isValidBusinessNotification(data, bpId) {
-      return data.keys().hasAll([
-          'id', 'businessProfileId', 'actorId', 'actorName', 'actorAvatar',
-          'type', 'title', 'body', 'targetId', 'read', 'createdAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'businessProfileId', 'actorId', 'actorName', 'actorAvatar',
           'type', 'title', 'body', 'targetId', 'read', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.businessProfileId) && data.businessProfileId == bpId
         && isValidId(data.actorId)
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
-        && data.actorAvatar is string && data.actorAvatar.size() <= 250000
+        && reqStr(data, 'actorName', 80)
+        && strMax(data.actorAvatar, 250000)
         && data.type in ['order', 'payment', 'follow', 'comment', 'like', 'mention', 'team', 'system']
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.body is string && data.body.size() >= 1 && data.body.size() <= 240
-        && data.targetId is string && data.targetId.size() <= 128
+        && reqStr(data, 'title', 120)
+        && reqStr(data, 'body', 240)
+        && strMax(data.targetId, 128)
         && data.read is bool
         && data.createdAt is timestamp;
     }
 
     function isValidBusinessMessagingSettings(data, bpId) {
-      return data.keys().hasAll([
-          'businessProfileId', 'welcomeEnabled', 'welcomeMessage',
-          'awayEnabled', 'awayMessage', 'quickReplies', 'updatedByUid', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'businessProfileId', 'welcomeEnabled', 'welcomeMessage',
           'awayEnabled', 'awayMessage', 'quickReplies', 'updatedByUid', 'updatedAt'
         ])
         && isValidId(data.businessProfileId) && data.businessProfileId == bpId
         && data.welcomeEnabled is bool
-        && data.welcomeMessage is string && data.welcomeMessage.size() <= 500
+        && strMax(data.welcomeMessage, 500)
         && data.awayEnabled is bool
-        && data.awayMessage is string && data.awayMessage.size() <= 500
+        && strMax(data.awayMessage, 500)
         && data.quickReplies is list && data.quickReplies.size() <= 20
         && (data.quickReplies.size() == 0 || data.quickReplies[0] is map)
         && isValidId(data.updatedByUid)
@@ -1419,13 +1408,13 @@ service cloud.firestore {
         ])
         && reqStr(data, 'id', 128)
         && reqStr(data, 'businessProfileId', 128)
-        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 80
-        && data.businessAvatar is string && data.businessAvatar.size() <= 250000
+        && reqStr(data, 'businessName', 80)
+        && strMax(data.businessAvatar, 250000)
         && isValidMarketplaceSlug(data.businessSlug)
         && reqStr(data, 'customerUid', 128)
-        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
-        && data.customerAvatar is string && data.customerAvatar.size() <= 250000
-        && data.customerHandle is string && data.customerHandle.size() <= 64
+        && reqStr(data, 'customerName', 80)
+        && strMax(data.customerAvatar, 250000)
+        && strMax(data.customerHandle, 64)
         && (!('customerType' in data) || data.customerType in ['personal', 'business'])
         && optStr(data, 'customerBusinessProfileId', 128)
         && data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 50
@@ -1433,19 +1422,18 @@ service cloud.firestore {
         && data.status in ['open', 'pending', 'resolved']
         && data.labels is list && data.labels.size() <= 8
         && (data.labels.size() == 0 || (data.labels[0] is string && data.labels[0].size() <= 32))
-        && data.assignedUid is string && data.assignedUid.size() <= 128
+        && strMax(data.assignedUid, 128)
         && optStr(data, 'linkedProductId', 128)
         && optStr(data, 'linkedProductTitle', 120)
         && optStr(data, 'linkedProductPrice', 40)
         && optStr(data, 'linkedProductImage', 600000)
         && optStr(data, 'linkedOrderId', 128)
-        && data.lastMessageText is string && data.lastMessageText.size() <= 500
-        && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
+        && strMax(data.lastMessageText, 500)
+        && strMax(data.lastMessageSenderId, 128)
         && data.lastMessageSenderType in ['customer', 'business', 'system']
         && data.unreadByBusiness is bool
         && data.unreadByCustomer is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidBusinessChatMessage(data, chatId) {
@@ -1465,9 +1453,9 @@ service cloud.firestore {
         && reqStr(data, 'customerUid', 128)
         && reqStr(data, 'senderUid', 128)
         && data.senderType in ['customer', 'business', 'system']
-        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && data.senderAvatar is string && data.senderAvatar.size() <= 250000
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && reqStr(data, 'senderName', 80)
+        && strMax(data.senderAvatar, 250000)
+        && reqStr(data, 'text', 2000)
         && data.messageType in ['text', 'product', 'order', 'auto_welcome', 'auto_away']
         && (!('productAttachment' in data) || data.productAttachment is map)
         && optStr(data, 'orderId', 128)
@@ -1927,8 +1915,10 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isVerifiedUser() && isValidId(chatId) && (request.auth.uid in existing().memberIds || isAdmin());
-      allow list: if isVerifiedUser() && (request.auth.uid in resource.data.memberIds || isAdmin());
+      // Strict privacy: only actual chat participants can read chats directly.
+      // Admins access reported excerpts and official support threads exclusively via the audited backend API.
+      allow get: if isVerifiedUser() && isValidId(chatId) && request.auth.uid in existing().memberIds;
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberIds;
       allow create: if isVerifiedUser()
         && isValidId(chatId)
         && isValidChatThread(incoming())
@@ -1953,7 +1943,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(chatId)
         && isValidChatThread(incoming())
-        && (request.auth.uid in existing().memberIds || isModeratorOrStaff())
+        && request.auth.uid in existing().memberIds
         && incoming().id == existing().id
         && incoming().isGroup == existing().isGroup
         && incoming().createdAt == existing().createdAt
@@ -1961,8 +1951,7 @@ service cloud.firestore {
         && (
           // Action 1: Standard message preview update (membership & admins unchanged)
           (
-            request.auth.uid in existing().memberIds
-            && incoming().memberIds == existing().memberIds
+            incoming().memberIds == existing().memberIds
             && !incoming().diff(existing()).affectedKeys().hasAny(['adminIds'])
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageSenderId', 'updatedAt'
@@ -1970,8 +1959,7 @@ service cloud.firestore {
           )
           // Action 2a: Group chat participant, admin, or title management by group admin (or legacy group without adminIds)
           || (
-            request.auth.uid in existing().memberIds
-            && existing().isGroup == true
+            existing().isGroup == true
             && (
               ('adminIds' in existing() && request.auth.uid in existing().adminIds)
               || !('adminIds' in existing())
@@ -1985,8 +1973,7 @@ service cloud.firestore {
           )
           // Action 2b: Self-leave by any existing group member (only removes request.auth.uid)
           || (
-            request.auth.uid in existing().memberIds
-            && existing().isGroup == true
+            existing().isGroup == true
             && !(request.auth.uid in incoming().memberIds)
             && incoming().memberIds.size() == existing().memberIds.size() - 1
             && existing().memberIds.hasAll(incoming().memberIds)
@@ -1995,18 +1982,8 @@ service cloud.firestore {
               'memberIds', 'lastMessageText', 'lastMessageSenderId', 'updatedAt'
             ])
           )
-          // Action 3: Platform administrator moderates abusive group thread metadata/membership
-          || (
-            isModeratorOrStaff()
-            && incoming().memberIds.size() >= 1
-            && incoming().memberIds.size() <= 10
-            && (!('adminIds' in incoming()) || incoming().memberIds.hasAll(incoming().adminIds))
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'memberIds', 'adminIds', 'title', 'lastMessageText', 'lastMessageSenderId', 'updatedAt'
-            ])
-          )
         );
-      allow delete: if isModeratorOrStaff() && isValidId(chatId);
+      allow delete: if false;
 
       match /messages/{messageId} {
         allow get: if isVerifiedUser()
@@ -2028,8 +2005,7 @@ service cloud.firestore {
           && isValidId(chatId)
           && isValidId(messageId)
           && (
-            isModeratorOrStaff()
-            || (
+            (
               existing().senderId == request.auth.uid
               && request.auth.uid in existing().memberIds
             )
@@ -2160,8 +2136,9 @@ service cloud.firestore {
     }
 
     match /calls/{callId} {
-      allow get: if isVerifiedUser() && isValidId(callId) && (request.auth.uid in existing().memberIds || isAdmin());
-      allow list: if isVerifiedUser() && (request.auth.uid in resource.data.memberIds || isAdmin());
+      // Strict privacy: only actual call participants can read/update calls directly.
+      allow get: if isVerifiedUser() && isValidId(callId) && request.auth.uid in existing().memberIds;
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberIds;
       allow create: if isVerifiedUser()
         && isValidId(callId)
         && isValidCallRoom(incoming())
@@ -2174,7 +2151,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(callId)
         && isValidCallRoom(incoming())
-        && (request.auth.uid in existing().memberIds || isModeratorOrStaff())
+        && request.auth.uid in existing().memberIds
         && !(existing().status in ['ended', 'declined', 'cancelled', 'no_answer'])
         && incoming().id == existing().id
         && incoming().chatId == existing().chatId
@@ -2183,7 +2160,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredAt', 'endedAt', 'updatedAt']);
-      allow delete: if isModeratorOrStaff() && isValidId(callId);
+      allow delete: if false;
 
       match /peers/{peerUid} {
         allow get: if isVerifiedUser()
@@ -3152,14 +3129,14 @@ service cloud.firestore {
         ])
         && reqStr(data, 'id', 128)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 90
-        && data.topic is string && data.topic.size() <= 48
+        && strMax(data.topic, 48)
         && data.visibility in ['public', 'private']
         && data.status in ['live', 'ended']
         && reqStr(data, 'hostUid', 128)
-        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && reqStr(data, 'hostName', 80)
         && data.hostHandle is string && data.hostHandle.size() >= 2 && data.hostHandle.size() <= 64
-        && data.hostAvatar is string && data.hostAvatar.size() <= 250000
-        && (!('hostVerified' in data) || data.hostVerified is bool)
+        && strMax(data.hostAvatar, 250000)
+        && optBool(data, 'hostVerified')
         && (
           (data.visibility == 'private' && 'inviteCode' in data && isValidPodcastInviteCode(data.inviteCode))
           || (data.visibility == 'public' && (!('inviteCode' in data) || data.inviteCode == ''))
@@ -3167,8 +3144,7 @@ service cloud.firestore {
         && data.speakerCount is int && data.speakerCount >= 0 && data.speakerCount <= 50
         && data.listenerCount is int && data.listenerCount >= 0 && data.listenerCount <= 10000
         && (!('endedAtMs' in data) || data.endedAtMs == null || (data.endedAtMs is int && data.endedAtMs >= 0))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && hasTs(data);
     }
 
     function isValidPodcastParticipant(data, roomId, participantUid) {
@@ -3184,15 +3160,15 @@ service cloud.firestore {
         ])
         && reqStr(data, 'roomId', 128) && data.roomId == roomId
         && reqStr(data, 'uid', 128) && data.uid == participantUid
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
-        && data.handle is string && data.handle.size() <= 64
-        && data.avatarUrl is string && data.avatarUrl.size() <= 250000
-        && (!('isVerified' in data) || data.isVerified is bool)
+        && reqStr(data, 'displayName', 60)
+        && strMax(data.handle, 64)
+        && strMax(data.avatarUrl, 250000)
+        && optBool(data, 'isVerified')
         && data.role in ['host', 'speaker', 'listener']
         && data.handRaised is bool
         && data.isMuted is bool
-        && data.cfSessionId is string && data.cfSessionId.size() <= 128
-        && data.audioTrackName is string && data.audioTrackName.size() <= 64
+        && strMax(data.cfSessionId, 128)
+        && strMax(data.audioTrackName, 64)
         && data.state in ['joined', 'left']
         && (!('inviteCode' in data) || data.inviteCode == '' || isValidPodcastInviteCode(data.inviteCode))
         && data.joinedAt is timestamp
@@ -3200,23 +3176,19 @@ service cloud.firestore {
     }
 
     function isValidPodcastReaction(data, roomId) {
-      return data.keys().hasAll([
-          'id', 'roomId', 'senderUid', 'senderName', 'emoji', 'createdAt'
-        ])
-        && data.keys().hasOnly([
+      return exactKeys(data, [
           'id', 'roomId', 'senderUid', 'senderName', 'emoji', 'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.roomId) && data.roomId == roomId
         && isValidId(data.senderUid) && data.senderUid == request.auth.uid
-        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && reqStr(data, 'senderName', 60)
         && data.emoji in ['❤️', '🔥', '👏', '😂', '🙌']
         && data.createdAt is timestamp;
     }
 
     function isValidPodcastInviteCodeDoc(data, code) {
-      return data.keys().hasAll(['code', 'roomId', 'hostUid', 'status', 'createdAt'])
-        && data.keys().hasOnly(['code', 'roomId', 'hostUid', 'status', 'createdAt'])
+      return exactKeys(data, ['code', 'roomId', 'hostUid', 'status', 'createdAt'])
         && isValidPodcastInviteCode(data.code) && data.code == code
         && isValidId(data.roomId)
         && isValidId(data.hostUid)
@@ -3536,6 +3508,8 @@ service cloud.firestore {
             && incoming().status == 'pending'
             && incoming().playCount == 0
             && (!('useCount' in incoming()) || incoming().useCount == 0)
+            && (!('qualifiedPlayCount' in incoming()) || incoming().qualifiedPlayCount == 0)
+            && (!('qualifiedUseCount' in incoming()) || incoming().qualifiedUseCount == 0)
             && (!('isLegacy' in incoming()) || incoming().isLegacy == false))
           || (resource != null
             && incoming().uploadedBy == existing().uploadedBy
@@ -3556,11 +3530,20 @@ service cloud.firestore {
                 && (incoming().status == existing().status || incoming().status == 'pending')
                 && ((incoming().audioUrl == existing().audioUrl && incoming().rightsConfirmed == existing().rightsConfirmed)
                   || (incoming().status == 'pending' && incoming().rightsConfirmed == true)))
-              || (incoming().diff(existing()).affectedKeys().hasOnly(['playCount'])
-                && incoming().playCount == existing().playCount + 1)
-              || (incoming().diff(existing()).affectedKeys().hasOnly(['useCount'])
-                && ((!('useCount' in existing()) && incoming().useCount == 1)
-                  || ('useCount' in existing() && incoming().useCount == existing().useCount + 1)))
+              || (isTrackApprovedOrLegacy(existing())
+                && existing().uploadedBy != request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['playCount', 'qualifiedPlayCount', 'lastQualifiedAtMs'])
+                && incoming().playCount == existing().playCount + 1
+                && inc1(existing(), incoming(), 'qualifiedPlayCount')
+                && !exists(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + trackId + '_' + utcDayKey()))
+                && existsAfter(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + trackId + '_' + utcDayKey())))
+              || (isTrackApprovedOrLegacy(existing())
+                && existing().uploadedBy != request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['useCount', 'qualifiedUseCount', 'lastQualifiedAtMs'])
+                && inc1(existing(), incoming(), 'useCount')
+                && inc1(existing(), incoming(), 'qualifiedUseCount')
+                && !exists(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + trackId + '_' + utcDayKey() + '_use'))
+                && existsAfter(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + trackId + '_' + utcDayKey() + '_use')))
             ))
         );
       allow delete: if isVerifiedUser()
@@ -3671,41 +3654,151 @@ service cloud.firestore {
     }
 
     match /musicPayoutMethods/{methodId} {
-      allow get, list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
-      allow create, update: if isVerifiedUser() && isValidId(methodId)
-        && isValidMusicPayoutMethod(incoming())
+      allow get, list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isModeratorOrStaff());
+      allow create, update: if isVerifiedUser() && isValidMusicPayoutMethod(incoming())
         && incoming().id == methodId
-        && (
-          (resource == null && incoming().ownerUid == request.auth.uid)
-          || (resource != null
-            && existing().ownerUid == request.auth.uid
-            && incoming().ownerUid == existing().ownerUid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'type', 'label', 'accountHolder', 'institutionName', 'accountLast4',
-              'currency', 'isDefault', 'updatedAtMs', 'updatedAt'
-            ]))
-        );
-      allow delete: if isVerifiedUser() && isValidId(methodId) && existing().ownerUid == request.auth.uid;
+        && ((resource == null && incoming().ownerUid == request.auth.uid
+              && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'pending'))
+            || (resource != null && incoming().ownerUid == existing().ownerUid
+              && ((existing().ownerUid == request.auth.uid
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                      'type', 'label', 'accountHolder', 'institutionName', 'networkOrRail', 'countryCode',
+                      'accountLast4', 'accountIdentifierMasked', 'routingOrSwiftLast4', 'currency',
+                      'isDefault', 'updatedAtMs', 'updatedAt'
+                    ]))
+                  || (isModeratorOrStaff()
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAtMs', 'updatedAt'])))));
+      allow delete: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
     }
 
     match /musicPayouts/{payoutId} {
-      allow get, list: if isVerifiedUser() && (
-        resource.data.ownerUid == request.auth.uid || isModeratorOrStaff()
-      );
-      allow create, update: if isVerifiedUser() && isValidId(payoutId)
-        && isValidMusicPayout(incoming())
+      allow get, list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isModeratorOrStaff());
+      allow create, update: if isVerifiedUser() && isValidMusicPayout(incoming())
         && incoming().id == payoutId
-        && (
-          (resource == null && incoming().ownerUid == request.auth.uid && incoming().status == 'requested')
-          || (resource != null
-            && incoming().ownerUid == existing().ownerUid
-            && isModeratorOrStaff()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'reference', 'note', 'updatedAtMs', 'updatedAt'
-            ]))
-        );
-      allow delete: if isVerifiedUser() && isValidId(payoutId)
+        && ((resource == null && incoming().ownerUid == request.auth.uid && incoming().status == 'requested')
+            || (resource != null && incoming().ownerUid == existing().ownerUid
+              && ((existing().ownerUid == request.auth.uid && existing().status == 'requested'
+                    && incoming().status == 'cancelled'
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAtMs', 'updatedAt']))
+                  || (isModeratorOrStaff()
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                      'status', 'reference', 'receiptNumber', 'note', 'failureReason',
+                      'processedBy', 'paidAtMs', 'updatedAtMs', 'updatedAt'
+                    ])))));
+      allow delete: if isVerifiedUser()
         && ((existing().ownerUid == request.auth.uid && existing().status == 'requested') || isModeratorOrStaff());
+    }
+
+    match /musicTaxProfiles/{ownerUid} {
+      allow get, list: if isVerifiedUser() && (request.auth.uid == ownerUid || isModeratorOrStaff());
+      allow create, update: if isVerifiedUser() && isValidMusicTaxProfile(incoming())
+        && incoming().id == ownerUid && incoming().ownerUid == ownerUid
+        && ((resource == null && request.auth.uid == ownerUid && incoming().taxStatus in ['incomplete', 'submitted'])
+            || (resource != null
+              && ((request.auth.uid == ownerUid && incoming().taxStatus in ['incomplete', 'submitted']
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                      'accountId', 'legalName', 'entityType', 'countryCode', 'billingEmail', 'addressLine1',
+                      'city', 'postalCode', 'taxFormType', 'taxIdMasked', 'taxStatus', 'vatRegistered',
+                      'preferredCurrency', 'payoutSchedule', 'autoPayoutEnabled', 'autoPayoutThresholdUsd',
+                      'updatedAtMs', 'updatedAt'
+                    ]))
+                  || (isModeratorOrStaff()
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['taxStatus', 'updatedAtMs', 'updatedAt'])))));
+      allow delete: if isVerifiedUser() && request.auth.uid == ownerUid;
+    }
+
+    match /musicMonetizationConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'default';
+      allow list: if isModeratorOrStaff();
+      allow create, update: if isModeratorOrStaff() && configId == 'default'
+        && incoming().id == 'default'
+        && incoming().model in ['fixed_capped', 'revenue_pool']
+        && incoming().creatorSharePct is number && incoming().creatorSharePct >= 10 && incoming().creatorSharePct <= 95
+        && incoming().streamRateUsd is number && incoming().streamRateUsd >= 0 && incoming().streamRateUsd <= 0.1
+        && incoming().postUseBonusUsd is number && incoming().postUseBonusUsd >= 0 && incoming().postUseBonusUsd <= 0.5
+        && incoming().monthlyRevenuePoolUsd is number && incoming().monthlyRevenuePoolUsd >= 0 && incoming().monthlyRevenuePoolUsd <= 1000000
+        && incoming().monthlyBudgetCapUsd is number && incoming().monthlyBudgetCapUsd >= 0 && incoming().monthlyBudgetCapUsd <= 1000000
+        && incoming().maxCreatorMonthlyUsd is number && incoming().maxCreatorMonthlyUsd >= 0 && incoming().maxCreatorMonthlyUsd <= 100000
+        && incoming().minListenSeconds is int && incoming().minListenSeconds >= 10 && incoming().minListenSeconds <= 180
+        && incoming().maxPaidPlaysPerUserPerTrackPerDay is int && incoming().maxPaidPlaysPerUserPerTrackPerDay >= 1 && incoming().maxPaidPlaysPerUserPerTrackPerDay <= 10
+        && incoming().maxPaidPlaysPerUserPerDay is int && incoming().maxPaidPlaysPerUserPerDay >= 1 && incoming().maxPaidPlaysPerUserPerDay <= 200
+        && incoming().maxPaidUsesPerUserPerDay is int && incoming().maxPaidUsesPerUserPerDay >= 1 && incoming().maxPaidUsesPerUserPerDay <= 20
+        && incoming().maxPaidUsesPerTrackPerMonth is int && incoming().maxPaidUsesPerTrackPerMonth >= 0 && incoming().maxPaidUsesPerTrackPerMonth <= 5000
+        && incoming().holdDays is int && incoming().holdDays >= 0 && incoming().holdDays <= 90
+        && incoming().minPayoutThresholdUsd is number && incoming().minPayoutThresholdUsd >= 1 && incoming().minPayoutThresholdUsd <= 500
+        && incoming().payoutsPaused is bool
+        && incoming().requireVerifiedAccount is bool
+        && incoming().blockSelfPlays is bool
+        && reqStr(incoming(), 'updatedBy', 128)
+        && incoming().updatedAtMs is int && incoming().updatedAtMs >= 0
+        && incoming().updatedAt is timestamp;
+      allow delete: if false;
+    }
+
+    match /musicDailyPlayReceipts/{receiptId} {
+      allow get: if isVerifiedUser() && (isModeratorOrStaff() || receiptId.matches('^' + request.auth.uid + '_.*'));
+      allow list: if isModeratorOrStaff();
+      allow create: if isVerifiedUser() && isValidId(receiptId)
+        && exactKeys(incoming(), ['id','uid','trackId','trackOwnerUid','kind','dayKey','monthKey','listenedSeconds','createdAt'])
+        && incoming().id == receiptId
+        && incoming().uid == request.auth.uid
+        && isValidId(incoming().trackId)
+        && optStr(incoming(), 'trackOwnerUid', 128)
+        && incoming().trackOwnerUid != request.auth.uid
+        && incoming().kind in ['play','use']
+        && incoming().dayKey == utcDayKey()
+        && incoming().monthKey == utcDayKey()[0:6]
+        && receiptId == (incoming().kind == 'use'
+          ? incoming().uid + '_' + incoming().trackId + '_' + incoming().dayKey + '_use'
+          : incoming().uid + '_' + incoming().trackId + '_' + incoming().dayKey)
+        && incoming().listenedSeconds is int && incoming().listenedSeconds >= 0 && incoming().listenedSeconds <= 3600
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isModeratorOrStaff();
+    }
+
+    match /musicDailyUserStats/{statId} {
+      allow get: if isVerifiedUser() && (isModeratorOrStaff() || statId.matches('^' + request.auth.uid + '_.*'));
+      allow list: if isModeratorOrStaff();
+      allow create, update: if isVerifiedUser() && isValidId(statId)
+        && exactKeys(incoming(), ['id','uid','dayKey','paidPlaysCount','paidUsesCount','updatedAtMs'])
+        && incoming().id == statId
+        && incoming().uid == request.auth.uid
+        && incoming().dayKey == utcDayKey()
+        && statId == incoming().uid + '_' + incoming().dayKey
+        && incoming().paidPlaysCount is int && incoming().paidPlaysCount >= 0 && incoming().paidPlaysCount <= 200
+        && incoming().paidUsesCount is int && incoming().paidUsesCount >= 0 && incoming().paidUsesCount <= 20
+        && incoming().updatedAtMs is int && incoming().updatedAtMs >= 0
+        && (resource == null
+          ? (incoming().paidPlaysCount + incoming().paidUsesCount == 1)
+          : ((incoming().paidPlaysCount == existing().paidPlaysCount + 1 && incoming().paidUsesCount == existing().paidUsesCount)
+            || (incoming().paidUsesCount == existing().paidUsesCount + 1 && incoming().paidPlaysCount == existing().paidPlaysCount)));
+      allow delete: if isModeratorOrStaff();
+    }
+
+    match /musicTrackMonths/{monthId} {
+      allow get: if isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isModeratorOrStaff());
+      allow create, update: if isVerifiedUser() && isValidId(monthId)
+        && incoming().keys().hasAll(['id','trackId','ownerUid','monthKey','updatedAtMs'])
+        && incoming().keys().hasOnly(['id','trackId','ownerUid','monthKey','qualifiedPlays','qualifiedUses','updatedAtMs'])
+        && incoming().id == monthId
+        && isValidId(incoming().trackId)
+        && optStr(incoming(), 'ownerUid', 128)
+        && incoming().monthKey == utcDayKey()[0:6]
+        && monthId == incoming().trackId + '_' + incoming().monthKey
+        && optInt0(incoming(), 'qualifiedPlays')
+        && optInt0(incoming(), 'qualifiedUses')
+        && incoming().updatedAtMs is int && incoming().updatedAtMs >= 0
+        && (resource == null
+          ? ((('qualifiedPlays' in incoming()) && incoming().qualifiedPlays == 1 && !('qualifiedUses' in incoming()))
+            || (('qualifiedUses' in incoming()) && incoming().qualifiedUses == 1 && !('qualifiedPlays' in incoming())))
+          : (incoming().ownerUid == existing().ownerUid
+            && ((inc1(existing(), incoming(), 'qualifiedPlays') && (!('qualifiedUses' in incoming()) || (('qualifiedUses' in existing()) && incoming().qualifiedUses == existing().qualifiedUses)))
+              || (inc1(existing(), incoming(), 'qualifiedUses') && (!('qualifiedPlays' in incoming()) || (('qualifiedPlays' in existing()) && incoming().qualifiedPlays == existing().qualifiedPlays))))))
+        && (existsAfter(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + incoming().trackId + '_' + utcDayKey()))
+          || existsAfter(/databases/$(database)/documents/musicDailyPlayReceipts/$(request.auth.uid + '_' + incoming().trackId + '_' + utcDayKey() + '_use')));
+      allow delete: if isModeratorOrStaff();
     }
   }
 }

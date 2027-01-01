@@ -9,10 +9,18 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import type { MusicPostUsage, MusicSplitSheet, MusicTrack } from '@/src/types/music';
+import type {
+  MusicMonetizationConfig,
+  MusicPostUsage,
+  MusicSplitSheet,
+  MusicTrack,
+  MusicTrackMonthStat,
+} from '@/src/types/music';
 import {
+  DEFAULT_MUSIC_MONETIZATION_CONFIG,
   buildCsvReport,
   computeTrackStreamAndRevenueMetrics,
+  normalizeMusicMonetizationConfig,
 } from '@/src/utils/musicStudioAnalytics';
 import defaultCoverImg from '../../src/assets/images/music_default_cover_1798161965224.jpg';
 
@@ -20,6 +28,8 @@ interface StreamsViewProps {
   tracks: MusicTrack[];
   posts: MusicPostUsage[];
   splitSheets: MusicSplitSheet[];
+  monetizationConfig?: MusicMonetizationConfig | null;
+  trackMonths?: MusicTrackMonthStat[];
   ownerEmail?: string;
   currentTrackId?: string | null;
   isPlaying: boolean;
@@ -31,6 +41,8 @@ export function StreamsView({
   tracks,
   posts,
   splitSheets,
+  monetizationConfig,
+  trackMonths,
   ownerEmail,
   currentTrackId,
   isPlaying,
@@ -40,6 +52,11 @@ export function StreamsView({
   const [searchText, setSearchText] = useState('');
   const [onlyVerifiedCatalog, setOnlyVerifiedCatalog] = useState(false);
 
+  const policy = useMemo(
+    () => normalizeMusicMonetizationConfig(monetizationConfig || DEFAULT_MUSIC_MONETIZATION_CONFIG),
+    [monetizationConfig]
+  );
+
   const metrics = useMemo(
     () =>
       computeTrackStreamAndRevenueMetrics({
@@ -47,8 +64,10 @@ export function StreamsView({
         posts,
         splitSheets,
         ownerEmail,
+        monetizationConfig: policy,
+        trackMonths,
       }),
-    [tracks, posts, splitSheets, ownerEmail]
+    [tracks, posts, splitSheets, ownerEmail, policy, trackMonths]
   );
 
   const visibleRows = useMemo(() => {
@@ -163,7 +182,10 @@ export function StreamsView({
       <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 flex items-start gap-3 text-xs text-emerald-100">
         <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
         <p className="leading-relaxed">
-          <span className="font-semibold text-white">Qualified plays policy:</span> Only approved tracks and verified in-feed playback events count toward qualified royalty streams. Pending, rejected, or removed tracks are excluded from qualified counts.
+          <span className="font-semibold text-white">Verified daily stream rules:</span> Paid streams require{' '}
+          <span className="font-semibold text-white">{policy.minListenSeconds}s</span> active audible playback (or 80% for shorter clips), max{' '}
+          <span className="font-semibold text-white">{policy.maxPaidPlaysPerUserPerTrackPerDay}</span> paid play per listener per song each day, and{' '}
+          <span className="font-semibold text-white">{policy.maxPaidPlaysPerUserPerDay}</span> paid plays per listener daily across all tracks. Self-plays and pending/rejected songs earn $0.
         </p>
       </div>
 

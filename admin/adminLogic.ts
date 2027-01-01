@@ -37,12 +37,13 @@ export interface AdminModerationState {
   restrictedUids: string[];
 }
 
-export type AdminRoleLevel = 'staff' | 'super_admin' | 'moderator' | 'analyst';
+export type AdminRoleLevel = 'staff' | 'super_admin' | 'moderator' | 'support' | 'analyst';
 
 export type AdminPermissionKey =
   | 'users.manage'
   | 'roles.assign'
   | 'content.moderate'
+  | 'comms.access'
   | 'reports.resolve'
   | 'appeals.review'
   | 'announcements.publish'
@@ -76,10 +77,12 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRoleLevel, AdminPermissionKey[]
   moderator: [
     'users.manage',
     'content.moderate',
+    'comms.access',
     'reports.resolve',
     'appeals.review',
     'announcements.publish',
   ],
+  support: ['comms.access', 'reports.resolve'],
   analyst: ['system.ops'],
 };
 
@@ -88,6 +91,7 @@ export function isValidAdminRoleLevel(value: unknown): value is AdminRoleLevel {
     value === 'staff' ||
     value === 'super_admin' ||
     value === 'moderator' ||
+    value === 'support' ||
     value === 'analyst'
   );
 }
@@ -184,6 +188,8 @@ export function formatAdminRoleLabel(role?: AdminRoleLevel | string | null): str
       return 'Staff';
     case 'moderator':
       return 'Moderator';
+    case 'support':
+      return 'Support';
     case 'analyst':
       return 'Analyst';
     default:
@@ -309,6 +315,8 @@ export interface ContentReport {
   resolutionAction: string;
   reviewedBy: string;
   reviewedAtMs: number;
+  chatId?: string;
+  reportedMessageIds?: string[];
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -426,6 +434,7 @@ export interface AdminAuditEntry {
   targetType: string;
   targetId: string;
   summary: string;
+  reason?: string;
   createdAtMs: number;
 }
 
@@ -983,6 +992,7 @@ export function appendAuditEntry(
     targetType: input.targetType,
     targetId: input.targetId,
     summary: input.summary,
+    ...(input.reason ? { reason: input.reason } : {}),
     createdAtMs,
   };
   return [entry, ...logs].slice(0, 250);

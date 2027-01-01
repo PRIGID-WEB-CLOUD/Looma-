@@ -132,14 +132,11 @@ export function VerificationRequestsSection({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-lg font-bold">Verification Badge Requests</h2>
-          <p className="text-base text-slate-500 dark:text-slate-400">
-            Review personal and business verification submissions, supporting documents, and reference links.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Review personal and business verification submissions, supporting documents, and reference links.
+        </p>
+        <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 p-1 rounded-lg shrink-0 self-start">
           {FILTER_TABS.map((tab) => {
             const count =
               tab.id === 'all'
@@ -150,9 +147,9 @@ export function VerificationRequestsSection({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`min-h-[32px] px-3 rounded-lg text-base font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
+                className={`min-h-[34px] px-3 rounded-md text-sm font-medium whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
                   filter === tab.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
@@ -178,7 +175,7 @@ export function VerificationRequestsSection({
       )}
 
       {filteredRequests.length === 0 ? (
-        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
+        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-12 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
             <Award className="w-6 h-6" aria-hidden="true" />
           </div>
@@ -196,7 +193,7 @@ export function VerificationRequestsSection({
             return (
               <div
                 key={req.id}
-                className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-xs"
+                className="rounded-3xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] p-5 space-y-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">

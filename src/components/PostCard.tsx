@@ -69,6 +69,7 @@ interface PostCardProps {
   isPriorityImage?: boolean;
   videoPreloadTier?: VideoPreloadTier;
   autoplayEnabled?: boolean;
+  textMusicAutoplayEnabled?: boolean;
   currentUserId?: string;
   canManageBusinessIds?: string[];
   canManagePost?: boolean;
@@ -105,6 +106,7 @@ export function PostCard({
   isPriorityImage = false,
   videoPreloadTier = 'metadata',
   autoplayEnabled,
+  textMusicAutoplayEnabled,
   currentUserId = '',
   canManageBusinessIds = [],
   canManagePost,
@@ -507,6 +509,7 @@ export function PostCard({
     legacyMusicTrack: post.musicTrack,
     hasVisualMedia,
     autoplayEnabled,
+    textMusicAutoplayEnabled,
     hasVideo: Boolean(parsedVideo),
     videoRef,
   });
@@ -626,8 +629,7 @@ export function PostCard({
         <audio
           ref={music.audioRef}
           playsInline
-          preload="metadata"
-          muted={music.isMuted}
+          preload="auto"
           className="hidden"
           {...music.audioProps}
         />
@@ -683,9 +685,14 @@ export function PostCard({
               }
               isActive={isActiveVisiblePost}
               isPlaying={music.isPlaying}
+              showImmediateMusic={!hasVisualMedia && music.autoplayBlockedSound}
               onOpenAuthor={() => onAuthorClick?.(post)}
               onOpenAudioSheet={() => {
                 if (!music.playable) return;
+                if (!hasVisualMedia && (!music.isPlaying || music.isMuted || music.autoplayBlockedSound)) {
+                  music.togglePlay();
+                  return;
+                }
                 dispatchOpenAudioSheet({
                   trackId: music.playable.trackId,
                   title: music.playable.title,

@@ -1,7 +1,7 @@
-import { AlertTriangle, BarChart3, Lock, Megaphone, ShieldCheck, TrendingUp } from 'lucide-react';
+import { useMemo } from 'react';
+import { ArrowRight, Megaphone } from 'lucide-react';
 import type { Post } from '../../src/types/social';
 import {
-  type CategoryMetric,
   type ExtendedWorkspaceMetrics,
   type PlatformAnnouncement,
 } from '../adminLogic';
@@ -9,370 +9,432 @@ import type { AdminSectionId } from '../AdminView';
 
 interface OverviewAnalyticsSectionProps {
   metrics: ExtendedWorkspaceMetrics;
-  categoryBreakdown: CategoryMetric[];
   posts: Post[];
   hiddenSet: Set<string>;
   announcements: PlatformAnnouncement[];
-  accountLabel: string;
+  pendingVerificationsCount?: number;
+  pendingMusicCount?: number;
+  pendingOrdersCount?: number;
   onNavigateSection: (section: AdminSectionId) => void;
+}
+
+function getPostFormatLabel(post: Post): 'Video' | 'Photo' | 'Audio' | 'Music' | 'Text' {
+  if (post.videoUrl?.trim()) return 'Video';
+  if (post.imageUrl?.trim() || (post.mediaItems && post.mediaItems.length > 0)) return 'Photo';
+  if (post.audioUrl?.trim()) return 'Audio';
+  if (post.musicRef?.trackId || post.musicTrack?.audioUrl) return 'Music';
+  return 'Text';
 }
 
 export function OverviewAnalyticsSection({
   metrics,
-  categoryBreakdown,
   posts,
   hiddenSet,
   announcements,
-  accountLabel,
+  pendingVerificationsCount = 0,
+  pendingMusicCount = 0,
+  pendingOrdersCount = 0,
   onNavigateSection,
 }: OverviewAnalyticsSectionProps) {
-  const activeBanners = announcements.filter((a) => a.active);
-  const maxCategoryCount = Math.max(1, ...categoryBreakdown.map((c) => c.count));
+  const activeBanners = useMemo(
+    () => announcements.filter((a) => a.active),
+    [announcements]
+  );
+
   const activationRate =
     metrics.totalMembers > 0
       ? Math.round((metrics.onboardedMembers / metrics.totalMembers) * 100)
       : 0;
 
+  const formatBreakdown = useMemo(() => {
+    const counts = {
+      Photo: 0,
+      Video: 0,
+      Music: 0,
+      Audio: 0,
+      Text: 0,
+    };
+    let musicAttachedCount = 0;
+
+    for (const post of posts) {
+      const fmt = getPostFormatLabel(post);
+      counts[fmt] += 1;
+      if (post.musicRef?.trackId || post.musicTrack?.audioUrl) {
+        musicAttachedCount += 1;
+      }
+    }
+
+    const total = posts.length || 1;
+    return {
+      total: posts.length,
+      musicAttachedCount,
+      rows: [
+        { label: 'Photo posts', count: counts.Photo, pct: Math.round((counts.Photo / total) * 100) },
+        { label: 'Video posts', count: counts.Video, pct: Math.round((counts.Video / total) * 100) },
+        { label: 'Text with music', count: counts.Music, pct: Math.round((counts.Music / total) * 100) },
+        { label: 'Voice / audio', count: counts.Audio, pct: Math.round((counts.Audio / total) * 100) },
+        { label: 'Plain text', count: counts.Text, pct: Math.round((counts.Text / total) * 100) },
+      ],
+    };
+  }, [posts]);
+
+  const queueRows: Array<{
+    label: string;
+    count: number;
+    section: AdminSectionId;
+    urgent?: boolean;
+  }> = [
+    {
+      label: 'Open reports',
+      count: metrics.openReports,
+      section: 'reports',
+      urgent: metrics.criticalReports > 0,
+    },
+    {
+      label: 'Pending appeals',
+      count: metrics.pendingAppeals,
+      section: 'reports',
+    },
+    {
+      label: 'Verification requests',
+      count: pendingVerificationsCount,
+      section: 'verification',
+    },
+    {
+      label: 'Music pending review',
+      count: pendingMusicCount,
+      section: 'music',
+    },
+    {
+      label: 'Pending orders',
+      count: pendingOrdersCount,
+      section: 'commerce',
+    },
+    {
+      label: 'Access inquiries',
+      count: metrics.pendingInquiries,
+      section: 'governance',
+    },
+  ];
+
+  const recentPosts = useMemo(
+    () =>
+      [...posts]
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+        .slice(0, 8),
+    [posts]
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            Workspace Overview &amp; Analytics
-          </h1>
-          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
-            Live platform posture across member directories, content moderation queues, governance, and engagement.
+      {/* Unified KPI Strip (single elevation, hairline dividers) */}
+      <section
+        aria-label="Key platform metrics"
+        className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 rounded-xl overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => onNavigateSection('users')}
+          className="text-left p-5 border-b border-r lg:border-b-0 border-slate-200/70 dark:border-slate-800/70 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Community members
           </p>
-        </div>
-        <span className="text-base font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-          {accountLabel}
-        </span>
-      </div>
-
-      {/* Primary KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-base font-medium text-slate-500 dark:text-slate-400">
-            Community Members
+          <p className="font-display text-2xl sm:text-[28px] font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums tracking-tight">
+            {metrics.totalMembers.toLocaleString()}
           </p>
-          <p className="font-display text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {metrics.totalMembers}
-          </p>
-          <p className="text-base font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             {metrics.onlineMembers} online · {activationRate}% onboarded
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-base font-medium text-slate-500 dark:text-slate-400">
-            Feed &amp; Stories
+        <button
+          type="button"
+          onClick={() => onNavigateSection('moderation')}
+          className="text-left p-5 border-b lg:border-b-0 lg:border-r border-slate-200/70 dark:border-slate-800/70 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Posts &amp; stories
           </p>
-          <p className="font-display text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {metrics.totalPosts}
+          <p className="font-display text-2xl sm:text-[28px] font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums tracking-tight">
+            {metrics.totalPosts.toLocaleString()}
           </p>
-          <p className="text-base font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             {metrics.hiddenPosts} hidden · {metrics.activeStoryAuthors} story authors
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-base font-medium text-slate-500 dark:text-slate-400">
-            Moderation Queue
+        <button
+          type="button"
+          onClick={() => onNavigateSection('reports')}
+          className="text-left p-5 border-r border-slate-200/70 dark:border-slate-800/70 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Open reports
           </p>
-          <p className="font-display text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {metrics.openReports}
+          <p
+            className={`font-display text-2xl sm:text-[28px] font-bold mt-1.5 tabular-nums tracking-tight ${
+              metrics.criticalReports > 0
+                ? 'text-red-600 dark:text-red-400'
+                : 'text-slate-900 dark:text-white'
+            }`}
+          >
+            {metrics.openReports.toLocaleString()}
           </p>
-          <p className="text-base font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             {metrics.criticalReports} urgent · {metrics.pendingAppeals} appeals
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-base font-medium text-slate-500 dark:text-slate-400">
-            Account Enforcement
+        <button
+          type="button"
+          onClick={() => onNavigateSection('users')}
+          className="text-left p-5 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Enforced accounts
           </p>
-          <p className="font-display text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-            {metrics.restrictedMembers + metrics.suspendedMembers}
+          <p className="font-display text-2xl sm:text-[28px] font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums tracking-tight">
+            {(metrics.restrictedMembers + metrics.suspendedMembers).toLocaleString()}
           </p>
-          <p className="text-base font-mono text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             {metrics.restrictedMembers} restricted · {metrics.suspendedMembers} suspended
           </p>
-        </div>
-      </div>
+        </button>
+      </section>
 
-      {/* Category Analytics + Active Broadcasts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <section className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Content &amp; Engagement by Category
+      {/* Content Format Breakdown + Action Queues */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <section className="lg:col-span-2 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Content mix
               </h2>
-            </div>
-            <span className="text-base font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              {metrics.totalEngagement} total interactions
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {categoryBreakdown.map((item) => {
-              const barPct = Math.max(4, Math.round((item.count / maxCategoryCount) * 100));
-              return (
-                <div key={item.category} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-base gap-2">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
-                      {item.category}
-                    </span>
-                    <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                      {item.count} {item.count === 1 ? 'post' : 'posts'} ({item.sharePct}%) · {item.totalLikes} likes ·{' '}
-                      {item.totalComments} replies
-                    </span>
-                  </div>
-                  <div className="h-2 w-full rounded-sm bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full bg-blue-600 dark:bg-blue-500 transition-all"
-                      style={{ width: `${item.count === 0 ? 0 : barPct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Megaphone className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  Active Announcements
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateSection('governance')}
-                className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-              >
-                Manage
-              </button>
-            </div>
-
-            {activeBanners.length === 0 ? (
-              <p className="text-base text-slate-500 dark:text-slate-400 leading-relaxed">
-                No active platform announcements are currently displayed to members.
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                {formatBreakdown.total} total posts · {formatBreakdown.musicAttachedCount} with music attached · {metrics.totalEngagement.toLocaleString()} total interactions
               </p>
-            ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                {activeBanners.slice(0, 3).map((banner) => (
-                  <li key={banner.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-base font-semibold text-slate-900 dark:text-white truncate">
-                        {banner.title}
-                      </span>
-                      <span
-                        className={`text-base font-mono uppercase shrink-0 ${
-                          banner.severity === 'maintenance'
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateSection('moderation')}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Moderate content
+            </button>
+          </div>
+
+          <div className="space-y-3.5">
+            {formatBreakdown.rows.map((row) => (
+              <div key={row.label} className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-700 dark:text-slate-200 font-medium">
+                    {row.label}
+                  </span>
+                  <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                    {row.count} · {formatBreakdown.total > 0 ? `${row.pct}%` : '0%'}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-blue-600 dark:bg-blue-500 transition-all duration-200"
+                    style={{ width: `${row.count === 0 ? 0 : Math.max(3, row.pct)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 rounded-xl overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200/70 dark:border-slate-800/70">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Action queues
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {metrics.adminOperators} active {metrics.adminOperators === 1 ? 'operator' : 'operators'}
+            </p>
+          </div>
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800/70 flex-1">
+            {queueRows.map((row) => (
+              <li key={row.label}>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection(row.section)}
+                  className="w-full min-h-[44px] px-5 py-2.5 flex items-center justify-between gap-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
+                >
+                  <span className="text-slate-700 dark:text-slate-200 truncate">
+                    {row.label}
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        row.count === 0
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : row.urgent
                             ? 'text-red-600 dark:text-red-400'
-                            : banner.severity === 'warning'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {banner.severity}
-                      </span>
-                    </div>
-                    <p className="text-base text-slate-600 dark:text-slate-300 line-clamp-2">
-                      {banner.body}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-base">
-            <span className="text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              Operators
-            </span>
-            <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-              {metrics.adminOperators} active
-            </span>
-          </div>
+                            : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {row.count}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       </div>
 
-      {/* Priority Queue Summary + Security Posture */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between">
-          <div className="p-5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Pending Administrative Actions
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('reports')}
-              className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
-            >
-              Open Triage Queue
-            </button>
-          </div>
-          <div className="grid grid-cols-3 border-t border-slate-100 dark:border-slate-800 divide-x divide-slate-100 dark:divide-slate-800 text-base">
-            <button
-              type="button"
-              onClick={() => onNavigateSection('reports')}
-              className="text-left px-5 py-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-            >
-              <span className="text-slate-500 dark:text-slate-400 block">Open Reports</span>
-              <span className="font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                {metrics.openReports}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('reports')}
-              className="text-left px-5 py-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-            >
-              <span className="text-slate-500 dark:text-slate-400 block">User Appeals</span>
-              <span className="font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                {metrics.pendingAppeals}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('governance')}
-              className="text-left px-5 py-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-            >
-              <span className="text-slate-500 dark:text-slate-400 block">Access Queue</span>
-              <span className="font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                {metrics.pendingInquiries}
-              </span>
-            </button>
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Workspace Access &amp; Rules Enforcement
-              </h2>
-            </div>
-            <span className="text-base font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-              ACTIVE
-            </span>
-          </div>
-          <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-            Member feeds, chats, media uploads, and staff access are protected by verified sign-in and audited permissions.
-          </p>
-        </section>
-      </div>
-
-      {/* Recent Feed Submissions */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Recent Feed Submissions
+      {/* Active Announcements (compact bar) */}
+      <section className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 rounded-xl px-5 py-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <Megaphone className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Active announcements
             </h2>
           </div>
           <button
             type="button"
-            onClick={() => onNavigateSection('moderation')}
-            className="text-base font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            onClick={() => onNavigateSection('governance')}
+            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Moderate all
+            Manage
           </button>
         </div>
 
-        {posts.length === 0 ? (
-          <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
+        {activeBanners.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+            No announcements are currently shown to members.
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/70">
+            {activeBanners.slice(0, 3).map((banner) => (
+              <li
+                key={banner.id}
+                className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-4"
+              >
+                <div className="min-w-0">
+                  <span className="text-sm font-medium text-slate-900 dark:text-white">
+                    {banner.title}
+                  </span>
+                  <span className="text-slate-400 mx-2" aria-hidden="true">·</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {banner.body}
+                  </span>
+                </div>
+                <span
+                  className={`text-xs font-medium shrink-0 capitalize ${
+                    banner.severity === 'maintenance'
+                      ? 'text-red-600 dark:text-red-400'
+                      : banner.severity === 'warning'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {banner.severity}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Recent Feed Submissions (High-Density Table) */}
+      <section className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/70 dark:border-slate-800/70 flex items-center justify-between gap-3">
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Recent posts
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('moderation')}
+            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            View all
+          </button>
+        </div>
+
+        {recentPosts.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
             No member posts have been published yet.
           </div>
         ) : (
           <>
-            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-              {posts.slice(0, 6).map((post) => {
+            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/70">
+              {recentPosts.map((post) => {
                 const isHidden = hiddenSet.has(post.id);
+                const formatLabel = getPostFormatLabel(post);
                 return (
-                  <div key={post.id} className="p-4 space-y-2">
+                  <div key={post.id} className="p-4 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                      <span className="text-sm font-medium text-slate-900 dark:text-white truncate">
                         {post.authorName}
                       </span>
                       <span
-                        className={`text-base font-mono font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        className={`text-xs font-medium shrink-0 ${
                           isHidden
-                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400'
-                            : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
-                        {isHidden ? 'HIDDEN' : 'LIVE'}
+                        {isHidden ? 'Hidden' : 'Live'}
                       </span>
                     </div>
-                    <p className="text-base text-slate-600 dark:text-slate-300 line-clamp-2">
-                      {post.caption || post.mediaTitle || 'Media attachment'}
+                    <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                      {post.caption || post.mediaTitle || 'Media post'}
                     </p>
-                    <div className="flex items-center justify-between gap-2 text-base text-slate-500 dark:text-slate-400 pt-1">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">
-                        {post.category}
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {post.likesCount} likes · {post.commentsCount} replies
-                      </span>
-                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {formatLabel} · {post.likesCount} likes · {post.commentsCount} comments
+                    </p>
                   </div>
                 );
               })}
             </div>
 
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse text-base">
+              <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-base text-slate-500 dark:text-slate-400">
-                    <th className="py-3 px-6 font-semibold">Author</th>
-                    <th className="py-3 px-4 font-semibold">Category</th>
-                    <th className="py-3 px-4 font-semibold">Excerpt</th>
-                    <th className="py-3 px-4 font-semibold text-right">Engagement</th>
-                    <th className="py-3 px-6 font-semibold text-right">Status</th>
+                  <tr className="border-b border-slate-200/70 dark:border-slate-800/70 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 px-5">Author</th>
+                    <th className="py-2.5 px-4">Type</th>
+                    <th className="py-2.5 px-4">Content</th>
+                    <th className="py-2.5 px-4 text-right">Engagement</th>
+                    <th className="py-2.5 px-5 text-right">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {posts.slice(0, 6).map((post) => {
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {recentPosts.map((post) => {
                     const isHidden = hiddenSet.has(post.id);
+                    const formatLabel = getPostFormatLabel(post);
                     return (
                       <tr
                         key={post.id}
-                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                        className="h-11 hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors"
                       >
-                        <td className="py-3 px-6 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                        <td className="px-5 font-medium text-slate-900 dark:text-white whitespace-nowrap">
                           {post.authorName}
                         </td>
-                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {post.category}
+                        <td className="px-4 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                          {formatLabel}
                         </td>
-                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300 max-w-xs truncate">
-                          {post.caption || post.mediaTitle || 'Media attachment'}
+                        <td className="px-4 text-slate-600 dark:text-slate-300 max-w-md truncate">
+                          {post.caption || post.mediaTitle || 'Media post'}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-base text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                          {post.likesCount} likes · {post.commentsCount} comments
+                        <td className="px-4 text-right font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                          {post.likesCount} · {post.commentsCount}
                         </td>
-                        <td className="py-3 px-6 text-right whitespace-nowrap">
+                        <td className="px-5 text-right whitespace-nowrap">
                           <span
-                            className={`text-base font-mono font-semibold ${
+                            className={`text-xs font-medium ${
                               isHidden
                                 ? 'text-amber-700 dark:text-amber-400'
                                 : 'text-emerald-700 dark:text-emerald-400'
                             }`}
                           >
-                            {isHidden ? 'HIDDEN' : 'LIVE'}
+                            {isHidden ? 'Hidden' : 'Live'}
                           </span>
                         </td>
                       </tr>

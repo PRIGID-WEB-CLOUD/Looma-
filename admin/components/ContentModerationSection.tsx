@@ -129,24 +129,19 @@ export function ContentModerationSection({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-            Feed, Stories &amp; Comments Moderation
-          </h1>
-          <p className="text-base text-slate-500 dark:text-slate-400 mt-0.5">
-            Edit, hide, restore, or remove feed posts, 24-hour stories, and user comments.
-          </p>
-        </div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Edit, hide, restore, or remove feed posts, 24-hour stories, and user comments.
+        </p>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 self-start shrink-0">
           <button
             type="button"
             onClick={() => setSubTab('posts')}
-            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
+            className={`min-h-[34px] px-3 rounded-md text-sm font-medium cursor-pointer tabular-nums whitespace-nowrap ${
               subTab === 'posts'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Feed Posts ({posts.length})
@@ -154,10 +149,10 @@ export function ContentModerationSection({
           <button
             type="button"
             onClick={() => setSubTab('stories')}
-            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap ${
+            className={`min-h-[34px] px-3 rounded-md text-sm font-medium cursor-pointer tabular-nums whitespace-nowrap ${
               subTab === 'stories'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Stories ({flatStories.length})
@@ -165,10 +160,10 @@ export function ContentModerationSection({
           <button
             type="button"
             onClick={() => setSubTab('comments')}
-            className={`min-h-[34px] px-3 rounded-md text-base font-semibold cursor-pointer tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 ${
+            className={`min-h-[34px] px-3 rounded-md text-sm font-medium cursor-pointer tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 ${
               subTab === 'comments'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -204,7 +199,7 @@ export function ContentModerationSection({
                 value={postSearch}
                 onChange={(e) => onChangePostSearch(e.target.value)}
                 placeholder="Search caption or author"
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -214,7 +209,7 @@ export function ContentModerationSection({
               onChange={(e) =>
                 onChangePostCategory(e.target.value as 'All' | PostCategory | 'Hidden')
               }
-              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="All">All Categories</option>
               <option value="Hidden">Hidden Only</option>
@@ -226,7 +221,7 @@ export function ContentModerationSection({
             </select>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] divide-y divide-slate-100 dark:divide-slate-800">
             {posts.length === 0 ? (
               <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No posts match the current moderation filter.
@@ -367,7 +362,7 @@ export function ContentModerationSection({
                           <select
                             value={editCategory}
                             onChange={(e) => setEditCategory(e.target.value as PostCategory)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                           >
                             {mergeCategoryNames(
                               [...categoryOptions, editCategory].filter(Boolean),
@@ -388,7 +383,7 @@ export function ContentModerationSection({
                             type="text"
                             value={editImageUrl}
                             onChange={(e) => setEditImageUrl(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
@@ -400,7 +395,7 @@ export function ContentModerationSection({
                             type="url"
                             value={editLinkUrl}
                             onChange={(e) => setEditLinkUrl(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
@@ -413,7 +408,7 @@ export function ContentModerationSection({
                             maxLength={120}
                             value={editMediaTitle}
                             onChange={(e) => setEditMediaTitle(e.target.value)}
-                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white"
+                            className="w-full min-h-[38px] px-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white"
                           />
                         </label>
 
@@ -426,7 +421,7 @@ export function ContentModerationSection({
                             maxLength={1200}
                             value={editCaption}
                             onChange={(e) => setEditCaption(e.target.value)}
-                            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white resize-none"
+                            className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 text-base text-slate-900 dark:text-white resize-none"
                           />
                         </label>
 
@@ -456,7 +451,7 @@ export function ContentModerationSection({
           </div>
         </>
       ) : subTab === 'stories' ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] divide-y divide-slate-100 dark:divide-slate-800">
           {flatStories.length === 0 ? (
             <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
               No active stories found in the workspace.
@@ -522,11 +517,11 @@ export function ContentModerationSection({
               value={commentSearch}
               onChange={(e) => setCommentSearch(e.target.value)}
               placeholder="Search comment text, author, or post"
-              className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[40px] pl-9 pr-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/80 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#111827] divide-y divide-slate-100 dark:divide-slate-800">
             {visibleComments.length === 0 ? (
               <div className="p-8 text-center text-base text-slate-500 dark:text-slate-400">
                 No comments match the active filter.

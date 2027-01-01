@@ -175,7 +175,9 @@ interface ChatViewProps {
   onReportChat?: (
     thread: ChatThread,
     category: ReportCategory,
-    reason: string
+    reason: string,
+    reportedMessageIds?: string[],
+    targetAuthorUid?: string
   ) => Promise<void>;
   callsEnabled?: boolean;
   voiceNotesEnabled?: boolean;
@@ -603,6 +605,8 @@ export function ChatView({
     isOpen: boolean;
     canDelete: boolean;
     textToCopy: string;
+    messageId?: string;
+    senderId?: string;
     onDelete?: () => void;
   } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -636,7 +640,8 @@ export function ChatView({
   const handleStartLongPress = (
     text: string,
     canDelete: boolean,
-    onDelete?: () => void
+    onDelete?: () => void,
+    messageMeta?: { messageId?: string; senderId?: string }
   ) => {
     if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
     longPressTimerRef.current = window.setTimeout(() => {
@@ -644,6 +649,8 @@ export function ChatView({
         isOpen: true,
         canDelete,
         textToCopy: text,
+        messageId: messageMeta?.messageId,
+        senderId: messageMeta?.senderId,
         onDelete,
       });
     }, 500);
@@ -660,13 +667,16 @@ export function ChatView({
     e: React.MouseEvent,
     text: string,
     canDelete: boolean,
-    onDelete?: () => void
+    onDelete?: () => void,
+    messageMeta?: { messageId?: string; senderId?: string }
   ) => {
     e.preventDefault();
     setMessageActionMenu({
       isOpen: true,
       canDelete,
       textToCopy: text,
+      messageId: messageMeta?.messageId,
+      senderId: messageMeta?.senderId,
       onDelete,
     });
   };
@@ -691,6 +701,10 @@ export function ChatView({
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [showChatInfo, setShowChatInfo] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
+  const [reportTargetMessage, setReportTargetMessage] = useState<{
+    id: string;
+    senderId?: string;
+  } | null>(null);
   const [reportCategory, setReportCategory] = useState<ReportCategory>('harassment');
   const [reportReason, setReportReason] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
@@ -2783,21 +2797,30 @@ export function ChatView({
                         )}
                         <div
                           onContextMenu={(e) =>
-                            handleContextMenuMessage(e, msg.text, canDeletePersonalMsg, () =>
-                              setPendingBizDelete({
-                                kind: 'personal_message',
-                                thread: activeThread,
-                                message: msg,
-                              })
+                            handleContextMenuMessage(
+                              e,
+                              msg.text,
+                              canDeletePersonalMsg,
+                              () =>
+                                setPendingBizDelete({
+                                  kind: 'personal_message',
+                                  thread: activeThread,
+                                  message: msg,
+                                }),
+                              { messageId: msg.id, senderId: msg.senderId }
                             )
                           }
                           onTouchStart={() =>
-                            handleStartLongPress(msg.text, canDeletePersonalMsg, () =>
-                              setPendingBizDelete({
-                                kind: 'personal_message',
-                                thread: activeThread,
-                                message: msg,
-                              })
+                            handleStartLongPress(
+                              msg.text,
+                              canDeletePersonalMsg,
+                              () =>
+                                setPendingBizDelete({
+                                  kind: 'personal_message',
+                                  thread: activeThread,
+                                  message: msg,
+                                }),
+                              { messageId: msg.id, senderId: msg.senderId }
                             )
                           }
                           onTouchEnd={handleCancelLongPress}
@@ -3513,12 +3536,21 @@ export function ChatView({
               setReportSubmitting(true);
               setReportFeedback(null);
               try {
-                await onReportChat(activeThread, reportCategory, reportReason.trim());
+                await onReportChat(
+                  activeThread,
+                  reportCategory,
+                  reportReason.trim(),
+                  reportTargetMessage ? [reportTargetMessage.id] : undefined,
+                  reportTargetMessage?.senderId
+                );
                 setShowReportModal(false);
+                setReportTargetMessage(null);
                 setReportReason('');
                 setChatComposerError(null);
                 setReportSuccessNotice(
-                  'Conversation report submitted to Looma moderation.'
+                  reportTargetMessage
+                    ? 'Message report submitted to Looma moderation.'
+                    : 'Conversation report submitted to Looma moderation.'
                 );
               } catch (err) {
                 setReportFeedback(
@@ -3534,13 +3566,16 @@ export function ChatView({
               <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
                 <Flag className="w-4 h-4" aria-hidden="true" />
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  Report Conversation
+                  {reportTargetMessage ? 'Report Message' : 'Report Conversation'}
                 </h2>
               </div>
               <button
                 type="button"
                 aria-label="Close report dialog"
-                onClick={() => setShowReportModal(false)}
+                onClick={() => {
+                  setShowReportModal(false);
+                  setReportTargetMessage(null);
+                }}
                 className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -3598,7 +3633,10 @@ export function ChatView({
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowReportModal(false)}
+                onClick={() => {
+                  setShowReportModal(false);
+                  setReportTargetMessage(null);
+                }}
                 className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel
@@ -3724,6 +3762,25 @@ export function ChatView({
               <Copy className="w-4 h-4 text-slate-500 dark:text-slate-400" />
               <span>Copy text</span>
             </button>
+            {onReportChat && messageActionMenu.messageId && (
+              <button
+                type="button"
+                data-testid="personal-msg-report-btn"
+                onClick={() => {
+                  setReportTargetMessage({
+                    id: messageActionMenu.messageId!,
+                    senderId: messageActionMenu.senderId,
+                  });
+                  setMessageActionMenu(null);
+                  setReportFeedback(null);
+                  setShowReportModal(true);
+                }}
+                className="w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition cursor-pointer"
+              >
+                <Flag className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                <span>Report message</span>
+              </button>
+            )}
             {messageActionMenu.canDelete && messageActionMenu.onDelete && (
               <button
                 type="button"
